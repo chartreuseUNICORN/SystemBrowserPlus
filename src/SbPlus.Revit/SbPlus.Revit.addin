@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RevitAddIns>
+  <AddIn Type="Application">
+    <Name>SystemBrowser+</Name>
+    <Assembly>SbPlus.Revit/SbPlus.Revit.dll</Assembly>
+    <AddInId>C70C5657-B8D4-466C-920C-2D69AB6051E5</AddInId>
+    <FullClassName>SbPlus.Revit.App.SystemBrowserPlusApp</FullClassName>
+    <VendorId>com.systembrowserplus</VendorId>
+    <VendorDescription>SystemBrowser+ Add-in</VendorDescription>
+  </AddIn>
+</RevitAddIns>
