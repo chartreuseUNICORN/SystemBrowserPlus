@@ -122,6 +122,43 @@ using (var stream = File.Create("output.svg"))
 }
 ```
 
+## Dynamic Label Updates After Initial Render
+
+`GraphViewer.Invalidate()` (parameterless) is a **documented no-op** in MSAGL's own
+source (`WpfGraphControl/GraphViewer.cs`):
+
+```csharp
+public void Invalidate() {
+    //todo: is it right to do nothing
+}
+```
+
+The per-object overload, `Invalidate(IViewerObject)`, exists but only repositions
+the already-built label `FrameworkElement` (`VNode.Invalidate()` calls
+`Common.PositionFrameworkElement(FrameworkElementOfNodeForLabel, ...)`); it never
+re-renders the TextBlock's text. `FrameworkElementOfNodeForLabel` is `internal` to
+MSAGL's assembly, so consuming code has no public way to touch it directly either.
+
+Mutating `node.LabelText` on an already-rendered graph and calling `Invalidate()`
+(either overload) will **not** make the new text visible. Verified against
+`microsoft/automatic-graph-layout` source — do not assume otherwise from memory.
+
+**The only reliable way to refresh rendered label text** is to let MSAGL rebuild
+the node's visual from scratch by reassigning `GraphViewer.Graph` (same `Graph`/
+`Node` object references are fine — this preserves `Attr.FillColor` and other
+Drawing-model state like highlighting). This triggers `ProcessGraph()`, which
+reconstructs every `VNode` from the current model, including corrected label text.
+
+The cost: reassigning `.Graph` calls `SetInitialTransform()`, resetting pan/zoom.
+Save and restore the public `Transform` property (`PlaneTransformation`, get/set)
+around the reassignment to avoid that:
+
+```csharp
+var transform = viewer.Transform;
+viewer.Graph = graph; // same graph reference, with updated node.LabelText values
+viewer.Transform = transform;
+```
+
 ## Performance Notes
 
 For large graphs (1000+ nodes):
