@@ -1,282 +1,415 @@
 using Autodesk.Revit.DB;
-using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
 using SbPlus.Core.Model;
+using SbPlus.Revit.App;
 
 namespace SbPlus.Revit.Extraction;
 
-/// <summary>
-/// Extracts a <see cref="SystemGraph"/> from a piping <see cref="MEPSystem"/> by walking connectors,
-/// flattening pipe runs between "significant" elements (equipment, terminals, junctions) into edges,
-/// and recording inline components (valves, strainers) along those edges with a normalized t ∈ [0,1]
-/// position.
-/// </summary>
 public sealed class PipingExtractor : ISystemExtractor
 {
     public SystemGraph Extract(MEPSystem system, Document doc)
     {
         var builder = new SystemGraphBuilder();
-        builder.SetSystem(system.Id.Value, system.Name ?? "Unnamed", Discipline.Piping);
+        builder.SetSystemType(system.Name ?? "Unnamed", Discipline.Piping).AddSystemId(system.Id.Value);
 
-        var visitedElements = new HashSet<long>();
-        var addedNodes = new HashSet<long>();
-        var significantElements = new Dictionary<long, Element>();
+        var allElements = CollectAllSystemElements(system);
+        DebugLog.Write("PipingExtractor", $"System '{system.Name}' (Id:{system.Id.Value}): {allElements.Count} elements");
 
-        // PASS 1: identify significant elements from system.Elements
-        foreach (Element element in system.Elements)
+        var root = FindRoot(system, allElements);
+        if (root == null)
         {
-            if (element is null || NodeClassifier.ShouldSkip(element))
-            {
-                continue;
-            }
-
-            var connCount = CountConnectedConnectors(element);
-            if (NodeClassifier.IsSignificantNode(element, connCount))
-            {
-                significantElements[element.Id.Value] = element;
-            }
+            DebugLog.Write("PipingExtractor", "No root element found; returning empty graph");
+            return builder.Build();
         }
 
-        // If no significant elements found, treat all non-pipe elements as significant.
-        if (significantElements.Count == 0)
-        {
-            foreach (Element element in system.Elements)
-            {
-                if (element is null || NodeClassifier.IsRunSegment(element))
-                {
-                    continue;
-                }
+        var rootId = root.Id.Value;
+        var rootNodeId = $"elem_{rootId}";
+        builder.SetRootNodeId(rootNodeId);
+        DebugLog.Write("PipingExtractor", $"Root: {root.Name} (Id:{rootId}, Category:{root.Category?.Name})");
 
-                significantElements[element.Id.Value] = element;
-            }
-        }
+        var visited = new HashSet<long>();
+        var queue = new Queue<(Element Element, string ParentNodeId, long ParentElementId)>();
 
-        // Add nodes for significant elements.
-        foreach (var (elementId, element) in significantElements)
-        {
-            var connCount = CountConnectedConnectors(element);
-            var kind = NodeClassifier.Classify(element, connCount);
-            var name = GetElementName(element);
-            var category = element.Category?.Name;
-            var nodeId = $"elem_{elementId}";
-            builder.AddNode(nodeId, elementId, kind, name, category);
-            addedNodes.Add(elementId);
-            visitedElements.Add(elementId);
-        }
+        var rootConnCount = CountAllPhysicalConnectors(root);
+        var rootKind = NodeClassifier.Classify(root, rootConnCount);
+        builder.AddNode(rootNodeId, rootId, rootKind,
+            GetElementName(root), root.Category?.Name, BuildMetadata(root, rootKind));
+        visited.Add(rootId);
 
-        // PASS 2: walk runs between significant elements.
-        var systemId = system.Id.Value;
-        var processedEdges = new HashSet<(long Source, long Target)>();
+        EnqueueNeighbors(root, rootNodeId, rootId, visited, allElements, queue);
+        RunBfs(queue, visited, allElements, builder);
 
-        foreach (var (elementId, element) in significantElements)
-        {
-            foreach (var connector in ConnectorIterator.Iterate(GetElementConnectors(element)))
-            {
-                // Only start walks from connectors belonging to this system.
-                if (!IsPipingPhysicalConnector(connector) || !connector.IsConnected)
-                {
-                    continue;
-                }
+        var mainReached = visited.Count;
+        AddDisconnectedComponents(allElements, visited, builder, queue);
 
-                if (connector.MEPSystem?.Id.Value != systemId)
-                {
-                    continue;
-                }
-
-                foreach (var connectedConnector in ConnectorIterator.Iterate(connector.AllRefs))
-                {
-                    if (!IsPipingPhysicalConnector(connectedConnector))
-                    {
-                        continue;
-                    }
-
-                    var nextElement = connectedConnector.Owner;
-                    if (nextElement.Id.Value == elementId)
-                    {
-                        continue;
-                    }
-
-                    var (endElement, pathLength, inlines) = WalkRun(
-                        nextElement, connectedConnector, elementId, visitedElements, significantElements);
-
-                    if (endElement is null)
-                    {
-                        continue;
-                    }
-
-                    var endElemId = endElement.Id.Value;
-                    var edgeKey = (elementId, endElemId);
-                    if (!processedEdges.Add(edgeKey))
-                    {
-                        continue;
-                    }
-
-                    // Dynamically add cross-system endpoints as Interface nodes.
-                    if (!addedNodes.Contains(endElemId))
-                    {
-                        var endConnCount = CountConnectedConnectors(endElement);
-                        var endKind = NodeClassifier.Classify(endElement, endConnCount);
-                        if (endKind == NodeKind.Equipment || endKind == NodeKind.Terminal)
-                        {
-                            endKind = NodeKind.Interface;
-                        }
-                        builder.AddNode($"elem_{endElemId}", endElemId, endKind, GetElementName(endElement), endElement.Category?.Name);
-                        addedNodes.Add(endElemId);
-                    }
-
-                    var sourceId = $"elem_{elementId}";
-                    var targetId = $"elem_{endElemId}";
-                    var edgeIdx = builder.AddEdge(sourceId, targetId, EdgeKind.Modeled);
-
-                    foreach (var (inlineElem, distance) in inlines)
-                    {
-                        var t = pathLength > 0 ? distance / pathLength : 0.5;
-                        t = Math.Clamp(t, 0.0, 1.0);
-                        var inlineId = $"elem_{inlineElem.Id.Value}";
-                        var inlineName = GetElementName(inlineElem);
-                        builder.AddInlineComponent(
-                            edgeIdx, inlineId, inlineElem.Id.Value, NodeKind.InlineComponent, inlineName, t);
-                    }
-                }
-            }
-        }
-
-        // PASS 3: logical fallback for system members never reached by the physical walk.
-        foreach (Element element in system.Elements)
-        {
-            if (element is null)
-            {
-                continue;
-            }
-
-            var elementId = element.Id.Value;
-            if (visitedElements.Contains(elementId))
-            {
-                continue;
-            }
-
-            if (NodeClassifier.ShouldSkip(element) || NodeClassifier.IsRunSegment(element))
-            {
-                continue;
-            }
-
-            visitedElements.Add(elementId);
-
-            var nodeId = $"elem_{elementId}";
-            var connCount = CountConnectedConnectors(element);
-            var kind = NodeClassifier.Classify(element, connCount);
-            builder.AddNode(nodeId, elementId, kind, GetElementName(element), element.Category?.Name);
-            addedNodes.Add(elementId);
-
-            if (significantElements.Count > 0)
-            {
-                var firstSig = significantElements.Keys.First();
-                builder.AddEdge(nodeId, $"elem_{firstSig}", EdgeKind.Logical);
-            }
-        }
-
+        DebugLog.Write("PipingExtractor",
+            $"Extraction complete. Root={rootNodeId}, main component={mainReached}, total visited={visited.Count}");
         return builder.Build();
     }
 
-    /// <summary>
-    /// Walks a run of pass-through geometry (pipe segments, 2-connector fittings) starting from
-    /// <paramref name="startElement"/> until another significant element is reached or the run
-    /// dead-ends. Accumulates path length from pipe segment geometry and records the distance of any
-    /// inline components (valves, strainers) encountered along the way.
-    /// </summary>
-    private static (Element? EndElement, double PathLength, List<(Element Element, double Distance)> Inlines) WalkRun(
-        Element startElement,
-        Connector startArrivalConnector,
-        long fromSignificantId,
-        HashSet<long> visitedElements,
-        Dictionary<long, Element> significantElements)
+    private void RunBfs(
+        Queue<(Element Element, string ParentNodeId, long ParentElementId)> queue,
+        HashSet<long> visited,
+        Dictionary<long, Element> allElements,
+        SystemGraphBuilder builder)
     {
-        var pathLength = 0.0;
-        var inlines = new List<(Element Element, double Distance)>();
-        var runVisited = new HashSet<long>();
-
-        var currentElement = startElement;
-        var arrivalConnector = startArrivalConnector;
-
-        while (true)
+        while (queue.Count > 0)
         {
-            var elemId = currentElement.Id.Value;
+            var (element, parentNodeId, parentElementId) = queue.Dequeue();
+            var elemId = element.Id.Value;
 
-            // If we've reached a known significant element from this system, we're done.
-            if (significantElements.ContainsKey(elemId) && elemId != fromSignificantId)
-            {
-                return (currentElement, pathLength, inlines);
-            }
+            if (visited.Contains(elemId))
+                continue;
+            visited.Add(elemId);
 
-            // Also check if the element is significant by classification — catches
-            // cross-system equipment that isn't in our pre-built dictionary.
-            if (elemId != fromSignificantId && !significantElements.ContainsKey(elemId))
+            if (NodeClassifier.ShouldSkip(element))
+                continue;
+
+            var connCount = CountAllPhysicalConnectors(element);
+
+            if (connCount >= 3 && NodeClassifier.IsRunSegment(element))
             {
-                var connCount = CountConnectedConnectors(currentElement);
-                if (NodeClassifier.IsSignificantNode(currentElement, connCount))
+                var tapResult = TapParameterizer.Parameterize(element, parentElementId);
+                if (tapResult != null)
                 {
-                    return (currentElement, pathLength, inlines);
+                    ProcessTappedElement(element, tapResult, parentNodeId, builder,
+                        visited, allElements, queue);
+                    continue;
                 }
             }
 
-            if (!runVisited.Add(elemId))
-            {
-                return (null, pathLength, inlines);
-            }
+            var nodeId = $"elem_{elemId}";
+            var kind = NodeClassifier.Classify(element, connCount);
+            builder.AddNode(nodeId, elemId, kind, GetElementName(element), element.Category?.Name, BuildMetadata(element, kind));
+            builder.AddEdge(parentNodeId, nodeId, EdgeKind.Modeled);
 
-            visitedElements.Add(elemId);
-
-            if (NodeClassifier.IsRunSegment(currentElement) && currentElement.Location is LocationCurve lc)
-            {
-                pathLength += lc.Curve.Length;
-            }
-
-            if (NodeClassifier.IsInlineComponent(currentElement))
-            {
-                inlines.Add((currentElement, pathLength));
-            }
-
-            var exitConnector = FindExitConnector(currentElement, arrivalConnector);
-            if (exitConnector is null || !exitConnector.IsConnected)
-            {
-                return (null, pathLength, inlines);
-            }
-
-            Connector? nextConnector = null;
-            Element? nextElement = null;
-            foreach (var reference in ConnectorIterator.Iterate(exitConnector.AllRefs))
-            {
-                if (reference.Owner.Id != currentElement.Id && IsPipingPhysicalConnector(reference))
-                {
-                    nextConnector = reference;
-                    nextElement = reference.Owner;
-                    break;
-                }
-            }
-
-            if (nextElement is null || nextConnector is null)
-            {
-                return (null, pathLength, inlines);
-            }
-
-            arrivalConnector = nextConnector;
-            currentElement = nextElement;
+            EnqueueNeighbors(element, nodeId, parentElementId, visited, allElements, queue);
         }
     }
 
-    private static Connector? FindExitConnector(Element element, Connector arrivalConnector)
+    private void ProcessTappedElement(
+        Element element,
+        TapParameterizer.Result tapResult,
+        string parentNodeId,
+        SystemGraphBuilder builder,
+        HashSet<long> visited,
+        Dictionary<long, Element> allElements,
+        Queue<(Element, string, long)> queue)
     {
-        foreach (var connector in ConnectorIterator.Iterate(GetElementConnectors(element)))
+        var elemId = element.Id.Value;
+        var prevNodeId = parentNodeId;
+
+        for (int i = 0; i < tapResult.OrderedTaps.Count; i++)
         {
-            if (connector.Id != arrivalConnector.Id
-                && IsPipingPhysicalConnector(connector)
-                && connector.IsConnected)
+            var tap = tapResult.OrderedTaps[i];
+            var junctionId = $"elem_{elemId}_j{i}";
+            builder.AddNode(junctionId, elemId, NodeKind.Junction,
+                GetElementName(element), element.Category?.Name,
+                new Dictionary<string, object?>
+                {
+                    ["TapIndex"] = i,
+                    ["TapCount"] = tapResult.OrderedTaps.Count,
+                });
+            builder.AddEdge(prevNodeId, junctionId, EdgeKind.Modeled);
+
+            if (tap.ConnectedElement != null)
             {
-                return connector;
+                var branchElemId = tap.ConnectedElement.Id.Value;
+                if (allElements.ContainsKey(branchElemId) && !visited.Contains(branchElemId))
+                    queue.Enqueue((tap.ConnectedElement, junctionId, elemId));
+            }
+
+            prevNodeId = junctionId;
+        }
+
+        var downNeighbor = TapParameterizer.FindConnectedNeighbor(tapResult.DownstreamEnd, elemId);
+        if (downNeighbor != null && allElements.ContainsKey(downNeighbor.Id.Value)
+            && !visited.Contains(downNeighbor.Id.Value))
+        {
+            queue.Enqueue((downNeighbor, prevNodeId, elemId));
+        }
+
+        var upNeighbor = TapParameterizer.FindConnectedNeighbor(tapResult.UpstreamEnd, elemId);
+        if (upNeighbor != null && allElements.ContainsKey(upNeighbor.Id.Value)
+            && !visited.Contains(upNeighbor.Id.Value))
+        {
+            queue.Enqueue((upNeighbor, parentNodeId, elemId));
+        }
+    }
+
+    private void AddDisconnectedComponents(
+        Dictionary<long, Element> allElements,
+        HashSet<long> visited,
+        SystemGraphBuilder builder,
+        Queue<(Element, string, long)> queue)
+    {
+        var componentCount = 0;
+        foreach (var (elemId, _) in allElements)
+        {
+            if (visited.Contains(elemId) || NodeClassifier.ShouldSkip(allElements[elemId]))
+                continue;
+
+            var component = DiscoverComponent(elemId, allElements, visited);
+            if (component.Count == 0) continue;
+
+            var root = FindComponentRoot(component);
+            componentCount++;
+            DebugLog.Write("PipingExtractor",
+                $"Disconnected component {componentCount}: {component.Count} elements, root={root.Name} (Id:{root.Id.Value}, Category:{root.Category?.Name})");
+
+            var rootId = root.Id.Value;
+            visited.Add(rootId);
+            var rootNodeId = $"elem_{rootId}";
+            var connCount = CountAllPhysicalConnectors(root);
+            var rootKind = NodeClassifier.Classify(root, connCount);
+            builder.AddNode(rootNodeId, rootId, rootKind,
+                GetElementName(root), root.Category?.Name, BuildMetadata(root, rootKind));
+
+            EnqueueNeighbors(root, rootNodeId, rootId, visited, allElements, queue);
+            RunBfs(queue, visited, allElements, builder);
+        }
+
+        if (componentCount > 0)
+            DebugLog.Write("PipingExtractor", $"{componentCount} disconnected component(s) not reachable from main root");
+    }
+
+    private List<Element> DiscoverComponent(
+        long startId,
+        Dictionary<long, Element> allElements,
+        HashSet<long> mainVisited)
+    {
+        var component = new List<Element>();
+        var localVisited = new HashSet<long>();
+        var localQueue = new Queue<long>();
+
+        localVisited.Add(startId);
+        localQueue.Enqueue(startId);
+
+        while (localQueue.Count > 0)
+        {
+            var currentId = localQueue.Dequeue();
+            var current = allElements[currentId];
+
+            if (NodeClassifier.ShouldSkip(current))
+                continue;
+
+            component.Add(current);
+
+            foreach (var connector in ConnectorIterator.Iterate(GetElementConnectors(current)))
+            {
+                if (!IsPipingPhysicalConnector(connector) || !connector.IsConnected)
+                    continue;
+                foreach (var refCon in ConnectorIterator.Iterate(connector.AllRefs))
+                {
+                    if (!IsPipingPhysicalConnector(refCon)) continue;
+                    var neighborId = refCon.Owner.Id.Value;
+                    if (mainVisited.Contains(neighborId) || !allElements.ContainsKey(neighborId))
+                        continue;
+                    if (!localVisited.Add(neighborId)) continue;
+                    localQueue.Enqueue(neighborId);
+                }
             }
         }
 
-        return null;
+        return component;
+    }
+
+    private static Element FindComponentRoot(List<Element> component)
+    {
+        Element? best = null;
+        int bestScore = -1;
+
+        foreach (var element in component)
+        {
+            var score = ScoreAsComponentRoot(element);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = element;
+            }
+        }
+
+        return best ?? component[0];
+    }
+
+    private static int ScoreAsComponentRoot(Element element)
+    {
+        var hasOpen = HasOpenPipingConnector(element);
+        var connCount = CountAllPhysicalConnectors(element);
+
+        int kindScore;
+        if (NodeClassifier.IsRunSegment(element))
+            kindScore = connCount >= 3 ? 100 : 80;
+        else
+        {
+            var cat = element.Category?.BuiltInCategory;
+            kindScore = cat switch
+            {
+                BuiltInCategory.OST_MechanicalEquipment => 90,
+                BuiltInCategory.OST_PlumbingFixtures => 90,
+                BuiltInCategory.OST_PipeFitting => 60,
+                _ => 10,
+            };
+        }
+
+        return (hasOpen ? 1000 : 0) + kindScore;
+    }
+
+    private static bool HasOpenPipingConnector(Element element)
+    {
+        foreach (var c in ConnectorIterator.Iterate(GetElementConnectors(element)))
+        {
+            if (IsPipingPhysicalConnector(c) && !c.IsConnected)
+                return true;
+        }
+        return false;
+    }
+
+    private void EnqueueNeighbors(
+        Element element,
+        string nodeId,
+        long parentElementId,
+        HashSet<long> visited,
+        Dictionary<long, Element> allElements,
+        Queue<(Element, string, long)> queue)
+    {
+        var elemId = element.Id.Value;
+        foreach (var connector in ConnectorIterator.Iterate(GetElementConnectors(element)))
+        {
+            if (!IsPipingPhysicalConnector(connector) || !connector.IsConnected)
+                continue;
+
+            foreach (var refCon in ConnectorIterator.Iterate(connector.AllRefs))
+            {
+                if (!IsPipingPhysicalConnector(refCon)) continue;
+                var neighbor = refCon.Owner;
+                var neighborId = neighbor.Id.Value;
+                if (neighborId == elemId || neighborId == parentElementId) continue;
+                if (!allElements.ContainsKey(neighborId) || visited.Contains(neighborId)) continue;
+                queue.Enqueue((neighbor, nodeId, elemId));
+            }
+        }
+    }
+
+    private static Element? FindRoot(MEPSystem system, Dictionary<long, Element> allElements)
+    {
+        var baseEquip = system.BaseEquipment;
+        if (baseEquip != null && allElements.ContainsKey(baseEquip.Id.Value))
+            return baseEquip;
+
+        DebugLog.Write("PipingExtractor",
+            baseEquip != null
+                ? $"BaseEquipment '{baseEquip.Name}' (Id:{baseEquip.Id.Value}) not in collected elements; falling back to flow direction analysis"
+                : "BaseEquipment is null; falling back to flow direction analysis");
+
+        var byFlow = FindRootByFlowDirection(system.Id.Value, allElements);
+        if (byFlow != null)
+        {
+            DebugLog.Write("PipingExtractor", $"Flow direction root: {byFlow.Name} (Id:{byFlow.Id.Value}, Category:{byFlow.Category?.Name})");
+            return byFlow;
+        }
+
+        DebugLog.Write("PipingExtractor", "Flow analysis inconclusive; falling back to first Equipment");
+        foreach (var element in allElements.Values)
+        {
+            var cat = element.Category?.BuiltInCategory;
+            if (cat is BuiltInCategory.OST_MechanicalEquipment or BuiltInCategory.OST_PlumbingFixtures)
+                return element;
+        }
+
+        return allElements.Values.FirstOrDefault();
+    }
+
+    private static Element? FindRootByFlowDirection(long systemId, Dictionary<long, Element> allElements)
+    {
+        Element? best = null;
+        int bestScore = 0;
+
+        foreach (var element in allElements.Values)
+        {
+            var cat = element.Category?.BuiltInCategory;
+            if (cat is not (BuiltInCategory.OST_MechanicalEquipment or BuiltInCategory.OST_PlumbingFixtures))
+                continue;
+
+            var connectors = GetElementConnectors(element);
+            if (connectors is null) continue;
+
+            int inCount = 0, outCount = 0;
+            foreach (var c in ConnectorIterator.Iterate(connectors))
+            {
+                if (!IsPipingPhysicalConnector(c)) continue;
+                if (c.MEPSystem?.Id.Value != systemId) continue;
+                if (c.Direction == FlowDirectionType.In) inCount++;
+                else if (c.Direction == FlowDirectionType.Out) outCount++;
+            }
+
+            var score = Math.Abs(outCount - inCount);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = element;
+            }
+        }
+
+        return best;
+    }
+
+    private static Dictionary<long, Element> CollectAllSystemElements(MEPSystem system)
+    {
+        var all = new Dictionary<long, Element>();
+        var systemId = system.Id.Value;
+
+        foreach (Element e in system.Elements)
+            if (e is not null) all[e.Id.Value] = e;
+
+        if (system is PipingSystem ps)
+        {
+            foreach (Element e in ps.PipingNetwork)
+                if (e is not null) all.TryAdd(e.Id.Value, e);
+        }
+
+        var stack = new Stack<Element>(all.Values);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            var connectors = GetElementConnectors(current);
+            if (connectors is null) continue;
+
+            foreach (var connector in ConnectorIterator.Iterate(connectors))
+            {
+                if (!IsPipingPhysicalConnector(connector) || !connector.IsConnected)
+                    continue;
+
+                foreach (var refCon in ConnectorIterator.Iterate(connector.AllRefs))
+                {
+                    if (!IsPipingPhysicalConnector(refCon)) continue;
+                    var neighbor = refCon.Owner;
+                    if (neighbor is null || !all.TryAdd(neighbor.Id.Value, neighbor))
+                        continue;
+
+                    if (ElementBelongsToSystem(neighbor, systemId))
+                        stack.Push(neighbor);
+                    else
+                        all.Remove(neighbor.Id.Value);
+                }
+            }
+        }
+
+        return all;
+    }
+
+    private static bool ElementBelongsToSystem(Element element, long systemId)
+    {
+        var connectors = GetElementConnectors(element);
+        if (connectors is null) return false;
+
+        foreach (var connector in ConnectorIterator.Iterate(connectors))
+        {
+            if (IsPipingPhysicalConnector(connector) && connector.MEPSystem?.Id.Value == systemId)
+                return true;
+        }
+
+        return false;
     }
 
     private static bool IsPipingPhysicalConnector(Connector connector)
@@ -295,17 +428,14 @@ public sealed class PipingExtractor : ISystemExtractor
         };
     }
 
-    private static int CountConnectedConnectors(Element element)
+    private static int CountAllPhysicalConnectors(Element element)
     {
         var count = 0;
         foreach (var connector in ConnectorIterator.Iterate(GetElementConnectors(element)))
         {
-            if (IsPipingPhysicalConnector(connector) && connector.IsConnected)
-            {
+            if (connector.ConnectorType != ConnectorType.Logical && connector.IsConnected)
                 count++;
-            }
         }
-
         return count;
     }
 
@@ -313,10 +443,46 @@ public sealed class PipingExtractor : ISystemExtractor
     {
         var name = element.Name;
         if (!string.IsNullOrEmpty(name))
-        {
             return name;
+        return element.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString();
+    }
+
+    private static string? GetMark(Element element)
+    {
+        return element.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString();
+    }
+
+    private static string? GetTypeMark(Element element)
+    {
+        var typeId = element.GetTypeId();
+        if (typeId == ElementId.InvalidElementId) return null;
+        var type = element.Document.GetElement(typeId);
+        return type?.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK)?.AsString();
+    }
+
+    private static Dictionary<string, object?>? BuildMetadata(Element element, NodeKind kind)
+    {
+        Dictionary<string, object?>? meta = null;
+
+        if (kind is NodeKind.Equipment or NodeKind.Apparatus)
+        {
+            var mark = GetMark(element);
+            if (mark != null)
+            {
+                meta ??= new();
+                meta["Mark"] = mark;
+            }
+        }
+        else if (kind == NodeKind.Terminal)
+        {
+            var typeMark = GetTypeMark(element);
+            if (typeMark != null)
+            {
+                meta ??= new();
+                meta["TypeMark"] = typeMark;
+            }
         }
 
-        return element.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString();
+        return meta;
     }
 }

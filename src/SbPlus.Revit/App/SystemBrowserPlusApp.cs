@@ -1,5 +1,9 @@
 using System.Reflection;
+using Autodesk.Revit.DB.Events;
 using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Events;
+using SbPlus.Revit.Inspection;
+using SbPlus.Revit.Settings;
 using SbPlus.Revit.UI;
 
 namespace SbPlus.Revit.App;
@@ -9,38 +13,100 @@ public class SystemBrowserPlusApp : IExternalApplication
     public static readonly DockablePaneId PaneId =
         new(new Guid("7358E844-AE81-48AA-87F8-99B0DF908AE1"));
 
+    private SystemBrowserViewModel? _viewModel;
+    private SettingsStore? _settingsStore;
+    private ThemeService? _themeService;
+
     public Result OnStartup(UIControlledApplication application)
     {
+        DebugLog.Write("App", "OnStartup begin");
+
         RegisterDockablePane(application);
         CreateRibbonPanel(application);
+
+        application.ControlledApplication.DocumentOpened += OnDocumentOpened;
+        application.ControlledApplication.DocumentClosing += OnDocumentClosing;
+        application.ViewActivated += OnViewActivated;
+
+        DebugLog.Write("App", $"OnStartup complete — log file: {DebugLog.FilePath}");
         return Result.Succeeded;
     }
 
     public Result OnShutdown(UIControlledApplication application)
     {
+        DebugLog.Write("App", "OnShutdown");
+        _viewModel?.StopSelectionPolling();
+
+        application.ControlledApplication.DocumentOpened -= OnDocumentOpened;
+        application.ControlledApplication.DocumentClosing -= OnDocumentClosing;
+        application.ViewActivated -= OnViewActivated;
+
         return Result.Succeeded;
+    }
+
+    private void OnDocumentOpened(object? sender, DocumentOpenedEventArgs e)
+    {
+        DebugLog.Write("App", $"DocumentOpened: {e.Document?.Title ?? "(null)"}");
+        _viewModel?.OnDocumentAvailable();
+    }
+
+    private void OnDocumentClosing(object? sender, DocumentClosingEventArgs e)
+    {
+        DebugLog.Write("App", $"DocumentClosing: {e.Document?.Title ?? "(null)"}");
+        _viewModel?.OnDocumentClosing();
+    }
+
+    private void OnViewActivated(object? sender, ViewActivatedEventArgs e)
+    {
+        var prev = e.PreviousActiveView?.Document?.Title;
+        var curr = e.CurrentActiveView?.Document?.Title;
+        DebugLog.Write("App", $"ViewActivated: prev={prev ?? "(null)"} curr={curr ?? "(null)"}");
+
+        if (prev != curr)
+        {
+            DebugLog.Write("App", "Document changed — calling OnDocumentAvailable");
+            _viewModel?.OnDocumentAvailable();
+        }
     }
 
     private void RegisterDockablePane(UIControlledApplication application)
     {
-        var viewModel = new SystemBrowserViewModel();
+        DebugLog.Write("App", "RegisterDockablePane begin");
+        _settingsStore = new SettingsStore();
+        _settingsStore.Load();
+        _themeService = new ThemeService();
+        _themeService.Initialize(application);
+        _viewModel = new SystemBrowserViewModel(_settingsStore, _themeService);
+        SystemBrowserViewModel.RegisterInspectProvider(new DuctInspectDataProvider());
+        SystemBrowserViewModel.RegisterInspectProvider(new PipingInspectDataProvider());
         var paneProvider = new SystemBrowserPane();
-        paneProvider.Initialize(viewModel);
+        paneProvider.Initialize(_viewModel);
+        _viewModel.ApplyInitialTheme();
 
         if (!DockablePane.PaneIsRegistered(PaneId))
         {
             application.RegisterDockablePane(PaneId, "SystemBrowser+", paneProvider);
+            DebugLog.Write("App", "Pane registered");
+        }
+        else
+        {
+            DebugLog.Write("App", "Pane already registered");
         }
     }
 
     private void CreateRibbonPanel(UIControlledApplication application)
     {
+        var icon = new System.Windows.Media.Imaging.BitmapImage(
+            new Uri("pack://application:,,,/SbPlus.Revit;component/Resources/icon-systembrowser.png"));
+
         var panel = application.CreateRibbonPanel("SystemBrowser+");
         var buttonData = new PushButtonData(
             "TogglePane",
             "SystemBrowser+",
             Assembly.GetExecutingAssembly().Location,
             typeof(TogglePaneCommand).FullName!);
+        buttonData.LargeImage = icon;
+        buttonData.Image = icon;
         panel.AddItem(buttonData);
 
         var extractData = new PushButtonData(
@@ -48,6 +114,9 @@ public class SystemBrowserPlusApp : IExternalApplication
             "Extract\nSystem",
             Assembly.GetExecutingAssembly().Location,
             typeof(ExtractSystemCommand).FullName!);
+        extractData.LargeImage = icon;
+        extractData.Image = icon;
         panel.AddItem(extractData);
+        DebugLog.Write("App", "Ribbon panel created");
     }
 }

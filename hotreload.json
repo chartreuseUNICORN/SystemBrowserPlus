@@ -8,6 +8,18 @@
       "project": "src/SbPlus.Revit/SbPlus.Revit.csproj",
       "configuration": "Debug.R{rv}"
     },
+    "extract-duct": {
+      "assemblyPath": "src/SbPlus.Revit/bin/Debug.R{rv}/SbPlus.Revit.dll",
+      "fullClassName": "SbPlus.Revit.App.ExtractDuctCommand",
+      "project": "src/SbPlus.Revit/SbPlus.Revit.csproj",
+      "configuration": "Debug.R{rv}"
+    },
+    "probe-params": {
+      "assemblyPath": "src/SbPlus.Revit/bin/Debug.R{rv}/SbPlus.Revit.dll",
+      "fullClassName": "SbPlus.Revit.App.ProbeParamsCommand",
+      "project": "src/SbPlus.Revit/SbPlus.Revit.csproj",
+      "configuration": "Debug.R{rv}"
+    },
     "toggle-pane": {
       "assemblyPath": "src/SbPlus.Revit/bin/Debug.R{rv}/SbPlus.Revit.dll",
       "fullClassName": "SbPlus.Revit.App.TogglePaneCommand",

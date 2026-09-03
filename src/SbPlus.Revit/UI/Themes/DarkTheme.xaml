@@ -1,0 +1,12 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="SbPanelBackground" Color="#2D2D30" />
+    <SolidColorBrush x:Key="SbToolbarBackground" Color="#3E3E42" />
+    <SolidColorBrush x:Key="SbTextForeground" Color="#F1F1F1" />
+    <SolidColorBrush x:Key="SbSecondaryText" Color="#999999" />
+    <SolidColorBrush x:Key="SbBorderBrush" Color="#555555" />
+    <SolidColorBrush x:Key="SbInspectOverlayBackground" Color="#E02D2D30" />
+    <SolidColorBrush x:Key="SbButtonBackground" Color="#3E3E42" />
+    <SolidColorBrush x:Key="SbButtonForeground" Color="#F1F1F1" />
+    <SolidColorBrush x:Key="SbComboBoxBackground" Color="#3E3E42" />
+</ResourceDictionary>

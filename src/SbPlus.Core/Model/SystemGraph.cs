@@ -2,9 +2,11 @@ namespace SbPlus.Core.Model;
 
 public sealed record SystemGraph
 {
-    public required long SystemId { get; init; }
-    public required string SystemName { get; init; }
+    public required string SystemTypeName { get; init; }
     public required Discipline Discipline { get; init; }
+    public IReadOnlyList<long> SystemIds { get; init; } = [];
+    public string? RootNodeId { get; init; }
     public IReadOnlyList<SysNode> Nodes { get; init; } = [];
     public IReadOnlyList<SysEdge> Edges { get; init; } = [];
+    public CriticalPathInfo? CriticalPath { get; init; }
 }

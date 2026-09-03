@@ -1,20 +1,21 @@
 <UserControl x:Class="SbPlus.Revit.UI.SystemBrowserPane"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Background="{DynamicResource {x:Static SystemColors.WindowBrushKey}}">
+             xmlns:converters="clr-namespace:SbPlus.Revit.UI.Converters"
+             Background="{DynamicResource SbPanelBackground}">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+        <converters:StringToVisibilityConverter x:Key="StringToVisibility" />
+    </UserControl.Resources>
     <DockPanel>
         <!-- Toolbar -->
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="4">
-            <ComboBox ItemsSource="{Binding AvailableDisciplines}"
-                      SelectedItem="{Binding SelectedDiscipline}"
-                      MinWidth="80" Margin="0,0,4,0"
-                      ToolTip="Filter by discipline">
-                <ComboBox.ItemTemplate>
-                    <DataTemplate>
-                        <TextBlock Text="{Binding}" />
-                    </DataTemplate>
-                </ComboBox.ItemTemplate>
-            </ComboBox>
+        <DockPanel DockPanel.Dock="Top" Margin="4" LastChildFill="False"
+                   Panel.ZIndex="10"
+                   Background="{DynamicResource SbToolbarBackground}">
+            <ComboBox ItemsSource="{Binding AvailableSystemTypes}"
+                      SelectedItem="{Binding SelectedSystemType}"
+                      MinWidth="120" Margin="0,0,4,0"
+                      ToolTip="Filter by system type" />
 
             <ComboBox ItemsSource="{Binding FilteredSystems}"
                       SelectedItem="{Binding SelectedSystem}"
@@ -31,16 +32,174 @@
                     Content="Load"
                     Padding="6,2" Margin="4,0,0,0"
                     ToolTip="Load systems from document" />
-        </StackPanel>
+
+            <ToggleButton x:Name="InspectToggle"
+                          IsChecked="{Binding IsInspectMode, Mode=OneWay}"
+                          Command="{Binding ToggleInspectModeCommand}"
+                          Content="Inspect"
+                          Padding="6,2" Margin="8,0,0,0"
+                          ToolTip="Toggle inspect mode — hover nodes for analysis data" />
+
+            <ToggleButton IsChecked="{Binding ShowCriticalPath, Mode=OneWay}"
+                          Command="{Binding ToggleCriticalPathCommand}"
+                          Content="Critical Path"
+                          Padding="6,2" Margin="4,0,0,0"
+                          ToolTip="Highlight critical pressure path (duct systems)" />
+
+            <Button DockPanel.Dock="Right"
+                    Command="{Binding ToggleSettingsCommand}"
+                    Content="&#x2699;" FontSize="16" Padding="4,0"
+                    Foreground="{DynamicResource SbTextForeground}"
+                    ToolTip="Settings" />
+
+            <Button DockPanel.Dock="Right"
+                    Command="{Binding CaptureToSheetCommand}"
+                    Content="To Sheet" Padding="6,2" Margin="0,0,4,0"
+                    Foreground="{DynamicResource SbTextForeground}"
+                    ToolTip="Capture graph and insert on the active sheet view" />
+
+            <Button DockPanel.Dock="Right"
+                    Command="{Binding CaptureToFileCommand}"
+                    Content="Save" Padding="6,2" Margin="0,0,4,0"
+                    Foreground="{DynamicResource SbTextForeground}"
+                    ToolTip="Save graph as PNG or SVG" />
+        </DockPanel>
 
         <!-- Status bar -->
         <TextBlock DockPanel.Dock="Bottom"
                    Text="{Binding StatusMessage}"
                    Margin="4,2"
-                   Foreground="{DynamicResource {x:Static SystemColors.GrayTextBrushKey}}"
+                   Panel.ZIndex="10"
+                   Background="{DynamicResource SbPanelBackground}"
+                   Foreground="{DynamicResource SbSecondaryText}"
                    FontSize="11" />
 
-        <!-- Graph viewer host -->
-        <DockPanel x:Name="GraphPanel" />
+        <!-- Graph viewer host + inspect overlay -->
+        <Grid>
+            <DockPanel x:Name="GraphPanel" ClipToBounds="True" />
+
+            <Canvas x:Name="InspectCanvas" IsHitTestVisible="False">
+                <Border x:Name="InspectOverlay" Visibility="Collapsed"
+                        Canvas.Left="0" Canvas.Top="0"
+                        Background="{DynamicResource SbInspectOverlayBackground}"
+                        BorderBrush="{DynamicResource SbBorderBrush}"
+                        BorderThickness="1" CornerRadius="4" Padding="8"
+                        MaxWidth="280">
+                    <StackPanel x:Name="InspectPanel" />
+                </Border>
+            </Canvas>
+
+            <!-- Settings flyout -->
+            <Border x:Name="SettingsPanel"
+                    Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVisibility}}"
+                    HorizontalAlignment="Right" Width="320"
+                    Background="{DynamicResource SbPanelBackground}"
+                    BorderBrush="{DynamicResource SbBorderBrush}"
+                    BorderThickness="1,0,0,0"
+                    Panel.ZIndex="20">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="12">
+                        <TextBlock Text="Settings" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SbTextForeground}"
+                                   Margin="0,0,0,12" />
+
+                        <TextBlock Text="Color Scheme" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SbTextForeground}"
+                                   Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding ColorSchemeModes}"
+                                  SelectedItem="{Binding SelectedColorScheme}"
+                                  Margin="0,0,0,12" />
+
+                        <TextBlock Text="Layout Direction" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SbTextForeground}"
+                                   Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding LayoutDirections}"
+                                  SelectedItem="{Binding SelectedLayoutDirection}"
+                                  Margin="0,0,0,12" />
+
+                        <TextBlock Text="Category Overrides" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SbTextForeground}"
+                                   Margin="0,8,0,4" />
+                        <ItemsControl ItemsSource="{Binding CategorySettings}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Expander Header="{Binding CategoryName}" Margin="0,0,0,4"
+                                              Foreground="{DynamicResource SbTextForeground}">
+                                        <StackPanel Margin="12,4,0,0">
+                                            <TextBlock Text="Shape"
+                                                       Foreground="{DynamicResource SbTextForeground}" />
+                                            <ComboBox ItemsSource="{Binding AvailableShapes}"
+                                                      SelectedItem="{Binding SelectedShape}"
+                                                      Margin="0,0,0,4" />
+
+                                            <TextBlock Text="Label Pattern"
+                                                       Foreground="{DynamicResource SbTextForeground}" />
+                                            <TextBox Text="{Binding LabelFormat, UpdateSourceTrigger=PropertyChanged}"
+                                                     Margin="0,0,0,2">
+                                                <TextBox.ToolTip>
+                                                    <TextBlock>
+                                                        <Run Text="Default: " /><Run Text="{Binding DefaultLabelPattern, Mode=OneWay}" FontWeight="SemiBold" /><LineBreak />
+                                                        <Run Text="[Property] = node field (ElementId, Name, Kind, Category)" /><LineBreak />
+                                                        <Run Text="{}{Parameter} = Revit param via LookupParameter" /><LineBreak />
+                                                        <Run Text="\n = newline" /><LineBreak />
+                                                        <Run Text="Click Apply below to save and regenerate the graph." FontStyle="Italic" />
+                                                    </TextBlock>
+                                                </TextBox.ToolTip>
+                                                <TextBox.Style>
+                                                    <Style TargetType="TextBox">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsLabelFormatValid}" Value="False">
+                                                                <Setter Property="FontStyle" Value="Italic" />
+                                                                <Setter Property="Foreground" Value="#D32F2F" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBox.Style>
+                                            </TextBox>
+                                            <TextBlock Text="{Binding LabelFormatError}"
+                                                       Visibility="{Binding LabelFormatError, Converter={StaticResource StringToVisibility}}"
+                                                       Foreground="#D32F2F" FontSize="11" TextWrapping="Wrap"
+                                                       Margin="0,0,0,4" />
+
+                                            <TextBlock Text="Inspect Pattern"
+                                                       Foreground="{DynamicResource SbTextForeground}" />
+                                            <TextBox Text="{Binding InspectFormat, UpdateSourceTrigger=PropertyChanged}"
+                                                     Margin="0,0,0,2">
+                                                <TextBox.ToolTip>
+                                                    <TextBlock>
+                                                        <Run Text="Default: " /><Run Text="{Binding DefaultInspectPattern, Mode=OneWay, TargetNullValue='(none)'}" FontWeight="SemiBold" /><LineBreak />
+                                                        <Run Text="[Property] = node field (ElementId, Name, Kind, Category)" /><LineBreak />
+                                                        <Run Text="{}{Parameter} = Revit param via LookupParameter" /><LineBreak />
+                                                        <Run Text="\n = newline" /><LineBreak />
+                                                        <Run Text="Click Apply below to save and regenerate the graph." FontStyle="Italic" />
+                                                    </TextBlock>
+                                                </TextBox.ToolTip>
+                                                <TextBox.Style>
+                                                    <Style TargetType="TextBox">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsInspectFormatValid}" Value="False">
+                                                                <Setter Property="FontStyle" Value="Italic" />
+                                                                <Setter Property="Foreground" Value="#D32F2F" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBox.Style>
+                                            </TextBox>
+                                            <TextBlock Text="{Binding InspectFormatError}"
+                                                       Visibility="{Binding InspectFormatError, Converter={StaticResource StringToVisibility}}"
+                                                       Foreground="#D32F2F" FontSize="11" TextWrapping="Wrap"
+                                                       Margin="0,0,0,4" />
+                                        </StackPanel>
+                                    </Expander>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <Button Content="Apply" Command="{Binding ApplySettingsCommand}"
+                                HorizontalAlignment="Stretch" Margin="0,12,0,0" Padding="0,6" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
     </DockPanel>
 </UserControl>

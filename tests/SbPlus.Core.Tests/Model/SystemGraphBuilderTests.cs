@@ -9,7 +9,7 @@ public class SystemGraphBuilderTests
     public void BuildLinearGraph()
     {
         var builder = new SystemGraphBuilder()
-            .SetSystem(1, "Test System", Discipline.Piping)
+            .SetSystemType("Test System", Discipline.Piping).AddSystemId(1)
             .AddNode("A", 100, NodeKind.Equipment)
             .AddNode("B", 200, NodeKind.Junction)
             .AddNode("C", 300, NodeKind.Terminal);
@@ -31,7 +31,7 @@ public class SystemGraphBuilderTests
     public void BuildCyclicGraph()
     {
         var builder = new SystemGraphBuilder()
-            .SetSystem(2, "Cyclic System", Discipline.Piping)
+            .SetSystemType("Cyclic System", Discipline.Piping).AddSystemId(2)
             .AddNode("A", 100, NodeKind.Equipment)
             .AddNode("B", 200, NodeKind.Junction)
             .AddNode("C", 300, NodeKind.Junction);
@@ -52,7 +52,7 @@ public class SystemGraphBuilderTests
     public void BuildGraphWithInlineComponents()
     {
         var builder = new SystemGraphBuilder()
-            .SetSystem(3, "Inline Component System", Discipline.Piping)
+            .SetSystemType("Inline Component System", Discipline.Piping).AddSystemId(3)
             .AddNode("A", 100, NodeKind.Equipment)
             .AddNode("B", 200, NodeKind.Terminal);
 
@@ -73,11 +73,11 @@ public class SystemGraphBuilderTests
     public void BuildEmptyGraph()
     {
         var graph = new SystemGraphBuilder()
-            .SetSystem(4, "Empty System", Discipline.Piping)
+            .SetSystemType("Empty System", Discipline.Piping).AddSystemId(4)
             .Build();
 
-        Assert.Equal(4, graph.SystemId);
-        Assert.Equal("Empty System", graph.SystemName);
+        Assert.Contains(4L, graph.SystemIds);
+        Assert.Equal("Empty System", graph.SystemTypeName);
         Assert.Equal(Discipline.Piping, graph.Discipline);
         Assert.Empty(graph.Nodes);
         Assert.Empty(graph.Edges);
@@ -87,7 +87,7 @@ public class SystemGraphBuilderTests
     public void RejectDuplicateNodeId()
     {
         var builder = new SystemGraphBuilder()
-            .SetSystem(5, "Duplicate Node System", Discipline.Piping)
+            .SetSystemType("Duplicate Node System", Discipline.Piping).AddSystemId(5)
             .AddNode("A", 100, NodeKind.Equipment)
             .AddNode("A", 101, NodeKind.Terminal);
 
@@ -100,7 +100,7 @@ public class SystemGraphBuilderTests
     public void RejectInvalidT(double t)
     {
         var builder = new SystemGraphBuilder()
-            .SetSystem(6, "Invalid T System", Discipline.Piping)
+            .SetSystemType("Invalid T System", Discipline.Piping).AddSystemId(6)
             .AddNode("A", 100, NodeKind.Equipment)
             .AddNode("B", 200, NodeKind.Terminal);
 
@@ -114,7 +114,7 @@ public class SystemGraphBuilderTests
     public void RejectDanglingEdge()
     {
         var builder = new SystemGraphBuilder()
-            .SetSystem(7, "Dangling Edge System", Discipline.Piping)
+            .SetSystemType("Dangling Edge System", Discipline.Piping).AddSystemId(7)
             .AddNode("A", 100, NodeKind.Equipment);
 
         builder.AddEdge("A", "does-not-exist", EdgeKind.Modeled);

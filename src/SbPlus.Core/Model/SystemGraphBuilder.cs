@@ -2,10 +2,11 @@ namespace SbPlus.Core.Model;
 
 public sealed class SystemGraphBuilder
 {
-    private bool _systemSet;
-    private long _systemId;
-    private string _systemName = string.Empty;
+    private bool _systemTypeSet;
+    private string _systemTypeName = string.Empty;
     private Discipline _discipline;
+    private readonly List<long> _systemIds = [];
+    private string? _rootNodeId;
 
     private readonly List<SysNode> _nodes = [];
     private readonly List<EdgeBuilder> _edges = [];
@@ -15,15 +16,28 @@ public sealed class SystemGraphBuilder
         public required string SourceId { get; init; }
         public required string TargetId { get; init; }
         public required EdgeKind Kind { get; init; }
+        public string? ColorHex { get; init; }
         public List<InlineComponent> InlineComponents { get; } = [];
+        public Dictionary<string, object?>? Metadata { get; init; }
     }
 
-    public SystemGraphBuilder SetSystem(long systemId, string systemName, Discipline discipline)
+    public SystemGraphBuilder SetSystemType(string typeName, Discipline discipline)
     {
-        _systemId = systemId;
-        _systemName = systemName;
+        _systemTypeName = typeName;
         _discipline = discipline;
-        _systemSet = true;
+        _systemTypeSet = true;
+        return this;
+    }
+
+    public SystemGraphBuilder AddSystemId(long systemId)
+    {
+        _systemIds.Add(systemId);
+        return this;
+    }
+
+    public SystemGraphBuilder SetRootNodeId(string rootNodeId)
+    {
+        _rootNodeId = rootNodeId;
         return this;
     }
 
@@ -49,13 +63,16 @@ public sealed class SystemGraphBuilder
         return this;
     }
 
-    public int AddEdge(string sourceId, string targetId, EdgeKind kind)
+    public int AddEdge(string sourceId, string targetId, EdgeKind kind,
+        string? colorHex = null, Dictionary<string, object?>? metadata = null)
     {
         _edges.Add(new EdgeBuilder
         {
             SourceId = sourceId,
             TargetId = targetId,
             Kind = kind,
+            ColorHex = colorHex,
+            Metadata = metadata,
         });
         return _edges.Count - 1;
     }
@@ -81,9 +98,9 @@ public sealed class SystemGraphBuilder
 
     public SystemGraph Build()
     {
-        if (!_systemSet)
+        if (!_systemTypeSet)
         {
-            throw new InvalidOperationException("System info has not been set. Call SetSystem() before Build().");
+            throw new InvalidOperationException("System type has not been set. Call SetSystemType() before Build().");
         }
 
         var seenIds = new HashSet<string>();
@@ -129,15 +146,20 @@ public sealed class SystemGraphBuilder
                 SourceId = e.SourceId,
                 TargetId = e.TargetId,
                 Kind = e.Kind,
+                ColorHex = e.ColorHex,
                 InlineComponents = e.InlineComponents.ToList(),
+                Metadata = e.Metadata is not null
+                    ? new Dictionary<string, object?>(e.Metadata)
+                    : new Dictionary<string, object?>(),
             })
             .ToList();
 
         return new SystemGraph
         {
-            SystemId = _systemId,
-            SystemName = _systemName,
+            SystemTypeName = _systemTypeName,
             Discipline = _discipline,
+            SystemIds = _systemIds.ToList(),
+            RootNodeId = _rootNodeId,
             Nodes = _nodes.ToList(),
             Edges = edges,
         };

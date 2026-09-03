@@ -17,15 +17,28 @@ Revit add-in: schematic graph viewer (MSAGL) in a dockable pane with bidirection
 **Phase 1 — Extraction** (complete)
 PipingExtractor walks connector topology, classifies nodes, flattens runs to edges, records inline components. Tested on CHWS 2 system.
 
-**Phase 2 — MSAGL Graph Layout** (in progress)
-WpfGraphControl hosted in dockable pane with system picker, discipline filter, and solid/dashed edge styling. MVVM architecture with AsyncRequestExternalEvent for Revit thread marshaling. Needs integration testing in Revit.
+**Phase 2 — MSAGL Graph Layout** (complete)
+WpfGraphControl hosted in dockable pane with system picker, discipline filter, and solid/dashed edge styling. MVVM architecture with AsyncRequestExternalEvent for Revit thread marshaling. Integration tested in Revit.
+
+**Phase 3 — Interaction & Selection Sync** (complete, pending Revit integration test)
+Multi-system graph model (all systems of same SystemType merged). SystemType picker replaces Discipline filter. Edge coloring from MEPSystemType.LineColor. Bidirectional selection sync (Graph→Model via click + ExternalEvent; Model→Graph via DispatcherTimer polling). Tooltips on hover. Document event handling (open/close/view switch). Parameter polling for dynamic labels (2s timer, Mark/TypeMark). 52 unit tests pass.
+
+**Phase 4 — Electrical Systems** (complete, pending Revit integration test)
+ElectricalExtractor walks panel→circuit→child topology. NodeKind.Panel with steel-blue styling. Panel picker: second combobox shows panels (not circuits) with `<All>` for building-wide network. Supports all ElectricalSystemType subclasses (PowerCircuit, Data, Telephone, FireAlarm, etc.). Top-to-bottom Sugiyama layout for electrical trees.
+
+**Phase 5 — Inspect Mode & Critical Path** (complete, pending Revit integration test)
+Inspect toggle button changes cursor to Help, displays element analysis data on hover via floating overlay. IInspectDataProvider interface for extensibility. DuctInspectDataProvider reads flow, velocity, velocity pressure, static pressure from BuiltInParameters; connector flow for components. PipingInspectDataProvider at parity. Critical path toggle extracts MEPSystem.GetCriticalPathSectionNumbers(), highlights path elements with red outline/edges, shows per-element pressure drops in inspect overlay. Works for both duct and piping systems.
+
+**Phase 6 — User Settings** (complete, pending Revit integration test)
+Per-discipline settings with category-level overrides. Settings model in SbPlus.Core (pure .NET): `UserSettings`, `DisciplineSettings`, `CategorySymbolConfig`, `EffectiveConfigResolver`. Layout direction (Sugiyama LR/TB) configurable per discipline. Symbol shape (Box, RoundedBox, Ellipse) configurable per category. Label and inspect format strings (`{placeholder}` patterns) editable per category. Dark mode: `ThemeService` wraps `UIThemeManager.CurrentTheme` + `ThemeChanged` event; Light/Dark ResourceDictionary swap. Settings persisted to `%APPDATA%\SystemBrowserPlus\settings.json`. Gear icon (top-right) opens right-side flyout panel with color scheme picker, layout direction, and per-category overrides (shape, label pattern, inspect pattern). Live apply-on-change. 65 unit tests pass.
+
+**Phase 7 — Graph Capture & Export** (complete, pending Revit integration test)
+Save graph as PNG (WPF `RenderTargetBitmap` on GraphPanel, 2x DPI) or SVG (`SvgGraphWriter`). "Save" button opens `SaveFileDialog` with PNG/SVG filter. "To Sheet" button captures PNG to temp file and inserts on the active `ViewSheet` via `ImageType.Create` + `ImageInstance.Create` in an ExternalEvent transaction. Both buttons docked right in toolbar. 65 unit tests pass (no Core changes).
 
 Open questions from plan §1.3:
 1. Minimum Revit version? → 2025 (net8.0-windows)
-2. Discipline priority order for v1?
-3. Single system or multi-system overlay?
-4. Linked-model elements in scope?
-5. Export: files only, or Revit drafting view generation?
+2. Linked-model elements in scope?
+3. Export: files only, or Revit drafting view generation?
 
 ## Solution Structure
 

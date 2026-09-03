@@ -19,7 +19,7 @@ public class SerializationRoundTripTests
     public void SimpleGraphRoundTrip()
     {
         var builder = new SystemGraphBuilder()
-            .SetSystem(12345, "Hot Water Supply", Discipline.Piping)
+            .SetSystemType("Hot Water Supply", Discipline.Piping).AddSystemId(12345)
             .AddNode("elem_67890", 67890, NodeKind.Equipment, "P-1", "Mechanical Equipment")
             .AddNode("elem_67891", 67891, NodeKind.Junction, "J-1", "Pipe Fittings");
 
@@ -34,7 +34,7 @@ public class SerializationRoundTripTests
     public void GraphWithInlineComponentsRoundTrip()
     {
         var builder = new SystemGraphBuilder()
-            .SetSystem(12345, "Hot Water Supply", Discipline.Piping)
+            .SetSystemType("Hot Water Supply", Discipline.Piping).AddSystemId(12345)
             .AddNode("elem_67890", 67890, NodeKind.Equipment, "P-1", "Mechanical Equipment")
             .AddNode("elem_67891", 67891, NodeKind.Terminal, "T-1", "Sprinklers");
 
@@ -69,7 +69,7 @@ public class SerializationRoundTripTests
         };
 
         var graph = new SystemGraphBuilder()
-            .SetSystem(12345, "Hot Water Supply", Discipline.Piping)
+            .SetSystemType("Hot Water Supply", Discipline.Piping).AddSystemId(12345)
             .AddNode("elem_67890", 67890, NodeKind.Equipment, "P-1", "Mechanical Equipment", metadata)
             .Build();
 
@@ -89,7 +89,7 @@ public class SerializationRoundTripTests
     public void EmptyGraphRoundTrip()
     {
         var graph = new SystemGraphBuilder()
-            .SetSystem(1, "Empty System", Discipline.Duct)
+            .SetSystemType("Empty System", Discipline.Duct).AddSystemId(1)
             .Build();
 
         AssertRoundTrips(graph);
@@ -105,7 +105,7 @@ public class SerializationRoundTripTests
     public void CyclicGraphRoundTrip()
     {
         var builder = new SystemGraphBuilder()
-            .SetSystem(2, "Cyclic System", Discipline.Piping)
+            .SetSystemType("Cyclic System", Discipline.Piping).AddSystemId(2)
             .AddNode("A", 100, NodeKind.Equipment)
             .AddNode("B", 200, NodeKind.Junction)
             .AddNode("C", 300, NodeKind.Junction);
@@ -131,7 +131,7 @@ public class SerializationRoundTripTests
     public void VerifyJsonFormat()
     {
         var builder = new SystemGraphBuilder()
-            .SetSystem(12345, "Hot Water Supply", Discipline.Piping)
+            .SetSystemType("Hot Water Supply", Discipline.Piping).AddSystemId(12345)
             .AddNode("elem_67890", 67890, NodeKind.Equipment, "P-1", "Mechanical Equipment")
             .AddNode("elem_67891", 67891, NodeKind.Terminal, "T-1", "Sprinklers");
 
@@ -141,9 +141,9 @@ public class SerializationRoundTripTests
         var graph = builder.Build();
         var json = SystemGraphSerializer.Serialize(graph);
 
-        Assert.Contains("\"systemId\": 12345", json);
-        Assert.Contains("\"systemName\": \"Hot Water Supply\"", json);
+        Assert.Contains("\"systemTypeName\": \"Hot Water Supply\"", json);
         Assert.Contains("\"discipline\": \"Piping\"", json);
+        Assert.Contains("\"systemIds\"", json);
         Assert.Contains("\"nodes\"", json);
         Assert.Contains("\"edges\"", json);
         Assert.Contains("\"id\": \"elem_67890\"", json);

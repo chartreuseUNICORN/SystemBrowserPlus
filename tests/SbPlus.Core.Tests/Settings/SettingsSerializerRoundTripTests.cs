@@ -1,0 +1,100 @@
+using SbPlus.Core.Layout;
+using SbPlus.Core.Model;
+using SbPlus.Core.Settings;
+using Xunit;
+
+namespace SbPlus.Core.Tests.Settings;
+
+public class SettingsSerializerRoundTripTests
+{
+    private static void AssertRoundTrips(UserSettings settings)
+    {
+        var json = SettingsSerializer.Serialize(settings);
+        var roundTripped = SettingsSerializer.Deserialize(json);
+        var roundTrippedJson = SettingsSerializer.Serialize(roundTripped);
+
+        Assert.Equal(json, roundTrippedJson);
+    }
+
+    [Fact]
+    public void EmptySettings_RoundTrips()
+    {
+        var settings = new UserSettings();
+
+        AssertRoundTrips(settings);
+
+        var json = SettingsSerializer.Serialize(settings);
+        var roundTripped = SettingsSerializer.Deserialize(json);
+
+        Assert.Equal(settings.ColorScheme, roundTripped.ColorScheme);
+        Assert.Empty(roundTripped.Disciplines);
+    }
+
+    [Fact]
+    public void WithDisciplineOverrides_RoundTrips()
+    {
+        var settings = new UserSettings
+        {
+            Disciplines = new Dictionary<Discipline, DisciplineSettings>
+            {
+                [Discipline.Piping] = new DisciplineSettings
+                {
+                    Layout = LayoutDirection.SugiyamaTopToBottom,
+                },
+            },
+        };
+
+        AssertRoundTrips(settings);
+
+        var json = SettingsSerializer.Serialize(settings);
+        var roundTripped = SettingsSerializer.Deserialize(json);
+
+        Assert.Equal(
+            LayoutDirection.SugiyamaTopToBottom,
+            roundTripped.Disciplines[Discipline.Piping].Layout);
+    }
+
+    [Fact]
+    public void WithCategoryOverrides_RoundTrips()
+    {
+        var settings = new UserSettings
+        {
+            Disciplines = new Dictionary<Discipline, DisciplineSettings>
+            {
+                [Discipline.Duct] = new DisciplineSettings
+                {
+                    CategoryOverrides = new Dictionary<string, CategorySymbolConfig>
+                    {
+                        ["Duct Fittings"] = new CategorySymbolConfig
+                        {
+                            Shape = SymbolShape.Ellipse,
+                            LabelFormat = "{Name}",
+                        },
+                    },
+                },
+            },
+        };
+
+        AssertRoundTrips(settings);
+
+        var json = SettingsSerializer.Serialize(settings);
+        var roundTripped = SettingsSerializer.Deserialize(json);
+
+        var over = roundTripped.Disciplines[Discipline.Duct].CategoryOverrides["Duct Fittings"];
+        Assert.Equal(SymbolShape.Ellipse, over.Shape);
+        Assert.Equal("{Name}", over.LabelFormat);
+    }
+
+    [Fact]
+    public void ColorSchemeMode_RoundTrips()
+    {
+        var settings = new UserSettings { ColorScheme = ColorSchemeMode.Dark };
+
+        AssertRoundTrips(settings);
+
+        var json = SettingsSerializer.Serialize(settings);
+        var roundTripped = SettingsSerializer.Deserialize(json);
+
+        Assert.Equal(ColorSchemeMode.Dark, roundTripped.ColorScheme);
+    }
+}

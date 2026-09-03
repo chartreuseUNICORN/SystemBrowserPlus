@@ -1,3 +1,3 @@
 namespace SbPlus.Core.Model;
 
-public sealed record SystemInfo(long SystemId, string Name, Discipline Discipline);
+public sealed record SystemInfo(long SystemId, string Name, string SystemTypeName, Discipline Discipline);

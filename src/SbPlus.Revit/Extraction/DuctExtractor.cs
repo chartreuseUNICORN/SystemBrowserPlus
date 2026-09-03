@@ -1,0 +1,485 @@
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
+using SbPlus.Core.Model;
+using SbPlus.Revit.App;
+
+namespace SbPlus.Revit.Extraction;
+
+public sealed class DuctExtractor : ISystemExtractor
+{
+    public SystemGraph Extract(MEPSystem system, Document doc)
+    {
+        var builder = new SystemGraphBuilder();
+        builder.SetSystemType(system.Name ?? "Unnamed", Discipline.Duct).AddSystemId(system.Id.Value);
+
+        var allElements = CollectAllSystemElements(system);
+        DebugLog.Write("DuctExtractor", $"System '{system.Name}' (Id:{system.Id.Value}): {allElements.Count} elements");
+
+        var root = FindRoot(system, allElements);
+        if (root == null)
+        {
+            DebugLog.Write("DuctExtractor", "No root element found; returning empty graph");
+            return builder.Build();
+        }
+
+        var rootId = root.Id.Value;
+        var rootNodeId = $"elem_{rootId}";
+        builder.SetRootNodeId(rootNodeId);
+        DebugLog.Write("DuctExtractor", $"Root: {root.Name} (Id:{rootId}, Category:{root.Category?.Name})");
+
+        var visited = new HashSet<long>();
+        var queue = new Queue<(Element Element, string ParentNodeId, long ParentElementId)>();
+
+        var rootConnCount = CountAllPhysicalConnectors(root);
+        var rootKind = NodeClassifier.Classify(root, rootConnCount);
+        builder.AddNode(rootNodeId, rootId, rootKind,
+            GetElementName(root), root.Category?.Name, BuildMetadata(root, rootKind));
+        visited.Add(rootId);
+
+        EnqueueNeighbors(root, rootNodeId, rootId, visited, allElements, queue);
+        RunBfs(queue, visited, allElements, builder);
+
+        var mainReached = visited.Count;
+        AddDisconnectedComponents(allElements, visited, builder, queue);
+
+        DebugLog.Write("DuctExtractor",
+            $"Extraction complete. Root={rootNodeId}, main component={mainReached}, total visited={visited.Count}");
+        return builder.Build();
+    }
+
+    private void RunBfs(
+        Queue<(Element Element, string ParentNodeId, long ParentElementId)> queue,
+        HashSet<long> visited,
+        Dictionary<long, Element> allElements,
+        SystemGraphBuilder builder)
+    {
+        while (queue.Count > 0)
+        {
+            var (element, parentNodeId, parentElementId) = queue.Dequeue();
+            var elemId = element.Id.Value;
+
+            if (visited.Contains(elemId))
+                continue;
+            visited.Add(elemId);
+
+            if (NodeClassifier.ShouldSkip(element))
+                continue;
+
+            var connCount = CountAllPhysicalConnectors(element);
+
+            if (connCount >= 3 && NodeClassifier.IsRunSegment(element))
+            {
+                var tapResult = TapParameterizer.Parameterize(element, parentElementId);
+                if (tapResult != null)
+                {
+                    ProcessTappedElement(element, tapResult, parentNodeId, builder,
+                        visited, allElements, queue);
+                    continue;
+                }
+            }
+
+            var nodeId = $"elem_{elemId}";
+            var kind = NodeClassifier.Classify(element, connCount);
+            builder.AddNode(nodeId, elemId, kind, GetElementName(element), element.Category?.Name, BuildMetadata(element, kind));
+            builder.AddEdge(parentNodeId, nodeId, EdgeKind.Modeled);
+
+            EnqueueNeighbors(element, nodeId, parentElementId, visited, allElements, queue);
+        }
+    }
+
+    private void ProcessTappedElement(
+        Element element,
+        TapParameterizer.Result tapResult,
+        string parentNodeId,
+        SystemGraphBuilder builder,
+        HashSet<long> visited,
+        Dictionary<long, Element> allElements,
+        Queue<(Element, string, long)> queue)
+    {
+        var elemId = element.Id.Value;
+        var prevNodeId = parentNodeId;
+
+        for (int i = 0; i < tapResult.OrderedTaps.Count; i++)
+        {
+            var tap = tapResult.OrderedTaps[i];
+            var junctionId = $"elem_{elemId}_j{i}";
+            builder.AddNode(junctionId, elemId, NodeKind.Junction,
+                GetElementName(element), element.Category?.Name,
+                new Dictionary<string, object?>
+                {
+                    ["TapIndex"] = i,
+                    ["TapCount"] = tapResult.OrderedTaps.Count,
+                });
+            builder.AddEdge(prevNodeId, junctionId, EdgeKind.Modeled);
+
+            if (tap.ConnectedElement != null)
+            {
+                var branchElemId = tap.ConnectedElement.Id.Value;
+                if (allElements.ContainsKey(branchElemId) && !visited.Contains(branchElemId))
+                    queue.Enqueue((tap.ConnectedElement, junctionId, elemId));
+            }
+
+            prevNodeId = junctionId;
+        }
+
+        var downNeighbor = TapParameterizer.FindConnectedNeighbor(tapResult.DownstreamEnd, elemId);
+        if (downNeighbor != null && allElements.ContainsKey(downNeighbor.Id.Value)
+            && !visited.Contains(downNeighbor.Id.Value))
+        {
+            queue.Enqueue((downNeighbor, prevNodeId, elemId));
+        }
+
+        var upNeighbor = TapParameterizer.FindConnectedNeighbor(tapResult.UpstreamEnd, elemId);
+        if (upNeighbor != null && allElements.ContainsKey(upNeighbor.Id.Value)
+            && !visited.Contains(upNeighbor.Id.Value))
+        {
+            queue.Enqueue((upNeighbor, parentNodeId, elemId));
+        }
+    }
+
+    private void AddDisconnectedComponents(
+        Dictionary<long, Element> allElements,
+        HashSet<long> visited,
+        SystemGraphBuilder builder,
+        Queue<(Element, string, long)> queue)
+    {
+        var componentCount = 0;
+        foreach (var (elemId, _) in allElements)
+        {
+            if (visited.Contains(elemId) || NodeClassifier.ShouldSkip(allElements[elemId]))
+                continue;
+
+            var component = DiscoverComponent(elemId, allElements, visited);
+            if (component.Count == 0) continue;
+
+            var root = FindComponentRoot(component);
+            componentCount++;
+            DebugLog.Write("DuctExtractor",
+                $"Disconnected component {componentCount}: {component.Count} elements, root={root.Name} (Id:{root.Id.Value}, Category:{root.Category?.Name})");
+
+            var rootId = root.Id.Value;
+            visited.Add(rootId);
+            var rootNodeId = $"elem_{rootId}";
+            var connCount = CountAllPhysicalConnectors(root);
+            var rootKind = NodeClassifier.Classify(root, connCount);
+            builder.AddNode(rootNodeId, rootId, rootKind,
+                GetElementName(root), root.Category?.Name, BuildMetadata(root, rootKind));
+
+            EnqueueNeighbors(root, rootNodeId, rootId, visited, allElements, queue);
+            RunBfs(queue, visited, allElements, builder);
+        }
+
+        if (componentCount > 0)
+            DebugLog.Write("DuctExtractor", $"{componentCount} disconnected component(s) not reachable from main root");
+    }
+
+    private List<Element> DiscoverComponent(
+        long startId,
+        Dictionary<long, Element> allElements,
+        HashSet<long> mainVisited)
+    {
+        var component = new List<Element>();
+        var localVisited = new HashSet<long>();
+        var localQueue = new Queue<long>();
+
+        localVisited.Add(startId);
+        localQueue.Enqueue(startId);
+
+        while (localQueue.Count > 0)
+        {
+            var currentId = localQueue.Dequeue();
+            var current = allElements[currentId];
+
+            if (NodeClassifier.ShouldSkip(current))
+                continue;
+
+            component.Add(current);
+
+            foreach (var connector in ConnectorIterator.Iterate(GetElementConnectors(current)))
+            {
+                if (!IsHvacPhysicalConnector(connector) || !connector.IsConnected)
+                    continue;
+                foreach (var refCon in ConnectorIterator.Iterate(connector.AllRefs))
+                {
+                    if (!IsHvacPhysicalConnector(refCon)) continue;
+                    var neighborId = refCon.Owner.Id.Value;
+                    if (mainVisited.Contains(neighborId) || !allElements.ContainsKey(neighborId))
+                        continue;
+                    if (!localVisited.Add(neighborId)) continue;
+                    localQueue.Enqueue(neighborId);
+                }
+            }
+        }
+
+        return component;
+    }
+
+    private static Element FindComponentRoot(List<Element> component)
+    {
+        Element? best = null;
+        int bestScore = -1;
+
+        foreach (var element in component)
+        {
+            var score = ScoreAsComponentRoot(element);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = element;
+            }
+        }
+
+        return best ?? component[0];
+    }
+
+    private static int ScoreAsComponentRoot(Element element)
+    {
+        var hasOpen = HasOpenHvacConnector(element);
+        var connCount = CountAllPhysicalConnectors(element);
+
+        int kindScore;
+        if (NodeClassifier.IsRunSegment(element))
+            kindScore = connCount >= 3 ? 100 : 80;
+        else
+        {
+            var cat = element.Category?.BuiltInCategory;
+            kindScore = cat switch
+            {
+                BuiltInCategory.OST_MechanicalEquipment => 90,
+                BuiltInCategory.OST_DuctFitting => 60,
+                _ => 10,
+            };
+        }
+
+        return (hasOpen ? 1000 : 0) + kindScore;
+    }
+
+    private static bool HasOpenHvacConnector(Element element)
+    {
+        foreach (var c in ConnectorIterator.Iterate(GetElementConnectors(element)))
+        {
+            if (IsHvacPhysicalConnector(c) && !c.IsConnected)
+                return true;
+        }
+        return false;
+    }
+
+    private void EnqueueNeighbors(
+        Element element,
+        string nodeId,
+        long parentElementId,
+        HashSet<long> visited,
+        Dictionary<long, Element> allElements,
+        Queue<(Element, string, long)> queue)
+    {
+        var elemId = element.Id.Value;
+        foreach (var connector in ConnectorIterator.Iterate(GetElementConnectors(element)))
+        {
+            if (!IsHvacPhysicalConnector(connector) || !connector.IsConnected)
+                continue;
+
+            foreach (var refCon in ConnectorIterator.Iterate(connector.AllRefs))
+            {
+                if (!IsHvacPhysicalConnector(refCon)) continue;
+                var neighbor = refCon.Owner;
+                var neighborId = neighbor.Id.Value;
+                if (neighborId == elemId || neighborId == parentElementId) continue;
+                if (!allElements.ContainsKey(neighborId) || visited.Contains(neighborId)) continue;
+                queue.Enqueue((neighbor, nodeId, elemId));
+            }
+        }
+    }
+
+    private static Element? FindRoot(MEPSystem system, Dictionary<long, Element> allElements)
+    {
+        var baseEquip = system.BaseEquipment;
+        if (baseEquip != null && allElements.ContainsKey(baseEquip.Id.Value))
+            return baseEquip;
+
+        DebugLog.Write("DuctExtractor",
+            baseEquip != null
+                ? $"BaseEquipment '{baseEquip.Name}' (Id:{baseEquip.Id.Value}) not in collected elements; falling back to flow direction analysis"
+                : "BaseEquipment is null; falling back to flow direction analysis");
+
+        var byFlow = FindRootByFlowDirection(system.Id.Value, allElements);
+        if (byFlow != null)
+        {
+            DebugLog.Write("DuctExtractor", $"Flow direction root: {byFlow.Name} (Id:{byFlow.Id.Value}, Category:{byFlow.Category?.Name})");
+            return byFlow;
+        }
+
+        DebugLog.Write("DuctExtractor", "Flow analysis inconclusive; falling back to first Equipment");
+        foreach (var element in allElements.Values)
+        {
+            if (element.Category?.BuiltInCategory == BuiltInCategory.OST_MechanicalEquipment)
+                return element;
+        }
+
+        return allElements.Values.FirstOrDefault();
+    }
+
+    private static Element? FindRootByFlowDirection(long systemId, Dictionary<long, Element> allElements)
+    {
+        Element? best = null;
+        int bestScore = 0;
+
+        foreach (var element in allElements.Values)
+        {
+            if (element.Category?.BuiltInCategory != BuiltInCategory.OST_MechanicalEquipment)
+                continue;
+
+            var connectors = GetElementConnectors(element);
+            if (connectors is null) continue;
+
+            int inCount = 0, outCount = 0;
+            foreach (var c in ConnectorIterator.Iterate(connectors))
+            {
+                if (!IsHvacPhysicalConnector(c)) continue;
+                if (c.MEPSystem?.Id.Value != systemId) continue;
+                if (c.Direction == FlowDirectionType.In) inCount++;
+                else if (c.Direction == FlowDirectionType.Out) outCount++;
+            }
+
+            var score = Math.Abs(outCount - inCount);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = element;
+            }
+        }
+
+        return best;
+    }
+
+    private static Dictionary<long, Element> CollectAllSystemElements(MEPSystem system)
+    {
+        var all = new Dictionary<long, Element>();
+        var systemId = system.Id.Value;
+
+        foreach (Element e in system.Elements)
+            if (e is not null) all[e.Id.Value] = e;
+
+        if (system is MechanicalSystem ms)
+        {
+            foreach (Element e in ms.DuctNetwork)
+                if (e is not null) all.TryAdd(e.Id.Value, e);
+        }
+
+        var stack = new Stack<Element>(all.Values);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            var connectors = GetElementConnectors(current);
+            if (connectors is null) continue;
+
+            foreach (var connector in ConnectorIterator.Iterate(connectors))
+            {
+                if (!IsHvacPhysicalConnector(connector) || !connector.IsConnected)
+                    continue;
+
+                foreach (var refCon in ConnectorIterator.Iterate(connector.AllRefs))
+                {
+                    if (!IsHvacPhysicalConnector(refCon)) continue;
+                    var neighbor = refCon.Owner;
+                    if (neighbor is null || !all.TryAdd(neighbor.Id.Value, neighbor))
+                        continue;
+
+                    if (ElementBelongsToSystem(neighbor, systemId))
+                        stack.Push(neighbor);
+                    else
+                        all.Remove(neighbor.Id.Value);
+                }
+            }
+        }
+
+        return all;
+    }
+
+    private static bool ElementBelongsToSystem(Element element, long systemId)
+    {
+        var connectors = GetElementConnectors(element);
+        if (connectors is null) return false;
+
+        foreach (var connector in ConnectorIterator.Iterate(connectors))
+        {
+            if (IsHvacPhysicalConnector(connector) && connector.MEPSystem?.Id.Value == systemId)
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsHvacPhysicalConnector(Connector connector)
+    {
+        return connector.Domain == Domain.DomainHvac
+            && connector.ConnectorType != ConnectorType.Logical;
+    }
+
+    private static ConnectorSet? GetElementConnectors(Element element)
+    {
+        return element switch
+        {
+            FamilyInstance fi => fi.MEPModel?.ConnectorManager?.Connectors,
+            MEPCurve curve => curve.ConnectorManager?.Connectors,
+            _ => null,
+        };
+    }
+
+    private static int CountAllPhysicalConnectors(Element element)
+    {
+        var count = 0;
+        foreach (var connector in ConnectorIterator.Iterate(GetElementConnectors(element)))
+        {
+            if (connector.ConnectorType != ConnectorType.Logical && connector.IsConnected)
+                count++;
+        }
+        return count;
+    }
+
+    private static string? GetElementName(Element element)
+    {
+        var name = element.Name;
+        if (!string.IsNullOrEmpty(name))
+            return name;
+        return element.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString();
+    }
+
+    private static string? GetMark(Element element)
+    {
+        return element.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString();
+    }
+
+    private static string? GetTypeMark(Element element)
+    {
+        var typeId = element.GetTypeId();
+        if (typeId == ElementId.InvalidElementId) return null;
+        var type = element.Document.GetElement(typeId);
+        return type?.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK)?.AsString();
+    }
+
+    private static Dictionary<string, object?>? BuildMetadata(Element element, NodeKind kind)
+    {
+        Dictionary<string, object?>? meta = null;
+
+        if (kind is NodeKind.Equipment or NodeKind.Apparatus)
+        {
+            var mark = GetMark(element);
+            if (mark != null)
+            {
+                meta ??= new();
+                meta["Mark"] = mark;
+            }
+        }
+        else if (kind == NodeKind.Terminal)
+        {
+            var typeMark = GetTypeMark(element);
+            if (typeMark != null)
+            {
+                meta ??= new();
+                meta["TypeMark"] = typeMark;
+            }
+        }
+
+        return meta;
+    }
+}
