@@ -82,6 +82,37 @@ public static class NodeSymbolCatalog
         Label = new LabelDef { Format = "[Name]" },
     };
 
+    /// <summary>
+    /// Shape/colour layer applied on top of the kind default for nodes that play a
+    /// role in a process loop, so the three columns of the ProcessLoop layout are
+    /// distinguishable at a glance. Category overrides still win over these.
+    /// </summary>
+    private static readonly Dictionary<NodeRole, RoleSymbolOverride> RoleOverrides = new()
+    {
+        // Heat transfer: warm fill in the same pastel family as the Equipment default.
+        [NodeRole.HeatTransfer] = new RoleSymbolOverride(
+            SymbolShape.Box,
+            new SymbolColor(250, 214, 190),
+            new SymbolColor(180, 100, 60)),
+        // Pumps: circular, matching the cool tone used for Apparatus.
+        [NodeRole.Pump] = new RoleSymbolOverride(
+            SymbolShape.Circle,
+            new SymbolColor(176, 224, 230),
+            new SymbolColor(70, 130, 180)),
+        // Loads: rounded box in the warm neutral used for Terminal.
+        [NodeRole.Load] = new RoleSymbolOverride(
+            SymbolShape.RoundedBox,
+            new SymbolColor(255, 248, 220),
+            new SymbolColor(190, 160, 90)),
+    };
+
     public static NodeSymbolConfig Get(NodeKind kind) =>
         Defaults.GetValueOrDefault(kind, Fallback);
+
+    /// <summary>
+    /// The role layer for <paramref name="role"/>, or null when the role carries no
+    /// styling of its own (<see cref="NodeRole.None"/>).
+    /// </summary>
+    public static RoleSymbolOverride? GetRoleOverride(NodeRole role) =>
+        RoleOverrides.TryGetValue(role, out var over) ? over : null;
 }

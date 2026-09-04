@@ -111,6 +111,57 @@ public class SystemGraphBuilderTests
     }
 
     [Fact]
+    public void AddClassification_DedupesAndIgnoresEmpty()
+    {
+        var graph = new SystemGraphBuilder()
+            .SetSystemType("Chilled Water", Discipline.Piping).AddSystemId(8)
+            .AddClassification("SupplyHydronic")
+            .AddClassification("ReturnHydronic")
+            .AddClassification("SupplyHydronic")
+            .AddClassification("")
+            .Build();
+
+        Assert.Equal(["SupplyHydronic", "ReturnHydronic"], graph.Classifications);
+    }
+
+    [Fact]
+    public void SetNodeRole_AppearsOnBuiltNode()
+    {
+        var graph = new SystemGraphBuilder()
+            .SetSystemType("Chilled Water", Discipline.Piping).AddSystemId(9)
+            .AddNode("A", 100, NodeKind.Equipment)
+            .SetNodeRole("A", NodeRole.HeatTransfer)
+            .AddNode("B", 200, NodeKind.Equipment, NodeRole.Pump)
+            .Build();
+
+        Assert.Equal(NodeRole.HeatTransfer, graph.Nodes[0].Role);
+        Assert.Equal(NodeRole.Pump, graph.Nodes[1].Role);
+    }
+
+    [Fact]
+    public void SetNodeRole_UnknownId_ThrowsAtBuild()
+    {
+        var builder = new SystemGraphBuilder()
+            .SetSystemType("Chilled Water", Discipline.Piping).AddSystemId(10)
+            .AddNode("A", 100, NodeKind.Equipment)
+            .SetNodeRole("does-not-exist", NodeRole.Pump);
+
+        Assert.Throws<InvalidOperationException>(() => builder.Build());
+    }
+
+    [Fact]
+    public void NodeRole_DefaultsToNone()
+    {
+        var graph = new SystemGraphBuilder()
+            .SetSystemType("Chilled Water", Discipline.Piping).AddSystemId(11)
+            .AddNode("A", 100, NodeKind.Equipment)
+            .Build();
+
+        Assert.Equal(NodeRole.None, Assert.Single(graph.Nodes).Role);
+        Assert.Empty(graph.Classifications);
+    }
+
+    [Fact]
     public void RejectDanglingEdge()
     {
         var builder = new SystemGraphBuilder()

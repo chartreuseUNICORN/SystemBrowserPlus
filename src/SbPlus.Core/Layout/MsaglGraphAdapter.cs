@@ -27,7 +27,7 @@ public static class MsaglGraphAdapter
 
         foreach (var node in systemGraph.Nodes)
         {
-            var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, ds);
+            var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, ds, node.Role);
             var msaglNode = graph.AddNode(node.Id);
             msaglNode.LabelText = LabelResolver.Resolve(node, config.Label);
             ApplyNodeStyle(msaglNode, config);
@@ -62,11 +62,19 @@ public static class MsaglGraphAdapter
             }
         }
 
+        var effective = LayoutSelector.Resolve(systemGraph, ds);
+
+        if (effective == LayoutDirection.ProcessLoop)
+        {
+            ProcessLoopLayout.Configure(graph, systemGraph);
+            return graph;
+        }
+
         var sugiyamaSettings = new Microsoft.Msagl.Layout.Layered.SugiyamaLayoutSettings();
         sugiyamaSettings.NodeSeparation = 30;
         sugiyamaSettings.LayerSeparation = 50;
 
-        if (ds.Layout == LayoutDirection.SugiyamaTopToBottom)
+        if (effective == LayoutDirection.SugiyamaTopToBottom)
             sugiyamaSettings.Transformation = PlaneTransformation.Rotation(-Math.PI / 2);
 
         graph.LayoutAlgorithmSettings = sugiyamaSettings;

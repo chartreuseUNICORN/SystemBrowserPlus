@@ -5,10 +5,26 @@ namespace SbPlus.Core.Settings;
 
 public static class EffectiveConfigResolver
 {
+    /// <summary>
+    /// Layers the symbol configuration for a node: kind default, then the
+    /// <paramref name="role"/> override, then the category override (category wins).
+    /// </summary>
     public static NodeSymbolConfig Resolve(
-        NodeKind kind, string? category, DisciplineSettings? settings)
+        NodeKind kind, string? category, DisciplineSettings? settings,
+        NodeRole role = NodeRole.None)
     {
         var baseConfig = NodeSymbolCatalog.Get(kind);
+
+        if (NodeSymbolCatalog.GetRoleOverride(role) is { } roleOver)
+        {
+            baseConfig = baseConfig with
+            {
+                Shape = roleOver.Shape,
+                FillColor = roleOver.FillColor,
+                OutlineColor = roleOver.OutlineColor,
+            };
+        }
+
         if (settings is null || category is null
             || !settings.CategoryOverrides.TryGetValue(category, out var over))
             return baseConfig;

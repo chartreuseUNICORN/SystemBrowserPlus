@@ -10,6 +10,8 @@ public sealed class SystemGraphBuilder
 
     private readonly List<SysNode> _nodes = [];
     private readonly List<EdgeBuilder> _edges = [];
+    private readonly List<string> _classifications = [];
+    private readonly Dictionary<string, NodeRole> _nodeRoles = [];
 
     private sealed class EdgeBuilder
     {
@@ -41,6 +43,30 @@ public sealed class SystemGraphBuilder
         return this;
     }
 
+    /// <summary>
+    /// Records a Revit MEPSystemClassification name contributing to this graph.
+    /// Null/empty values and duplicates are ignored.
+    /// </summary>
+    public SystemGraphBuilder AddClassification(string classification)
+    {
+        if (!string.IsNullOrEmpty(classification) && !_classifications.Contains(classification))
+        {
+            _classifications.Add(classification);
+        }
+
+        return this;
+    }
+
+    /// <summary>
+    /// Assigns a <see cref="NodeRole"/> to an already- or later-added node.
+    /// The node id is validated at <see cref="Build"/> time.
+    /// </summary>
+    public SystemGraphBuilder SetNodeRole(string nodeId, NodeRole role)
+    {
+        _nodeRoles[nodeId] = role;
+        return this;
+    }
+
     public SystemGraphBuilder AddNode(
         string id,
         long elementId,
@@ -61,6 +87,19 @@ public sealed class SystemGraphBuilder
                 : new Dictionary<string, object?>(metadata),
         });
         return this;
+    }
+
+    public SystemGraphBuilder AddNode(
+        string id,
+        long elementId,
+        NodeKind kind,
+        NodeRole role,
+        string? name = null,
+        string? category = null,
+        Dictionary<string, object?>? metadata = null)
+    {
+        AddNode(id, elementId, kind, name, category, metadata);
+        return SetNodeRole(id, role);
     }
 
     public int AddEdge(string sourceId, string targetId, EdgeKind kind,
@@ -127,6 +166,15 @@ public sealed class SystemGraphBuilder
         }
 
         var nodeIds = new HashSet<string>(_nodes.Select(n => n.Id));
+        foreach (var roleNodeId in _nodeRoles.Keys)
+        {
+            if (!nodeIds.Contains(roleNodeId))
+            {
+                throw new InvalidOperationException(
+                    $"Node role was set for id '{roleNodeId}', which does not reference an existing node.");
+            }
+        }
+
         foreach (var edge in _edges)
         {
             if (!nodeIds.Contains(edge.SourceId))
@@ -160,8 +208,11 @@ public sealed class SystemGraphBuilder
             Discipline = _discipline,
             SystemIds = _systemIds.ToList(),
             RootNodeId = _rootNodeId,
-            Nodes = _nodes.ToList(),
+            Nodes = _nodes
+                .Select(n => _nodeRoles.TryGetValue(n.Id, out var role) ? n with { Role = role } : n)
+                .ToList(),
             Edges = edges,
+            Classifications = _classifications.ToList(),
         };
     }
 }

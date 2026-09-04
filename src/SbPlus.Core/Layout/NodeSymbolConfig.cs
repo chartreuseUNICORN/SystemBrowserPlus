@@ -21,6 +21,13 @@ public sealed record LabelDef
     public int MaxLength { get; init; } = 40;
 }
 
+/// <summary>
+/// Shape/colour layer contributed by a <see cref="Model.NodeRole"/>, applied over the
+/// kind default and under any category override.
+/// </summary>
+public readonly record struct RoleSymbolOverride(
+    SymbolShape Shape, SymbolColor FillColor, SymbolColor OutlineColor);
+
 public sealed record NodeSymbolConfig
 {
     public required SymbolShape Shape { get; init; }

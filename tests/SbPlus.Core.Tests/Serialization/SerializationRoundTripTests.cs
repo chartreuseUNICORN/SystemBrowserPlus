@@ -128,6 +128,50 @@ public class SerializationRoundTripTests
     }
 
     [Fact]
+    public void RoleAndClassificationsRoundTrip()
+    {
+        var builder = new SystemGraphBuilder()
+            .SetSystemType("Chilled Water", Discipline.Piping).AddSystemId(555)
+            .AddClassification("SupplyHydronic")
+            .AddClassification("ReturnHydronic")
+            .AddNode("elem_1", 1, NodeKind.Equipment, "CH-1", "Mechanical Equipment")
+            .SetNodeRole("elem_1", NodeRole.Pump);
+
+        var graph = builder.Build();
+
+        AssertRoundTrips(graph);
+
+        var json = SystemGraphSerializer.Serialize(graph);
+        Assert.Contains("\"role\": \"Pump\"", json);
+
+        var roundTripped = SystemGraphSerializer.Deserialize(json);
+
+        Assert.Equal(NodeRole.Pump, Assert.Single(roundTripped.Nodes).Role);
+        Assert.Equal(["SupplyHydronic", "ReturnHydronic"], roundTripped.Classifications);
+    }
+
+    [Fact]
+    public void LegacyJsonWithoutRoleOrClassifications_DeserializesToDefaults()
+    {
+        const string json = """
+            {
+              "systemTypeName": "Hot Water Supply",
+              "discipline": "Piping",
+              "systemIds": [ 12345 ],
+              "nodes": [
+                { "id": "elem_1", "elementId": 1, "kind": "Equipment", "name": "P-1" }
+              ],
+              "edges": []
+            }
+            """;
+
+        var graph = SystemGraphSerializer.Deserialize(json);
+
+        Assert.Equal(NodeRole.None, Assert.Single(graph.Nodes).Role);
+        Assert.Empty(graph.Classifications);
+    }
+
+    [Fact]
     public void VerifyJsonFormat()
     {
         var builder = new SystemGraphBuilder()

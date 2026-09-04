@@ -195,6 +195,65 @@ public class MsaglGraphAdapterTests
         Assert.Equal(Shape.Ellipse, node.Attr.Shape);
     }
 
+    [Fact]
+    public void HydronicGraph_ResolvesToProcessLoop_WithRectilinearRoutingAndRotation()
+    {
+        var result = MsaglGraphAdapter.ToDrawingGraph(BuildHydronicGraph(), new DisciplineSettings());
+
+        var sugiyama = Assert.IsType<Microsoft.Msagl.Layout.Layered.SugiyamaLayoutSettings>(
+            result.LayoutAlgorithmSettings);
+        Assert.Equal(
+            Microsoft.Msagl.Core.Routing.EdgeRoutingMode.Rectilinear,
+            sugiyama.EdgeRoutingSettings.EdgeRoutingMode);
+        Assert.NotEqual(
+            Microsoft.Msagl.Core.Geometry.Curves.PlaneTransformation.UnitTransformation,
+            sugiyama.Transformation);
+    }
+
+    [Fact]
+    public void HydronicGraph_WithAutoProcessLayoutOff_KeepsOldLeftToRightBehaviour()
+    {
+        var settings = new DisciplineSettings
+        {
+            AutoProcessLayout = false,
+            Layout = LayoutDirection.SugiyamaLeftToRight,
+        };
+
+        var result = MsaglGraphAdapter.ToDrawingGraph(BuildHydronicGraph(), settings);
+
+        var sugiyama = Assert.IsType<Microsoft.Msagl.Layout.Layered.SugiyamaLayoutSettings>(
+            result.LayoutAlgorithmSettings);
+        // PlaneTransformation has no value equality, so compare the identity flag.
+        Assert.True(sugiyama.Transformation.IsIdentity);
+        Assert.Equal(50, sugiyama.LayerSeparation);
+    }
+
+    [Fact]
+    public void PumpRole_ChangesNodeShape()
+    {
+        var graph = new SystemGraphBuilder()
+            .SetSystemType("Test", Discipline.Piping)
+            .AddSystemId(1)
+            .AddNode("A", 1, NodeKind.Equipment, NodeRole.Pump, "CHWP-1")
+            .Build();
+
+        var result = MsaglGraphAdapter.ToDrawingGraph(graph);
+
+        Assert.Equal(Shape.Circle, Assert.Single(result.Nodes).Attr.Shape);
+    }
+
+    private static SystemGraph BuildHydronicGraph()
+    {
+        var builder = new SystemGraphBuilder()
+            .SetSystemType("Chilled Water", Discipline.Piping)
+            .AddSystemId(1)
+            .AddClassification("SupplyHydronic")
+            .AddNode("A", 100, NodeKind.Equipment, NodeRole.HeatTransfer, "Chiller")
+            .AddNode("B", 200, NodeKind.Equipment, NodeRole.Pump, "Pump");
+        builder.AddEdge("A", "B", EdgeKind.Modeled);
+        return builder.Build();
+    }
+
     private static SystemGraph BuildGraphWithColoredEdge(string colorHex)
     {
         var builder = new SystemGraphBuilder()

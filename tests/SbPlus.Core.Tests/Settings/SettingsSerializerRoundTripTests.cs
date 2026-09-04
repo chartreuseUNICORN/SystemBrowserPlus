@@ -86,6 +86,52 @@ public class SettingsSerializerRoundTripTests
     }
 
     [Fact]
+    public void ProcessLoopLayout_RoundTrips()
+    {
+        var settings = new UserSettings
+        {
+            Disciplines = new Dictionary<Discipline, DisciplineSettings>
+            {
+                [Discipline.Piping] = new DisciplineSettings
+                {
+                    Layout = LayoutDirection.ProcessLoop,
+                },
+            },
+        };
+
+        AssertRoundTrips(settings);
+
+        var json = SettingsSerializer.Serialize(settings);
+        Assert.Contains("\"layout\": \"ProcessLoop\"", json);
+
+        var roundTripped = SettingsSerializer.Deserialize(json);
+
+        Assert.Equal(
+            LayoutDirection.ProcessLoop,
+            roundTripped.Disciplines[Discipline.Piping].Layout);
+    }
+
+    [Fact]
+    public void LegacyJsonWithoutAutoProcessLayout_DefaultsToTrue()
+    {
+        const string json = """
+            {
+              "colorScheme": "Dark",
+              "disciplines": {
+                "Piping": {
+                  "layout": "SugiyamaTopToBottom",
+                  "categoryOverrides": {}
+                }
+              }
+            }
+            """;
+
+        var settings = SettingsSerializer.Deserialize(json);
+
+        Assert.True(settings.Disciplines[Discipline.Piping].AutoProcessLayout);
+    }
+
+    [Fact]
     public void ColorSchemeMode_RoundTrips()
     {
         var settings = new UserSettings { ColorScheme = ColorSchemeMode.Dark };

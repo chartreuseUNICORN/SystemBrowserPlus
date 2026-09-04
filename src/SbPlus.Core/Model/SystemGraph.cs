@@ -9,4 +9,10 @@ public sealed record SystemGraph
     public IReadOnlyList<SysNode> Nodes { get; init; } = [];
     public IReadOnlyList<SysEdge> Edges { get; init; } = [];
     public CriticalPathInfo? CriticalPath { get; init; }
+
+    /// <summary>
+    /// Revit MEPSystemClassification names contributing to this graph
+    /// (e.g. "SupplyHydronic", "ReturnHydronic", "OtherPipe"). Distinct, order preserved.
+    /// </summary>
+    public IReadOnlyList<string> Classifications { get; init; } = [];
 }
