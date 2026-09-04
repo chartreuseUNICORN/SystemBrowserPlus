@@ -7,15 +7,24 @@ namespace SbPlus.Revit.Extraction;
 
 public sealed class DuctExtractor : ISystemExtractor
 {
-    public SystemGraph Extract(MEPSystem system, Document doc)
+    private TraversalState _state = null!;
+
+    public SystemGraph Extract(MEPSystem system, Document doc, IReadOnlyDictionary<long, NodeRole>? roles = null)
     {
         var builder = new SystemGraphBuilder();
         builder.SetSystemType(system.Name ?? "Unnamed", Discipline.Duct).AddSystemId(system.Id.Value);
+        if (system is MechanicalSystem mechanicalSystem)
+            builder.AddClassification(mechanicalSystem.SystemType.ToString());
+
+        // Roles are hydronic (classified from piping connectors only), so they are never stamped on
+        // a duct graph — every duct node keeps NodeRole.None. They are still consulted below for
+        // root selection, where a HeatTransfer hit is only a hint about where the network starts.
+        _state = new TraversalState(builder, null, "DuctExtractor");
 
         var allElements = CollectAllSystemElements(system);
         DebugLog.Write("DuctExtractor", $"System '{system.Name}' (Id:{system.Id.Value}): {allElements.Count} elements");
 
-        var root = FindRoot(system, allElements);
+        var root = FindRoot(system, allElements, roles);
         if (root == null)
         {
             DebugLog.Write("DuctExtractor", "No root element found; returning empty graph");
@@ -32,26 +41,25 @@ public sealed class DuctExtractor : ISystemExtractor
 
         var rootConnCount = CountAllPhysicalConnectors(root);
         var rootKind = NodeClassifier.Classify(root, rootConnCount);
-        builder.AddNode(rootNodeId, rootId, rootKind,
+        _state.AddNode(rootNodeId, rootId, rootKind,
             GetElementName(root), root.Category?.Name, BuildMetadata(root, rootKind));
         visited.Add(rootId);
 
         EnqueueNeighbors(root, rootNodeId, rootId, visited, allElements, queue);
-        RunBfs(queue, visited, allElements, builder);
+        RunBfs(queue, visited, allElements);
 
         var mainReached = visited.Count;
-        AddDisconnectedComponents(allElements, visited, builder, queue);
+        AddDisconnectedComponents(allElements, visited, queue);
 
         DebugLog.Write("DuctExtractor",
-            $"Extraction complete. Root={rootNodeId}, main component={mainReached}, total visited={visited.Count}");
+            $"Extraction complete. Root={rootNodeId}, main component={mainReached}, total visited={visited.Count}, closing edges={_state.ClosingEdgeCount}");
         return builder.Build();
     }
 
     private void RunBfs(
         Queue<(Element Element, string ParentNodeId, long ParentElementId)> queue,
         HashSet<long> visited,
-        Dictionary<long, Element> allElements,
-        SystemGraphBuilder builder)
+        Dictionary<long, Element> allElements)
     {
         while (queue.Count > 0)
         {
@@ -72,7 +80,7 @@ public sealed class DuctExtractor : ISystemExtractor
                 var tapResult = TapParameterizer.Parameterize(element, parentElementId);
                 if (tapResult != null)
                 {
-                    ProcessTappedElement(element, tapResult, parentNodeId, builder,
+                    ProcessTappedElement(element, tapResult, parentNodeId, parentElementId,
                         visited, allElements, queue);
                     continue;
                 }
@@ -80,8 +88,8 @@ public sealed class DuctExtractor : ISystemExtractor
 
             var nodeId = $"elem_{elemId}";
             var kind = NodeClassifier.Classify(element, connCount);
-            builder.AddNode(nodeId, elemId, kind, GetElementName(element), element.Category?.Name, BuildMetadata(element, kind));
-            builder.AddEdge(parentNodeId, nodeId, EdgeKind.Modeled);
+            _state.AddNode(nodeId, elemId, kind, GetElementName(element), element.Category?.Name, BuildMetadata(element, kind));
+            _state.AddEdge(parentNodeId, nodeId, EdgeKind.Modeled);
 
             EnqueueNeighbors(element, nodeId, parentElementId, visited, allElements, queue);
         }
@@ -91,7 +99,7 @@ public sealed class DuctExtractor : ISystemExtractor
         Element element,
         TapParameterizer.Result tapResult,
         string parentNodeId,
-        SystemGraphBuilder builder,
+        long parentElementId,
         HashSet<long> visited,
         Dictionary<long, Element> allElements,
         Queue<(Element, string, long)> queue)
@@ -103,44 +111,62 @@ public sealed class DuctExtractor : ISystemExtractor
         {
             var tap = tapResult.OrderedTaps[i];
             var junctionId = $"elem_{elemId}_j{i}";
-            builder.AddNode(junctionId, elemId, NodeKind.Junction,
+            _state.AddNode(junctionId, elemId, NodeKind.Junction,
                 GetElementName(element), element.Category?.Name,
                 new Dictionary<string, object?>
                 {
                     ["TapIndex"] = i,
                     ["TapCount"] = tapResult.OrderedTaps.Count,
                 });
-            builder.AddEdge(prevNodeId, junctionId, EdgeKind.Modeled);
+            _state.AddEdge(prevNodeId, junctionId, EdgeKind.Modeled);
 
             if (tap.ConnectedElement != null)
-            {
-                var branchElemId = tap.ConnectedElement.Id.Value;
-                if (allElements.ContainsKey(branchElemId) && !visited.Contains(branchElemId))
-                    queue.Enqueue((tap.ConnectedElement, junctionId, elemId));
-            }
+                HandOffNeighbor(tap.ConnectedElement, junctionId, elemId, parentElementId, visited, allElements, queue);
 
             prevNodeId = junctionId;
         }
 
         var downNeighbor = TapParameterizer.FindConnectedNeighbor(tapResult.DownstreamEnd, elemId);
-        if (downNeighbor != null && allElements.ContainsKey(downNeighbor.Id.Value)
-            && !visited.Contains(downNeighbor.Id.Value))
-        {
-            queue.Enqueue((downNeighbor, prevNodeId, elemId));
-        }
+        if (downNeighbor != null)
+            HandOffNeighbor(downNeighbor, prevNodeId, elemId, parentElementId, visited, allElements, queue);
 
         var upNeighbor = TapParameterizer.FindConnectedNeighbor(tapResult.UpstreamEnd, elemId);
-        if (upNeighbor != null && allElements.ContainsKey(upNeighbor.Id.Value)
-            && !visited.Contains(upNeighbor.Id.Value))
+        if (upNeighbor != null)
+            HandOffNeighbor(upNeighbor, parentNodeId, elemId, parentElementId, visited, allElements, queue);
+    }
+
+    /// <summary>
+    /// Enqueues an unvisited neighbour, or — when it has already been visited and is not
+    /// the element we arrived from — records a closing edge so the loop survives the BFS.
+    /// </summary>
+    private void HandOffNeighbor(
+        Element neighbor,
+        string currentNodeId,
+        long elemId,
+        long parentElementId,
+        HashSet<long> visited,
+        Dictionary<long, Element> allElements,
+        Queue<(Element, string, long)> queue)
+    {
+        var neighborId = neighbor.Id.Value;
+        if (neighborId == elemId || !allElements.ContainsKey(neighborId))
+            return;
+
+        if (!visited.Contains(neighborId))
         {
-            queue.Enqueue((upNeighbor, parentNodeId, elemId));
+            queue.Enqueue((neighbor, currentNodeId, elemId));
+            return;
         }
+
+        if (neighborId == parentElementId)
+            return;
+
+        _state.AddClosingEdge(currentNodeId, neighborId);
     }
 
     private void AddDisconnectedComponents(
         Dictionary<long, Element> allElements,
         HashSet<long> visited,
-        SystemGraphBuilder builder,
         Queue<(Element, string, long)> queue)
     {
         var componentCount = 0;
@@ -162,11 +188,11 @@ public sealed class DuctExtractor : ISystemExtractor
             var rootNodeId = $"elem_{rootId}";
             var connCount = CountAllPhysicalConnectors(root);
             var rootKind = NodeClassifier.Classify(root, connCount);
-            builder.AddNode(rootNodeId, rootId, rootKind,
+            _state.AddNode(rootNodeId, rootId, rootKind,
                 GetElementName(root), root.Category?.Name, BuildMetadata(root, rootKind));
 
             EnqueueNeighbors(root, rootNodeId, rootId, visited, allElements, queue);
-            RunBfs(queue, visited, allElements, builder);
+            RunBfs(queue, visited, allElements);
         }
 
         if (componentCount > 0)
@@ -282,16 +308,24 @@ public sealed class DuctExtractor : ISystemExtractor
             {
                 if (!IsHvacPhysicalConnector(refCon)) continue;
                 var neighbor = refCon.Owner;
-                var neighborId = neighbor.Id.Value;
-                if (neighborId == elemId || neighborId == parentElementId) continue;
-                if (!allElements.ContainsKey(neighborId) || visited.Contains(neighborId)) continue;
-                queue.Enqueue((neighbor, nodeId, elemId));
+                HandOffNeighbor(neighbor, nodeId, elemId, parentElementId, visited, allElements, queue);
             }
         }
     }
 
-    private static Element? FindRoot(MEPSystem system, Dictionary<long, Element> allElements)
+    private static Element? FindRoot(
+        MEPSystem system,
+        Dictionary<long, Element> allElements,
+        IReadOnlyDictionary<long, NodeRole>? roles)
     {
+        var heatTransfer = HydronicRoleClassifier.FindLowestIdWithRole(allElements, roles, NodeRole.HeatTransfer);
+        if (heatTransfer != null)
+        {
+            DebugLog.Write("DuctExtractor",
+                $"HeatTransfer root: {heatTransfer.Name} (Id:{heatTransfer.Id.Value}, Category:{heatTransfer.Category?.Name})");
+            return heatTransfer;
+        }
+
         var baseEquip = system.BaseEquipment;
         if (baseEquip != null && allElements.ContainsKey(baseEquip.Id.Value))
             return baseEquip;

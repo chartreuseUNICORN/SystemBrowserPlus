@@ -7,7 +7,9 @@ namespace SbPlus.Revit.Extraction;
 
 public sealed class ElectricalExtractor : ISystemExtractor
 {
-    public SystemGraph Extract(MEPSystem system, Document doc)
+    // roles is accepted for the ISystemExtractor contract; hydronic roles have no
+    // meaning for electrical circuits, so it is ignored.
+    public SystemGraph Extract(MEPSystem system, Document doc, IReadOnlyDictionary<long, NodeRole>? roles = null)
     {
         if (system is not ElectricalSystem elecSys)
         {

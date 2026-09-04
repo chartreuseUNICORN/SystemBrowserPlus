@@ -19,57 +19,123 @@ public class ExtractSystemCommand : IExternalCommand
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
     {
         var uidoc = commandData.Application.ActiveUIDocument;
-        var doc = uidoc.Document;
-
-        MEPSystem? system = null;
-
-        var selectedIds = uidoc.Selection.GetElementIds();
-        if (selectedIds.Count > 0)
+        var doc = uidoc?.Document;
+        if (doc == null)
         {
-            var selected = doc.GetElement(selectedIds.First());
-            if (selected != null)
-                system = FindMepSystem(selected);
+            message = "No active document.";
+            return Result.Failed;
         }
 
-        if (system == null)
-        {
-            system = new FilteredElementCollector(doc)
-                .OfClass(typeof(PipingSystem))
-                .Cast<MEPSystem>()
-                .FirstOrDefault();
-        }
-
-        if (system == null)
-        {
-            system = new FilteredElementCollector(doc)
-                .OfClass(typeof(MechanicalSystem))
-                .Cast<MEPSystem>()
-                .FirstOrDefault();
-        }
-
-        if (system == null)
-        {
-            system = new FilteredElementCollector(doc)
-                .OfClass(typeof(ElectricalSystem))
-                .Cast<MEPSystem>()
-                .FirstOrDefault();
-        }
-
-        if (system == null)
+        var systems = ResolveSystems(uidoc!, doc);
+        if (systems.Count == 0)
         {
             message = "No MEP system found in the document.";
             return Result.Failed;
         }
 
-        var diag = BuildDiagnostics(system, doc);
+        var roles = HydronicRoleClassifier.Classify(doc, systems);
+        DebugLog.Write("ExtractSystemCommand",
+            $"systems={systems.Count} [{string.Join(", ", systems.Select(s => s.Name))}], roles={roles.Count}");
 
-        var graph = RevitSystemService.ExtractSystem(doc, system.Id.Value);
-        if (graph == null)
+        var logsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "SystemBrowserPlus", "logs");
+        Directory.CreateDirectory(logsDir);
+        var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+
+        var summary = new StringBuilder();
+        summary.AppendLine($"Extract summary — {doc.Title} — {stamp}");
+        summary.AppendLine($"Systems extracted: {systems.Count}");
+        summary.AppendLine();
+
+        string? lastPerSystemPath = null;
+        var extracted = 0;
+
+        foreach (var system in systems)
         {
-            message = $"Extraction returned null for {system.Name}.";
+            var graph = RevitSystemService.ExtractSystem(doc, system.Id.Value, roles);
+            if (graph == null)
+            {
+                summary.AppendLine($"--- {system.Name} (Id:{system.Id.Value}): extraction returned null");
+                summary.AppendLine();
+                continue;
+            }
+
+            extracted++;
+            lastPerSystemPath = WritePerSystemFile(logsDir, stamp, system, doc, graph);
+            AppendSystemSummary(summary, system, graph, roles, doc);
+        }
+
+        if (extracted == 0)
+        {
+            message = "Extraction returned null for every system.";
             return Result.Failed;
         }
 
+        AppendRoleTable(summary, roles, doc);
+
+        var summaryPath = Path.Combine(logsDir, $"Extract_summary_{stamp}.txt");
+        File.WriteAllText(summaryPath, summary.ToString());
+
+        // One system (an explicit selection) keeps the old behaviour of opening its own
+        // diagnostics file; a whole-model sweep opens only the summary.
+        var toOpen = systems.Count == 1 && lastPerSystemPath != null ? lastPerSystemPath : summaryPath;
+        Process.Start(new ProcessStartInfo(toOpen) { UseShellExecute = true });
+
+        return Result.Succeeded;
+    }
+
+    /// <summary>
+    /// A selected element resolves to its own system. With nothing selected, sweep every
+    /// PipingSystem with a network big enough to be a real distribution loop — the tiny
+    /// coil-stub systems (network &lt; 20) carry no useful topology.
+    /// </summary>
+    private const int MinPipingNetworkSize = 20;
+
+    private static List<MEPSystem> ResolveSystems(UIDocument uidoc, Document doc)
+    {
+        var selectedIds = uidoc.Selection.GetElementIds();
+        if (selectedIds.Count > 0)
+        {
+            var selected = doc.GetElement(selectedIds.First());
+            var system = selected != null ? FindMepSystem(selected) : null;
+            if (system != null)
+                return [system];
+        }
+
+        var pipingSystems = new FilteredElementCollector(doc)
+            .OfClass(typeof(PipingSystem))
+            .Cast<PipingSystem>()
+            .Where(ps => SafeNetworkSize(ps) >= MinPipingNetworkSize)
+            .OrderBy(ps => ps.Id.Value)
+            .Cast<MEPSystem>()
+            .ToList();
+
+        if (pipingSystems.Count > 0)
+            return pipingSystems;
+
+        var fallback = new FilteredElementCollector(doc)
+            .OfClass(typeof(MechanicalSystem))
+            .Cast<MEPSystem>()
+            .FirstOrDefault()
+            ?? new FilteredElementCollector(doc)
+                .OfClass(typeof(ElectricalSystem))
+                .Cast<MEPSystem>()
+                .FirstOrDefault();
+
+        return fallback != null ? [fallback] : [];
+    }
+
+    private static int SafeNetworkSize(PipingSystem ps)
+    {
+        try { return ps.PipingNetwork?.Size ?? 0; }
+        catch { return 0; }
+    }
+
+    private static string WritePerSystemFile(
+        string logsDir, string stamp, MEPSystem system, Document doc, SbPlus.Core.Model.SystemGraph graph)
+    {
+        var diag = BuildDiagnostics(system, doc);
         var json = SystemGraphSerializer.Serialize(graph);
 
         var combined = new StringBuilder();
@@ -93,15 +159,87 @@ public class ExtractSystemCommand : IExternalCommand
         combined.AppendLine("=== GRAPH JSON ===");
         combined.AppendLine(json);
 
-        var logsDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "SystemBrowserPlus", "logs");
-        Directory.CreateDirectory(logsDir);
-        var path = Path.Combine(logsDir, $"Extract_{system.Name ?? "system"}_{DateTime.Now:yyyyMMdd_HHmmss}.txt");
+        var path = Path.Combine(logsDir, $"Extract_{Sanitize(system.Name ?? "system")}_{stamp}.txt");
         File.WriteAllText(path, combined.ToString());
-        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        return path;
+    }
 
-        return Result.Succeeded;
+    private static void AppendSystemSummary(
+        StringBuilder sb,
+        MEPSystem system,
+        SbPlus.Core.Model.SystemGraph graph,
+        IReadOnlyDictionary<long, SbPlus.Core.Model.NodeRole> roles,
+        Document doc)
+    {
+        var systemType = system switch
+        {
+            PipingSystem ps => ps.SystemType.ToString(),
+            MechanicalSystem ms => ms.SystemType.ToString(),
+            ElectricalSystem es => es.SystemType.ToString(),
+            _ => "(unknown)",
+        };
+
+        sb.AppendLine($"--- {system.Name} (Id:{system.Id.Value})");
+        sb.AppendLine($"SystemType: {systemType}");
+        sb.AppendLine($"Classifications: {(graph.Classifications.Count > 0 ? string.Join(", ", graph.Classifications) : "(none)")}");
+
+        var rootNode = graph.Nodes.FirstOrDefault(n => n.Id == graph.RootNodeId);
+        if (rootNode is null)
+        {
+            sb.AppendLine($"RootNodeId: {graph.RootNodeId ?? "(none)"}");
+        }
+        else
+        {
+            var rootRole = roles.TryGetValue(rootNode.ElementId, out var rr) ? rr.ToString() : "None";
+            sb.AppendLine($"RootNodeId: {rootNode.Id} (elementId={rootNode.ElementId}, name=\"{rootNode.Name}\", role={rootRole})");
+        }
+
+        sb.AppendLine($"Nodes: {graph.Nodes.Count}");
+        sb.AppendLine($"Edges: {graph.Edges.Count}");
+
+        var byId = graph.Nodes.ToDictionary(n => n.Id);
+        var closing = graph.Edges
+            .Where(e => e.Metadata.TryGetValue("Closing", out var v) && v is true)
+            .ToList();
+
+        sb.AppendLine($"Closing edges: {closing.Count}");
+        foreach (var edge in closing)
+        {
+            byId.TryGetValue(edge.SourceId, out var src);
+            byId.TryGetValue(edge.TargetId, out var tgt);
+            sb.AppendLine(
+                $"  {src?.ElementId.ToString() ?? edge.SourceId} <-> {tgt?.ElementId.ToString() ?? edge.TargetId} " +
+                $"({src?.Category ?? "?"} / {tgt?.Category ?? "?"})");
+        }
+
+        sb.AppendLine();
+    }
+
+    private static void AppendRoleTable(
+        StringBuilder sb,
+        IReadOnlyDictionary<long, SbPlus.Core.Model.NodeRole> roles,
+        Document doc)
+    {
+        sb.AppendLine($"=== ROLES ({roles.Count}) ===");
+        foreach (var (elementId, role) in roles.OrderBy(kv => kv.Key))
+        {
+            var family = "(unknown)";
+            try
+            {
+                if (doc.GetElement(new ElementId(elementId)) is FamilyInstance fi)
+                    family = fi.Symbol?.FamilyName ?? "(none)";
+            }
+            catch { }
+
+            sb.AppendLine($"  {elementId}\t{family}\t{role}");
+        }
+    }
+
+    private static string Sanitize(string name)
+    {
+        foreach (var c in Path.GetInvalidFileNameChars())
+            name = name.Replace(c, '_');
+        return name;
     }
 
     private static string BuildDiagnostics(MEPSystem system, Document doc)
