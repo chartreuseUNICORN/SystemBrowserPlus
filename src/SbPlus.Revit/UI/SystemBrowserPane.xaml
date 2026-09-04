@@ -1,6 +1,7 @@
 <UserControl x:Class="SbPlus.Revit.UI.SystemBrowserPane"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:SbPlus.Revit.UI.Controls"
              xmlns:converters="clr-namespace:SbPlus.Revit.UI.Converters"
              Background="{DynamicResource SbPanelBackground}">
     <UserControl.Resources>
@@ -17,11 +18,12 @@
                       MinWidth="120" Margin="0,0,4,0"
                       ToolTip="Filter by system type" />
 
-            <ComboBox ItemsSource="{Binding FilteredSystems}"
-                      SelectedItem="{Binding SelectedSystem}"
-                      DisplayMemberPath="Name"
-                      MinWidth="200" Margin="0,0,4,0"
-                      ToolTip="Select system" />
+            <controls:MultiSelectDropDown ItemsSource="{Binding SelectionItems}"
+                                          HeaderText="{Binding SelectionSummary}"
+                                          CheckAllCommand="{Binding CheckAllListedCommand}"
+                                          ClearCommand="{Binding ClearSelectionCommand}"
+                                          MinWidth="220" Margin="0,0,4,0"
+                                          ToolTip="Check the systems to display (selection persists across the type filter)" />
 
             <Button Command="{Binding RefreshCommand}"
                     Content="&#x27F3;"
@@ -115,7 +117,11 @@
                                    Margin="0,0,0,4" />
                         <ComboBox ItemsSource="{Binding LayoutDirections}"
                                   SelectedItem="{Binding SelectedLayoutDirection}"
-                                  Margin="0,0,0,12" />
+                                  Margin="0,0,0,0" />
+                        <CheckBox Content="Auto process layout for hydronic systems"
+                                  IsChecked="{Binding AutoProcessLayout}"
+                                  Margin="0,4,0,12"
+                                  Foreground="{DynamicResource SbTextForeground}" />
 
                         <TextBlock Text="Category Overrides" FontWeight="SemiBold"
                                    Foreground="{DynamicResource SbTextForeground}"

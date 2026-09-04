@@ -35,23 +35,30 @@ Per-discipline settings with category-level overrides. Settings model in SbPlus.
 **Phase 7 — Graph Capture & Export** (complete, pending Revit integration test)
 Save graph as PNG (WPF `RenderTargetBitmap` on GraphPanel, 2x DPI) or SVG (`SvgGraphWriter`). "Save" button opens `SaveFileDialog` with PNG/SVG filter. "To Sheet" button captures PNG to temp file and inserts on the active `ViewSheet` via `ImageType.Create` + `ImageInstance.Create` in an ExternalEvent transaction. Both buttons docked right in toolbar. 65 unit tests pass (no Core changes).
 
+**Phase 8 — Multi-system selection & hydronic process layout** (complete, pending Revit integration test)
+System picker is now a checkbox dropdown (`MultiSelectDropDown`, in-house WPF) fed by `SystemSelectionSet` (Core, Revit-free) — the SystemType combobox only filters what is listed, the checked set persists across filter changes, single discipline at a time, "Check all listed"/"Clear" replace the removed `<All>` sentinel; electrical panels use the same control via `EnumeratePanelCatalogue`. `RevitSystemService.ExtractSystems(ids)` classifies roles once (`HydronicRoleClassifier`: HeatTransfer / Pump / Load from connector Direction + PipeSystemType, pump heuristic because `GetPumpSets()` is empty and `BaseEquipment` is null in the sample model), extracts each system with its own Revit line colour and merges (`GraphMerger` now unions `Classifications`, dedupes edges undirected, keeps roles). Extractors preserve loops via `TraversalState` closing edges (`Metadata["Closing"]`); root prefers the HeatTransfer element. New `LayoutDirection.ProcessLoop` (Sugiyama + MSAGL layer constraints: sources first column/top, pumps grouped next, loads last, rectilinear edges) auto-selected for SupplyHydronic/ReturnHydronic/OtherPipe graphs when `DisciplineSettings.AutoProcessLayout` (default on, exposed in the settings flyout). Role-aware symbols via `NodeSymbolCatalog.GetRoleOverride`. Live-verified through `rvtharness reload-run extract-system` on the MEP TechDemo model (CHWS 1: 66 edges incl. 1 closing edge, chillers HeatTransfer, inline pumps Pump, AHU Load); pane UI pending a Revit restart. Recon record: `docs\recon\hydronic-sample-model-2026-09-03.md`; read-only query snippets: `tools\rvtharness-snippets\`. 157 unit tests pass.
+
 Open questions from plan §1.3:
 1. Minimum Revit version? → 2025 (net8.0-windows)
 2. Linked-model elements in scope?
 3. Export: files only, or Revit drafting view generation?
+4. Orientation labels: the untransformed Sugiyama layout stacks layers along geometry Y — `LayoutDirection.SugiyamaLeftToRight`/`SugiyamaTopToBottom` may be swapped on screen; confirm visually and rename if so. (ProcessLoop's own `Rotation(+π/2)` was confirmed live 2026-09-03: heat-transfer equipment top-left, pumps top and to the right.)
+5. Primary/secondary pumping (parked 2026-09-03): hydronic plants may have pumps on a single loop OR on a primary loop plus a secondary/sub loop joined by a decoupler. `ProcessLoopLayout` currently pins ALL pumps into one column, which would pull secondary pumps back beside the primary ones. Planned increment: detect cycles on the merged graph (primary = cycle containing HeatTransfer nodes; secondary = cycles joined through a common pipe), group pumps per loop, pin each group to its own column ordered by distance from the source. Needs a recon model with a primary–secondary system first (see `docs\recon\`).
 
 ## Solution Structure
 
 ```
 SystemBrowserPlus.sln
 ├── src/
-│   ├── SbPlus.Core/            # Pure .NET — graph model, layout, serialization
+│   ├── SbPlus.Core/            # Pure .NET — graph model, layout, selection, serialization
 │   ├── SbPlus.Revit/           # Add-in — app, extraction, sync, UI
 │   └── SbPlus.Export/          # SVG/PNG/JSON writers
 ├── tests/
 │   ├── SbPlus.Core.Tests/      # xUnit
 │   └── fixtures/               # Sample .rvt + expected-graph JSON
 ├── deploy/                     # .addin manifest, installer
+├── tools/rvtharness-snippets/  # Read-only rvtharness query snippets
+├── docs/recon/                 # Live-Revit recon records
 └── .claude/                    # Agents, skills, this file
 ```
 
@@ -61,6 +68,8 @@ SystemBrowserPlus.sln
 dotnet build SystemBrowserPlus.sln
 dotnet test tests/SbPlus.Core.Tests/
 ```
+
+Live loop against open Revit: `rvtharness` (repo `..\RvtDevHarness`; `hotreload.json` here) — `reload-run extract-system` hot-loads the extractor and writes `%APPDATA%\SystemBrowserPlus\logs\Extract_summary_*.txt`; `query --file tools\rvtharness-snippets\<name>.cs --using Autodesk.Revit.DB.Plumbing` for read-only model probes.
 
 Target: `net8.0-windows` (Revit 2025+). Uses Nice3point Revit API NuGet packages for CI builds without local Revit.
 

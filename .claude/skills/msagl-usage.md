@@ -60,8 +60,44 @@ graph.LayoutAlgorithmSettings = settings;
 ### Choosing an Algorithm
 
 - Tree-like topology (panels, supply trees) -> Sugiyama
-- Cyclic topology (hydronic loops, process piping) -> MDS
-- Detect automatically: if graph has cycles, use MDS; otherwise Sugiyama
+- Hydronic/process loops: the project now uses **Sugiyama + layer constraints**
+  (`ProcessLoopLayout`), not MDS — constraints pin sources/pumps/loads to specific layers, which MDS
+  cannot express. Keep MDS as a fallback for topologies with no natural source/pump/load ordering.
+
+## Sugiyama layer constraints (verified with headless tests, MSAGL 1.1.12)
+
+Verified by `tests\SbPlus.Core.Tests\Layout\MsaglLayerConstraintSpikeTests.cs` (headless, no Revit).
+
+- Constraints live on the DRAWING graph: `graph.LayerConstraints.PinNodesToMinLayer` /
+  `PinNodesToMaxLayer` / `PinNodesToSameLayer`, `AddUpDownConstraint`,
+  `AddUpDownVerticalConstraint`, `AddLeftRightConstraint`, `AddSameLayerNeighbors` — all take
+  `Drawing.Node`. `Graph.CreateGeometryGraph()` transfers them into the geometry
+  `SugiyamaLayoutSettings`, so the WPF viewer honours them.
+- Geometry facts (untransformed settings, i.e. no `Transformation` set): layers stack along
+  **geometry Y**, each layer `LayerSeparation + nodeHeight` apart; X is the within-layer axis.
+  Geometry "up" is **+Y** (the WPF viewer flips Y for the screen). With edges oriented away from
+  sources, sources land naturally at MAX Y. Consequently `PinNodesToMaxLayer` pins to the
+  **first** layer (the source end) and `PinNodesToMinLayer` pins to the **last** layer.
+  `AddLeftRightConstraint(l, r)` gives `l` the smaller X.
+- `AddUpDownConstraint` is reliable alone but produces an unstable, process-dependent result when
+  it fights an opposing pin. **Contradictory constraints never throw** — MSAGL silently resolves
+  them (either direction, non-deterministically) — so never emit a contradictory constraint set.
+- Determinism holds only WITHIN a process (MSAGL keeps a process-wide `Random` in
+  `Point.rnd`, drawn from by layered layout regardless of `RandomSeedForOrdering`); layouts are not
+  byte-identical across sessions/processes.
+- Recommended recipe for a source-first process layout: `PinNodesToMaxLayer` on sources,
+  `PinNodesToSameLayer` on pumps (one shared layer), `PinNodesToMinLayer` on loads, then
+  `AddLeftRightConstraint` to chain within-layer order. See `src\SbPlus.Core\Layout\ProcessLoopLayout.cs`
+  (may still be in progress — referenced here by name only).
+- Headless layout for tests: `graph.CreateGeometryGraph()`, set each
+  `node.GeometryNode.BoundaryCurve = CurveFactory.CreateRectangle(w, h, new Point())`, then
+  `LayoutHelpers.CalculateLayout(graph.GeometryGraph, graph.LayoutAlgorithmSettings, null)`, and
+  read `GeometryNode.Center`. `EdgeRoutingMode.Rectilinear` works headless too.
+- **UNVERIFIED — confirm at the next live UI check:** the repo's `LayoutDirection.SugiyamaLeftToRight`
+  (no `Transformation` applied) produces layers stacked along geometry Y, which suggests it actually
+  renders top-to-bottom on screen — the two enum labels may be swapped relative to what they render.
+  `ProcessLoopLayout` therefore sets its own explicit rotation rather than trusting the enum name.
+  This is a hypothesis from the spike tests, not confirmed against the live WPF viewer.
 
 ## Rectilinear Edge Routing
 

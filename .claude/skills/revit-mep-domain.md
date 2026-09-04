@@ -73,15 +73,60 @@ t = (distance from run start to component center) / (total run length)
 
 ## Category to NodeKind Mapping
 
+Source of truth: `src\SbPlus.Revit\Extraction\NodeClassifier.cs`.
+
 | Category | NodeKind |
 |---|---|
 | Mechanical Equipment, Plumbing Fixtures | `Equipment` |
-| Pipe Fittings (valves), Duct Accessories (dampers) | `InlineComponent` |
-| Sprinklers, Air Terminals, Electrical Fixtures | `Terminal` |
-| Pipe Fittings (tees, elbows), Duct Fittings | `Junction` |
-| Mechanical Equipment (at system boundary) | `Interface` |
+| Sprinklers, Duct Terminal | `Terminal` |
+| Pipe Accessory, Duct Accessory | `Apparatus` |
+| Pipe Fitting, Duct Fitting with >=3 connected connectors | `Junction` |
+| Pipe Fitting, Duct Fitting with <=2 connected connectors | `InlineComponent` |
+| Pipe Curves, Duct Curves, Flex Duct Curves with >=3 connectors | `Junction` |
+| Pipe Curves, Duct Curves, Flex Duct Curves with <=2 connectors | `Segment` |
+| anything else | `Apparatus` |
 
-To distinguish valve fittings from junction fittings: check the family's `PartType` parameter or the connector count/arrangement.
+To distinguish valve fittings from junction fittings: use connector count/arrangement (the rule
+above), not `PartType`.
+
+## Hydronic systems (verified live, Revit 2025, 2026-09-03)
+
+Recon against `_MEP_TechDemo_R25_Matt.Clough` (14 `PipingSystem`s); full notes in
+`docs\recon\hydronic-sample-model-2026-09-03.md`.
+
+- **`MEPSystem.BaseEquipment` was `null` on EVERY system** in the sample model — never rely on it
+  alone. Root selection order, `PipingExtractor.FindRoot`: lowest-id HeatTransfer-role element
+  (`HydronicRoleClassifier.FindLowestIdWithRole`) → `system.BaseEquipment` → flow-direction
+  heuristic (`FindRootByFlowDirection`, scores by `|outCount - inCount|`) → first
+  Mechanical/PlumbingFixture equipment → first element.
+- **`MEPSystem.Elements` = terminal equipment only.** Inline equipment (pumps) shows up ONLY in
+  `PipingSystem.PipingNetwork`. Walk both (`HydronicRoleClassifier.CollectMechanicalEquipment`
+  does exactly this).
+- **`PipingSystem.GetPumpSets()` returned an empty `HashSet` even with two modelled pumps.**
+  Fall back to a heuristic: Mechanical Equipment whose piping connectors are all in one system with
+  exactly one `In` and one `Out`, or whose family name contains "pump".
+- Role signatures from connector `Direction` + `PipeSystemType`: source/HeatTransfer = `Out` on
+  SupplyHydronic + `In` on ReturnHydronic (or is BaseEquipment); load = `In` on SupplyHydronic +
+  `Out` on ReturnHydronic; pump = one `In` + one `Out` in the same system. Wrap `Connector.Direction`
+  / `PipeSystemType` reads in try/catch — unsolved flow can throw.
+- **Supply/return pairs do NOT share numbering** (e.g. CHWS 1 ↔ CHWR 4). Pair them through shared
+  equipment `ElementId`s — the same trick that merges a supply graph and its return graph into one
+  closed loop.
+- Loops are real inside single systems (parallel pumps, bypasses). A single-parent BFS drops the
+  loop-closing edge; `TraversalState.AddClosingEdge` adds a `Metadata["Closing"]=true` edge when the
+  walk meets an already-visited neighbour. Which edge of a cycle gets labelled "closing" depends on
+  root/BFS order — the cyclomatic number `E - N + C` is the stable invariant. A tapped pipe is
+  represented by its first virtual junction, `elem_{id}_j0`.
+- Cheap read-only recon recipes (`tools\rvtharness-snippets\`, run via `rvtharness query --file`,
+  each executes in a rolled-back sandbox transaction):
+  - `systems-overview.cs` — per-`PipingSystem` summary: type, base equipment, element/network
+    counts, `GetPumpSets()` raw contents, and loop metrics (nodes/edges/components/cyclomatic
+    number) over the undirected connector graph.
+  - `hydronic-equipment.cs` — connector signatures (direction/PipeSystemType/system/connected) for
+    terminal equipment only (`MEPSystem.Elements`).
+  - `loop-closing.cs` — for a given list of system ids: terminal `[T]` vs network-only `[N]`
+    equipment with connector signatures, BFS loop-closing edges, and branch points (fittings/pipes
+    with >=3 connectors).
 
 ## Known API Gotchas
 

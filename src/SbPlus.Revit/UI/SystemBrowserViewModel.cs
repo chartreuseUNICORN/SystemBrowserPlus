@@ -10,6 +10,7 @@ using Nice3point.Revit.Toolkit.External;
 using SbPlus.Core.Inspection;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
+using SbPlus.Core.Selection;
 using SbPlus.Core.Settings;
 using SbPlus.Revit.App;
 using SbPlus.Revit.Inspection;
@@ -68,25 +69,33 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         ThemeChanged?.Invoke(isDark);
     }
 
+    // One round-trip builds the whole picker catalogue: piping + duct systems, plus one entry per
+    // electrical panel (circuits are represented by their panel, not individually).
     private readonly AsyncRequestExternalEvent<List<SystemInfo>> _enumerateEvent =
         new(app =>
         {
             var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? [] : RevitSystemService.EnumerateSystems(doc);
+            if (doc is null) return [];
+
+            var catalogue = RevitSystemService.EnumerateSystems(doc)
+                .Where(s => s.Discipline != Discipline.Electrical)
+                .ToList();
+            catalogue.AddRange(RevitSystemService.EnumeratePanelCatalogue(doc));
+            return catalogue;
         });
 
-    private readonly AsyncRequestExternalEvent<(string TypeName, Discipline Discipline), SystemGraph?> _extractTypeEvent =
-        new((app, arg) =>
+    private readonly AsyncRequestExternalEvent<List<long>, SystemGraph?> _extractSystemsEvent =
+        new((app, systemIds) =>
         {
             var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? null : RevitSystemService.ExtractSystemType(doc, arg.TypeName, arg.Discipline);
+            return doc is null ? null : RevitSystemService.ExtractSystems(doc, systemIds);
         });
 
-    private readonly AsyncRequestExternalEvent<(long SystemId, string TypeName), SystemGraph?> _extractSingleEvent =
-        new((app, arg) =>
+    private readonly AsyncRequestExternalEvent<List<long>, SystemGraph?> _extractPanelsEvent =
+        new((app, panelIds) =>
         {
             var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? null : RevitSystemService.ExtractSingleSystem(doc, arg.SystemId, arg.TypeName);
+            return doc is null ? null : RevitSystemService.ExtractElectricalPanels(doc, panelIds);
         });
 
     private readonly AsyncRequestExternalEvent<List<long>, bool> _setSelectionEvent =
@@ -104,27 +113,6 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             var uidoc = app.ActiveUIDocument;
             if (uidoc is null) return [];
             return uidoc.Selection.GetElementIds().Select(id => id.Value).ToHashSet();
-        });
-
-    private readonly AsyncRequestExternalEvent<long, SystemGraph?> _extractPanelEvent =
-        new((app, panelId) =>
-        {
-            var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? null : RevitSystemService.ExtractElectricalPanel(doc, panelId);
-        });
-
-    private readonly AsyncRequestExternalEvent<string, SystemGraph?> _extractAllPanelsEvent =
-        new((app, typeName) =>
-        {
-            var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? null : RevitSystemService.ExtractAllElectricalPanels(doc, typeName);
-        });
-
-    private readonly AsyncRequestExternalEvent<string, List<SystemInfo>> _enumeratePanelsEvent =
-        new((app, typeName) =>
-        {
-            var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? [] : RevitSystemService.EnumerateElectricalPanels(doc, typeName);
         });
 
     private readonly AsyncRequestExternalEvent<List<(long ElementId, HashSet<string> ParamNames)>, Dictionary<long, Dictionary<string, string?>>> _readParamsEvent =
@@ -243,8 +231,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return doc is null ? null : RevitSystemService.ExtractCriticalPath(doc, systemIds);
         });
 
-    [ObservableProperty] private ObservableCollection<SystemInfo> _filteredSystems = [];
-    [ObservableProperty] private SystemInfo? _selectedSystem;
+    [ObservableProperty] private ObservableCollection<SystemSelectionItemViewModel> _selectionItems = [];
+    [ObservableProperty] private string _selectionSummary = "No systems selected";
     [ObservableProperty] private List<string> _availableSystemTypes = [];
     [ObservableProperty] private string? _selectedSystemType;
     [ObservableProperty] private Graph? _msaglGraph;
@@ -259,12 +247,15 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private bool _isSettingsOpen;
     [ObservableProperty] private ColorSchemeMode _selectedColorScheme = ColorSchemeMode.InheritFromRevit;
     [ObservableProperty] private LayoutDirection _selectedLayoutDirection = LayoutDirection.SugiyamaLeftToRight;
+    [ObservableProperty] private bool _autoProcessLayout = true;
     [ObservableProperty] private ObservableCollection<CategorySettingsItemViewModel> _categorySettings = [];
 
     public IReadOnlyList<ColorSchemeMode> ColorSchemeModes { get; } = Enum.GetValues<ColorSchemeMode>().ToList();
     public IReadOnlyList<LayoutDirection> LayoutDirections { get; } = Enum.GetValues<LayoutDirection>().ToList();
 
-    private static readonly SystemInfo AllSystemsSentinel = new(long.MinValue, "<All>", "", Discipline.Duct);
+    private readonly SystemSelectionSet _selection = new([]);
+    private DispatcherTimer? _selectionDebounceTimer;
+    private static readonly TimeSpan SelectionDebounce = TimeSpan.FromMilliseconds(300);
 
     private List<SystemInfo> _allSystems = [];
     private ElementIdMap? _elementIdMap;
@@ -280,6 +271,19 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private DispatcherTimer? _paramPollTimer;
     private string? _lastInspectNodeId;
     private bool _isLoadingInspect;
+
+    // Invariant: at most ONE enumerate/extract round-trip is in flight at a time.
+    // Nice3point's AsyncRequestExternalEvent<TArg,TResult> holds a single argument and a single
+    // TaskCompletionSource, so a second RaiseAsync while one is pending overwrites both and orphans
+    // the first await — its finally (which resets IsLoading) never runs, and the panel sticks on
+    // "Extracting…". So the load path and the extract path share one in-flight flag: a request that
+    // arrives while either is running only sets its latch and returns, and the running operation
+    // re-runs the latched work exactly once from its finally, against the CURRENT checked ids.
+    // ClearSelection / OnDocumentClosing drop the latches — there is nothing left to extract.
+    private bool _revitRequestInFlight;
+    private bool _loadRerunRequested;
+    private bool _extractRerunRequested;
+    private bool _drainingRerun;
 
     public event Action<Dictionary<string, string>>? NodeLabelsChanged;
 
@@ -317,8 +321,15 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [RelayCommand]
     private async Task LoadSystemsAsync()
     {
-        DebugLog.Write("VM", $"LoadSystemsAsync: IsLoading={IsLoading}, thread={Environment.CurrentManagedThreadId}");
-        if (IsLoading) return;
+        DebugLog.Write("VM", $"LoadSystemsAsync: IsLoading={IsLoading}, inFlight={_revitRequestInFlight}, thread={Environment.CurrentManagedThreadId}");
+        if (_revitRequestInFlight)
+        {
+            _loadRerunRequested = true;
+            DebugLog.Write("VM", "LoadSystemsAsync: request in flight — latched a reload");
+            return;
+        }
+
+        _revitRequestInFlight = true;
         IsLoading = true;
         StatusMessage = "Loading systems…";
         try
@@ -327,22 +338,22 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             _allSystems = await _enumerateEvent.RaiseAsync();
             DebugLog.Write("VM", $"LoadSystemsAsync: got {_allSystems.Count} systems, thread={Environment.CurrentManagedThreadId}");
 
-            AvailableSystemTypes = _allSystems
-                .Select(s => s.SystemTypeName)
-                .Distinct()
-                .OrderBy(t => t, StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            _selection.ReplaceSystems(_allSystems);
+            AvailableSystemTypes = _selection.AvailableTypes.ToList();
 
             DebugLog.Write("VM", $"LoadSystemsAsync: {AvailableSystemTypes.Count} types: [{string.Join(", ", AvailableSystemTypes)}]");
-            ApplySystemTypeFilter();
 
-            if (AvailableSystemTypes.Count > 0 && SelectedSystemType is null)
+            if (_selection.TypeFilter is null && AvailableSystemTypes.Count > 0)
             {
                 DebugLog.Write("VM", $"LoadSystemsAsync: auto-selecting first type: {AvailableSystemTypes[0]}");
-                SelectedSystemType = AvailableSystemTypes[0];
+                _selection.TypeFilter = AvailableSystemTypes[0];
             }
 
-            StatusMessage = $"{_allSystems.Count} systems loaded ({AvailableSystemTypes.Count} types)";
+            // Mirror the model's filter onto the bound property; nothing is auto-checked.
+            SelectedSystemType = _selection.TypeFilter;
+            RebuildSelectionItems();
+
+            StatusMessage = $"{_allSystems.Count} systems loaded — check systems to display";
         }
         catch (Exception ex)
         {
@@ -351,54 +362,135 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
         finally
         {
+            _revitRequestInFlight = false;
             IsLoading = false;
             DebugLog.Write("VM", "LoadSystemsAsync: done");
+            await DrainLatchedRequestsAsync();
+        }
+    }
+
+    /// <summary>
+    /// Runs whatever was latched while a round-trip was in flight, one at a time, until nothing is
+    /// pending. Only the outermost caller drains (the nested calls' own finally blocks return
+    /// immediately), so re-runs iterate here instead of recursing.
+    /// </summary>
+    private async Task DrainLatchedRequestsAsync()
+    {
+        if (_drainingRerun) return;
+        _drainingRerun = true;
+        try
+        {
+            while (_extractRerunRequested || _loadRerunRequested)
+            {
+                if (_extractRerunRequested)
+                {
+                    _extractRerunRequested = false;
+                    DebugLog.Write("VM", "DrainLatchedRequests: re-running extraction");
+                    await ExtractAndDisplaySelectedAsync();
+                }
+                else
+                {
+                    _loadRerunRequested = false;
+                    DebugLog.Write("VM", "DrainLatchedRequests: re-running load");
+                    await LoadSystemsAsync();
+                }
+            }
+        }
+        finally
+        {
+            _drainingRerun = false;
         }
     }
 
     [RelayCommand]
     private async Task RefreshAsync()
     {
-        DebugLog.Write("VM", $"RefreshAsync: SelectedSystem={SelectedSystem?.Name ?? "(null)"}, SelectedSystemType={SelectedSystemType ?? "(null)"}");
-        if (SelectedSystem is not null && !ReferenceEquals(SelectedSystem, AllSystemsSentinel))
-        {
-            if (SelectedSystem.Discipline == Discipline.Electrical)
-                await ExtractAndDisplayPanelAsync(SelectedSystem);
-            else
-                await ExtractAndDisplaySingleAsync(SelectedSystem);
-        }
-        else if (SelectedSystemType is not null)
-            await ExtractAndDisplayAsync(SelectedSystemType);
+        DebugLog.Write("VM", $"RefreshAsync: checked={_selection.CheckedIds.Count}, SelectedSystemType={SelectedSystemType ?? "(null)"}");
+        if (_selection.CheckedIds.Count > 0)
+            await ExtractAndDisplaySelectedAsync();
         else
             await LoadSystemsAsync();
     }
 
+    // The type filter only changes which systems are LISTED. Checked systems persist across it,
+    // so changing the filter never triggers an extraction.
     partial void OnSelectedSystemTypeChanged(string? value)
     {
         DebugLog.Write("VM", $"OnSelectedSystemTypeChanged: {value ?? "(null)"}, thread={Environment.CurrentManagedThreadId}");
-        var isElectrical = value is not null
-            && _allSystems.Any(s => s.SystemTypeName == value && s.Discipline == Discipline.Electrical);
-        if (!isElectrical)
-            ApplySystemTypeFilter();
-        if (value is not null)
-            _ = ExtractAndDisplayAsync(value);
+        _selection.TypeFilter = value;
+        RebuildSelectionItems();
     }
 
-    partial void OnSelectedSystemChanged(SystemInfo? value)
+    private void RebuildSelectionItems()
     {
-        DebugLog.Write("VM", $"OnSelectedSystemChanged: {value?.Name ?? "(null)"}, type={value?.SystemTypeName ?? "(null)"}");
-        if (value is null || IsLoading) return;
-        if (ReferenceEquals(value, AllSystemsSentinel))
+        var items = new ObservableCollection<SystemSelectionItemViewModel>();
+        foreach (var system in _selection.Listed)
         {
-            if (SelectedSystemType is not null)
-                _ = ExtractAndDisplayAsync(SelectedSystemType);
+            var item = new SystemSelectionItemViewModel(system);
+            item.SetCheckedSilently(_selection.IsChecked(system.SystemId));
+            item.CheckedChanged = OnSelectionItemToggled;
+            items.Add(item);
         }
-        else if (SelectedSystemType != value.SystemTypeName)
-            SelectedSystemType = value.SystemTypeName;
-        else if (value.Discipline == Discipline.Electrical)
-            _ = ExtractAndDisplayPanelAsync(value);
-        else
-            _ = ExtractAndDisplaySingleAsync(value);
+
+        SelectionItems = items;
+        SelectionSummary = _selection.Summary;
+    }
+
+    /// <summary>Pushes the model's checked state back onto every listed item without re-entering
+    /// <see cref="OnSelectionItemToggled"/> (used after cross-discipline clears and bulk commands).</summary>
+    private void MirrorCheckedState()
+    {
+        foreach (var item in SelectionItems)
+            item.SetCheckedSilently(_selection.IsChecked(item.System.SystemId));
+    }
+
+    private void OnSelectionItemToggled(SystemSelectionItemViewModel item)
+    {
+        var change = _selection.Toggle(item.System.SystemId);
+        DebugLog.Write("VM", $"Toggle {item.System.Name} (Id:{item.System.SystemId}): changed={change.Changed}, nowChecked={change.NowChecked}, clearedOtherDiscipline={change.ClearedOtherDiscipline}");
+
+        MirrorCheckedState();
+        SelectionSummary = _selection.Summary;
+        RestartSelectionDebounce();
+    }
+
+    /// <summary>Coalesces a burst of checkbox clicks into a single extraction.</summary>
+    private void RestartSelectionDebounce()
+    {
+        if (_selectionDebounceTimer is null)
+        {
+            _selectionDebounceTimer = new DispatcherTimer { Interval = SelectionDebounce };
+            _selectionDebounceTimer.Tick += (_, _) =>
+            {
+                _selectionDebounceTimer!.Stop();
+                _ = ExtractAndDisplaySelectedAsync();
+            };
+        }
+
+        _selectionDebounceTimer.Stop();
+        _selectionDebounceTimer.Start();
+    }
+
+    [RelayCommand]
+    private void CheckAllListed()
+    {
+        var added = _selection.CheckAllListed();
+        DebugLog.Write("VM", $"CheckAllListed: added={added}, checked={_selection.CheckedIds.Count}");
+        MirrorCheckedState();
+        SelectionSummary = _selection.Summary;
+        RestartSelectionDebounce();
+    }
+
+    [RelayCommand]
+    private void ClearSelection()
+    {
+        DebugLog.Write("VM", "ClearSelection");
+        _selection.Clear();
+        MirrorCheckedState();
+        SelectionSummary = _selection.Summary;
+        _selectionDebounceTimer?.Stop();
+        _extractRerunRequested = false;
+        ClearGraph("Check systems to display");
     }
 
     public async Task OnGraphSelectionChanged(string[] selectedNodeIds)
@@ -572,7 +664,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                     overrides[item.CategoryName] = config;
             }
 
-            var newDs = ds with { CategoryOverrides = overrides, Layout = SelectedLayoutDirection };
+            var newDs = ds with
+            {
+                CategoryOverrides = overrides,
+                Layout = SelectedLayoutDirection,
+                AutoProcessLayout = AutoProcessLayout,
+            };
             var disciplines = new Dictionary<Discipline, DisciplineSettings>(_userSettings.Disciplines)
             {
                 [discipline] = newDs
@@ -594,6 +691,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var discipline = _currentGraph.Discipline;
         var ds = _userSettings.GetDiscipline(discipline);
         SelectedLayoutDirection = ds.Layout;
+        AutoProcessLayout = ds.AutoProcessLayout;
         SelectedColorScheme = _userSettings.ColorScheme;
 
         var categories = _currentGraph.Nodes
@@ -894,172 +992,88 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         return true;
     }
 
-    private async Task ExtractAndDisplayAsync(string systemTypeName)
+    /// <summary>
+    /// Extracts and displays every checked system. The selection set is single-discipline, so one
+    /// round-trip covers it: electrical selections are panel ids, everything else MEP system ids.
+    /// </summary>
+    private async Task ExtractAndDisplaySelectedAsync()
     {
-        DebugLog.Write("VM", $"ExtractAndDisplayAsync: type={systemTypeName}, thread={Environment.CurrentManagedThreadId}");
-        var firstSystem = _allSystems.FirstOrDefault(s => s.SystemTypeName == systemTypeName);
-        if (firstSystem is null)
+        if (_revitRequestInFlight)
         {
-            DebugLog.Write("VM", $"ExtractAndDisplayAsync: no system found for type={systemTypeName}");
+            _extractRerunRequested = true;
+            DebugLog.Write("VM", "ExtractAndDisplaySelectedAsync: request in flight — latched a re-extract");
             return;
         }
 
-        var isElectrical = firstSystem.Discipline == Discipline.Electrical;
-        DebugLog.Write("VM", $"ExtractAndDisplayAsync: discipline={firstSystem.Discipline}, electrical={isElectrical}");
+        var ids = _selection.CheckedIds.OrderBy(id => id).ToList();
+        DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: {ids.Count} ids, discipline={_selection.Discipline?.ToString() ?? "(none)"}");
+
+        if (ids.Count == 0)
+        {
+            ClearGraph("Check systems to display");
+            return;
+        }
+
+        var isElectrical = _selection.Discipline == Discipline.Electrical;
+        var label = $"{ids.Count} systems";
+
+        _revitRequestInFlight = true;
         IsLoading = true;
-        StatusMessage = $"Extracting {systemTypeName}…";
+        StatusMessage = $"Extracting {label}…";
         try
         {
-            if (isElectrical)
-            {
-                var panelInfos = await _enumeratePanelsEvent.RaiseAsync(systemTypeName);
-                DebugLog.Write("VM", $"ExtractAndDisplayAsync: enumerated {panelInfos.Count} panels for {systemTypeName}");
-                panelInfos.Insert(0, AllSystemsSentinel);
-                FilteredSystems = new ObservableCollection<SystemInfo>(panelInfos);
-            }
-
             var graph = isElectrical
-                ? await _extractAllPanelsEvent.RaiseAsync(systemTypeName)
-                : await _extractTypeEvent.RaiseAsync((systemTypeName, firstSystem.Discipline));
-            DebugLog.Write("VM", $"ExtractAndDisplayAsync: extract returned, graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
+                ? await _extractPanelsEvent.RaiseAsync(ids)
+                : await _extractSystemsEvent.RaiseAsync(ids);
 
-            if (graph is not null && graph.Nodes.Count > 0)
-            {
-                _currentGraph = graph;
-                _elementIdMap = ElementIdMap.Build(graph);
-
-                if (!isElectrical)
-                {
-                    var matching = _allSystems.Where(s => graph.SystemIds.Contains(s.SystemId)).ToList();
-                    matching.Insert(0, AllSystemsSentinel);
-                    FilteredSystems = new ObservableCollection<SystemInfo>(matching);
-                }
-
-                SelectedSystem = AllSystemsSentinel;
-                _lastKnownSelection = [];
-                HighlightedNodeIds = null;
-                MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(graph, _userSettings?.GetDiscipline(graph.Discipline));
-                DebugLog.Write("VM", $"ExtractAndDisplayAsync: MSAGL graph created — {MsaglGraph.NodeCount} nodes, {MsaglGraph.EdgeCount} edges");
-                LogEffectiveFormats(graph);
-                BuildParamSnapshot(graph);
-                MsaglGraphUpdated?.Invoke(MsaglGraph);
-                _ = PollParametersAsync();
-                StatusMessage = isElectrical
-                    ? $"{systemTypeName}: {graph.Nodes.Count} nodes, {graph.Edges.Count} edges ({FilteredSystems.Count - 1} panels)"
-                    : $"{systemTypeName}: {graph.Nodes.Count} nodes, {graph.Edges.Count} edges ({graph.SystemIds.Count} systems)";
-            }
-            else
-            {
-                DebugLog.Write("VM", "ExtractAndDisplayAsync: null/empty graph — clearing");
-                _currentGraph = null;
-                _elementIdMap = null;
-                _lastKnownSelection = [];
-                HighlightedNodeIds = null;
-                MsaglGraph = null;
-                MsaglGraphUpdated?.Invoke(null);
-                StatusMessage = $"{systemTypeName}: extraction returned no data";
-            }
+            DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
+            DisplayGraph(graph, label);
         }
         catch (Exception ex)
         {
-            DebugLog.Write("VM", $"ExtractAndDisplayAsync ERROR: {ex}");
+            DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync ERROR: {ex}");
             StatusMessage = $"Error: {ex.Message}";
         }
         finally
         {
+            _revitRequestInFlight = false;
             IsLoading = false;
-            DebugLog.Write("VM", "ExtractAndDisplayAsync: done");
+            await DrainLatchedRequestsAsync();
         }
     }
 
-    private async Task ExtractAndDisplaySingleAsync(SystemInfo system)
+    /// <summary>Shared display tail: adopt the graph, rebuild the id map and MSAGL graph, and
+    /// restart parameter polling. A null/empty graph clears the view.</summary>
+    private void DisplayGraph(SystemGraph? graph, string label)
     {
-        DebugLog.Write("VM", $"ExtractAndDisplaySingleAsync: {system.Name} (Id:{system.SystemId})");
-        IsLoading = true;
-        StatusMessage = $"Extracting {system.Name}…";
-        try
+        if (graph is null || graph.Nodes.Count == 0)
         {
-            var graph = await _extractSingleEvent.RaiseAsync((system.SystemId, system.SystemTypeName));
-            DebugLog.Write("VM", $"ExtractAndDisplaySingleAsync: result={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
+            ClearGraph($"{label}: extraction returned no data");
+            return;
+        }
 
-            if (graph is not null && graph.Nodes.Count > 0)
-            {
-                _currentGraph = graph;
-                _elementIdMap = ElementIdMap.Build(graph);
-                _lastKnownSelection = [];
-                HighlightedNodeIds = null;
-                MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(graph, _userSettings?.GetDiscipline(graph.Discipline));
-                LogEffectiveFormats(graph);
-                BuildParamSnapshot(graph);
-                MsaglGraphUpdated?.Invoke(MsaglGraph);
-                _ = PollParametersAsync();
-                StatusMessage = $"{system.Name}: {graph.Nodes.Count} nodes, {graph.Edges.Count} edges";
-            }
-            else
-            {
-                _currentGraph = null;
-                _elementIdMap = null;
-                _lastKnownSelection = [];
-                HighlightedNodeIds = null;
-                MsaglGraph = null;
-                MsaglGraphUpdated?.Invoke(null);
-                StatusMessage = $"{system.Name}: extraction returned no data";
-            }
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Write("VM", $"ExtractAndDisplaySingleAsync ERROR: {ex}");
-            StatusMessage = $"Error: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+        _currentGraph = graph;
+        _elementIdMap = ElementIdMap.Build(graph);
+        _lastKnownSelection = [];
+        HighlightedNodeIds = null;
+        MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(graph, _userSettings?.GetDiscipline(graph.Discipline));
+        DebugLog.Write("VM", $"DisplayGraph: MSAGL graph created — {MsaglGraph.NodeCount} nodes, {MsaglGraph.EdgeCount} edges");
+        LogEffectiveFormats(graph);
+        BuildParamSnapshot(graph);
+        MsaglGraphUpdated?.Invoke(MsaglGraph);
+        _ = PollParametersAsync();
+        StatusMessage = $"{label}: {graph.Nodes.Count} nodes, {graph.Edges.Count} edges";
     }
 
-    private async Task ExtractAndDisplayPanelAsync(SystemInfo panel)
+    private void ClearGraph(string status)
     {
-        DebugLog.Write("VM", $"ExtractAndDisplayPanelAsync: {panel.Name} (Id:{panel.SystemId})");
-        IsLoading = true;
-        StatusMessage = $"Extracting panel {panel.Name}…";
-        try
-        {
-            var graph = await _extractPanelEvent.RaiseAsync(panel.SystemId);
-            DebugLog.Write("VM", $"ExtractAndDisplayPanelAsync: result={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
-
-            if (graph is not null && graph.Nodes.Count > 0)
-            {
-                _currentGraph = graph;
-                _elementIdMap = ElementIdMap.Build(graph);
-                _lastKnownSelection = [];
-                HighlightedNodeIds = null;
-                MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(graph, _userSettings?.GetDiscipline(graph.Discipline));
-                LogEffectiveFormats(graph);
-                BuildParamSnapshot(graph);
-                MsaglGraphUpdated?.Invoke(MsaglGraph);
-                _ = PollParametersAsync();
-                StatusMessage = $"{panel.Name}: {graph.Nodes.Count} nodes, {graph.Edges.Count} edges";
-            }
-            else
-            {
-                _currentGraph = null;
-                _elementIdMap = null;
-                _lastKnownSelection = [];
-                HighlightedNodeIds = null;
-                MsaglGraph = null;
-                MsaglGraphUpdated?.Invoke(null);
-                StatusMessage = $"{panel.Name}: no circuits found";
-            }
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Write("VM", $"ExtractAndDisplayPanelAsync ERROR: {ex}");
-            StatusMessage = $"Error: {ex.Message}";
-        }
-        finally
-        {
-            IsLoading = false;
-        }
+        _currentGraph = null;
+        _elementIdMap = null;
+        _lastKnownSelection = [];
+        HighlightedNodeIds = null;
+        MsaglGraph = null;
+        MsaglGraphUpdated?.Invoke(null);
+        StatusMessage = status;
     }
 
     public string? GetNodeTooltip(string nodeId)
@@ -1193,11 +1207,15 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         MsaglGraph = null;
         MsaglGraphUpdated?.Invoke(null);
         HighlightedNodeIds = null;
+        _selectionDebounceTimer?.Stop();
+        _extractRerunRequested = false;
+        _loadRerunRequested = false;
         _allSystems = [];
+        _selection.Clear();
+        _selection.ReplaceSystems([]);
         AvailableSystemTypes = [];
-        FilteredSystems = [];
         SelectedSystemType = null;
-        SelectedSystem = null;
+        RebuildSelectionItems();
         StatusMessage = "Document closed";
     }
 
@@ -1232,14 +1250,5 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 values[name] = node.Metadata.GetValueOrDefault(name)?.ToString();
             _paramSnapshot[node.ElementId] = values;
         }
-    }
-
-    private void ApplySystemTypeFilter()
-    {
-        var filtered = SelectedSystemType is { } t
-            ? _allSystems.Where(s => s.SystemTypeName == t)
-            : _allSystems;
-
-        FilteredSystems = new ObservableCollection<SystemInfo>(filtered);
     }
 }
