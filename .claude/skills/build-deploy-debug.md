@@ -104,7 +104,10 @@ Place at solution root for shared settings across all projects:
 file... locked by: Autodesk Revit") during the post-build add-in-copy step whenever a Revit
 session has the deployed DLLs loaded. This is **not a compile error** — grep the output for
 `CS\d+`; if there are none and every error is `MSB3027`/`MSB3021`, compilation succeeded and
-only the deploy copy failed. Fix: close all Revit processes, rebuild.
+only the deploy copy failed. Fix: close all Revit processes, rebuild. Or build without deploying:
+`dotnet build SystemBrowserPlus.sln -p:SkipAddinDeploy=true` — the `SbPlus.Revit` csproj skips the post-build
+copy when that property is set (`rvtharness reload-run` already passes it). `dotnet test tests\SbPlus.Core.Tests`
+never needs it — it does not build `SbPlus.Revit`.
 
 ## Version Pinning
 
