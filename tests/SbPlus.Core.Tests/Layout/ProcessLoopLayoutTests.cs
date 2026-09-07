@@ -111,6 +111,98 @@ public class ProcessLoopLayoutTests
         return b.Build();
     }
 
+    /// <summary>
+    /// Primary/secondary pumping with a decoupler (copied from <c>LoopAnalysisTests</c>, which
+    /// keeps its own private copy — the repo convention is one builder per test class):
+    /// S1 -> PP1/PP2 -> Ha --decoupler-- Hb -> R1 -> S1, with the secondary loop
+    /// Ha -> PS1/PS2 -> Ja -> L1/L2 -> Jb -> Hb. Hand-computed positions: PP dS=1 dL=4 -> 0.2;
+    /// PS dS=3 dL=2 -> 0.6, a gap of 0.4 -> two stages.
+    /// </summary>
+    private static SystemGraph BuildPrimarySecondary()
+    {
+        (string Id, long ElementId, NodeKind Kind, NodeRole Role, string Name)[] nodes =
+        [
+            ("S1", 101, NodeKind.Equipment, NodeRole.HeatTransfer, "Chiller"),
+            ("PP1", 201, NodeKind.Equipment, NodeRole.Pump, "Primary pump 1"),
+            ("PP2", 202, NodeKind.Equipment, NodeRole.Pump, "Primary pump 2"),
+            ("PS1", 211, NodeKind.Equipment, NodeRole.Pump, "Secondary pump 1"),
+            ("PS2", 212, NodeKind.Equipment, NodeRole.Pump, "Secondary pump 2"),
+            ("Ha", 301, NodeKind.Junction, NodeRole.None, "Decoupler header A"),
+            ("Hb", 302, NodeKind.Junction, NodeRole.None, "Decoupler header B"),
+            ("Ja", 303, NodeKind.Junction, NodeRole.None, "Secondary supply tee"),
+            ("Jb", 304, NodeKind.Junction, NodeRole.None, "Secondary return tee"),
+            ("L1", 401, NodeKind.Terminal, NodeRole.Load, "AHU 1"),
+            ("L2", 402, NodeKind.Terminal, NodeRole.Load, "AHU 2"),
+            ("R1", 501, NodeKind.Junction, NodeRole.None, "Return tee"),
+        ];
+
+        (string From, string To)[] edges =
+        [
+            ("S1", "PP1"), ("S1", "PP2"), ("PP1", "Ha"), ("PP2", "Ha"),
+            ("Ha", "Hb"), ("Hb", "R1"), ("R1", "S1"),
+            ("Ha", "PS1"), ("Ha", "PS2"), ("PS1", "Ja"), ("PS2", "Ja"),
+            ("Ja", "L1"), ("Ja", "L2"), ("L1", "Jb"), ("L2", "Jb"), ("Jb", "Hb"),
+        ];
+
+        var b = new SystemGraphBuilder()
+            .SetSystemType("Chilled Water", Discipline.Piping)
+            .AddSystemId(1)
+            .AddClassification("SupplyHydronic")
+            .SetRootNodeId("S1");
+
+        foreach (var n in nodes)
+            b.AddNode(n.Id, n.ElementId, n.Kind, n.Role, n.Name);
+
+        foreach (var e in edges)
+            b.AddEdge(e.From, e.To, EdgeKind.Modeled);
+
+        return b.Build();
+    }
+
+    /// <summary>
+    /// Variable primary flow with an end bypass (copied from <c>LoopAnalysisTests</c>): the
+    /// bypass adds a cycle but no stage, so both plant pumps stay at dS=1, dL=2 -> 1/3 and
+    /// share one column.
+    /// </summary>
+    private static SystemGraph BuildVpf()
+    {
+        var b = new SystemGraphBuilder()
+            .SetSystemType("Chilled Water", Discipline.Piping)
+            .AddSystemId(1)
+            .AddClassification("SupplyHydronic")
+            .AddNode("S1", 101, NodeKind.Equipment, NodeRole.HeatTransfer, "Chiller")
+            .AddNode("P1", 201, NodeKind.Equipment, NodeRole.Pump, "Pump 1")
+            .AddNode("P2", 202, NodeKind.Equipment, NodeRole.Pump, "Pump 2")
+            .AddNode("J1", 301, NodeKind.Junction, "Supply tee 1")
+            .AddNode("J2", 302, NodeKind.Junction, "Supply tee 2")
+            .AddNode("J3", 303, NodeKind.Junction, "Supply tee 3")
+            .AddNode("L1", 401, NodeKind.Terminal, NodeRole.Load, "AHU 1")
+            .AddNode("L2", 402, NodeKind.Terminal, NodeRole.Load, "AHU 2")
+            .AddNode("R1", 501, NodeKind.Junction, "Return tee 1")
+            .AddNode("R2", 502, NodeKind.Junction, "Return tee 2")
+            .AddNode("R3", 503, NodeKind.Junction, "Return tee 3")
+            .AddNode("B", 601, NodeKind.Junction, "Bypass valve")
+            .SetRootNodeId("S1");
+
+        b.AddEdge("S1", "P1", EdgeKind.Modeled);
+        b.AddEdge("S1", "P2", EdgeKind.Modeled);
+        b.AddEdge("P1", "J1", EdgeKind.Modeled);
+        b.AddEdge("P2", "J1", EdgeKind.Modeled);
+        b.AddEdge("J1", "J2", EdgeKind.Modeled);
+        b.AddEdge("J2", "J3", EdgeKind.Modeled);
+        b.AddEdge("J1", "L1", EdgeKind.Modeled);
+        b.AddEdge("J2", "L2", EdgeKind.Modeled);
+        b.AddEdge("J3", "B", EdgeKind.Modeled);
+        b.AddEdge("B", "R3", EdgeKind.Modeled);
+        b.AddEdge("L1", "R1", EdgeKind.Modeled);
+        b.AddEdge("L2", "R2", EdgeKind.Modeled);
+        b.AddEdge("R1", "R2", EdgeKind.Modeled);
+        b.AddEdge("R2", "R3", EdgeKind.Modeled);
+        b.AddEdge("R3", "S1", EdgeKind.Modeled);
+
+        return b.Build();
+    }
+
     [Fact]
     public void HydronicLoop_PutsSourcesPumpsAndLoadsInSeparateColumns()
     {
@@ -220,5 +312,61 @@ public class ProcessLoopLayoutTests
             $"mid ({pos["mid"].X}) must be left of L9 ({pos["L9"].X})");
         // … which also means the two loads did NOT collapse onto one layer.
         Assert.NotEqual(pos["L5"].X, pos["L9"].X, 4);
+    }
+
+    /// <summary>
+    /// The headline of loop-aware pump columns: primary and secondary pumps must not share a
+    /// column, and the primary stage must render LEFT of the secondary one.
+    /// </summary>
+    [Fact]
+    public void PrimaryAndSecondaryPumps_RenderAsTwoOrderedColumns()
+    {
+        var msagl = MsaglGraphAdapter.ToDrawingGraph(BuildPrimarySecondary(), new DisciplineSettings());
+
+        var pos = Run(msagl);
+
+        // Each stage is one column …
+        Assert.Equal(pos["PP1"].X, pos["PP2"].X, 4);
+        Assert.Equal(pos["PS1"].X, pos["PS2"].X, 4);
+
+        // … and the columns read source -> primary -> secondary -> loads along +X.
+        Assert.True(pos["S1"].X < pos["PP1"].X,
+            $"source ({pos["S1"].X}) must be left of the primary pumps ({pos["PP1"].X})");
+        Assert.True(pos["PP1"].X < pos["PS1"].X,
+            $"primary ({pos["PP1"].X}) must be left of secondary ({pos["PS1"].X})");
+        Assert.True(pos["PS1"].X < Math.Min(pos["L1"].X, pos["L2"].X),
+            $"secondary ({pos["PS1"].X}) must be left of the loads " +
+            $"({pos["L1"].X}, {pos["L2"].X})");
+
+        // Sources own the FIRST column, loads the LAST.
+        Assert.Equal(pos.Values.Min(p => p.X), pos["S1"].X, 4);
+        Assert.Equal(pos.Values.Max(p => p.X), pos["L1"].X, 4);
+
+        // Within each stage the lowest ElementId still sits at the top.
+        Assert.True(pos["PP1"].Y > pos["PP2"].Y, $"PP1 ({pos["PP1"].Y}) must be above PP2 ({pos["PP2"].Y})");
+        Assert.True(pos["PS1"].Y > pos["PS2"].Y, $"PS1 ({pos["PS1"].Y}) must be above PS2 ({pos["PS2"].Y})");
+
+        Assert.All(pos.Values, p => Assert.True(double.IsFinite(p.X) && double.IsFinite(p.Y)));
+    }
+
+    /// <summary>
+    /// The bypass cycle of a variable-primary-flow plant must NOT be read as a second stage:
+    /// both plant pumps stay in one column, with the loads still last.
+    /// </summary>
+    [Fact]
+    public void VariablePrimaryFlowWithEndBypass_RendersPumpsInOneColumnWithLoadsLast()
+    {
+        var msagl = MsaglGraphAdapter.ToDrawingGraph(BuildVpf(), new DisciplineSettings());
+
+        var pos = Run(msagl);
+
+        Assert.Equal(pos["P1"].X, pos["P2"].X, 4);
+        Assert.True(pos["S1"].X < pos["P1"].X,
+            $"source ({pos["S1"].X}) must be left of the pumps ({pos["P1"].X})");
+        Assert.True(pos["P1"].X < Math.Min(pos["L1"].X, pos["L2"].X),
+            $"pumps ({pos["P1"].X}) must be left of the loads ({pos["L1"].X}, {pos["L2"].X})");
+        Assert.Equal(pos.Values.Max(p => p.X), pos["L1"].X, 4);
+
+        Assert.All(pos.Values, p => Assert.True(double.IsFinite(p.X) && double.IsFinite(p.Y)));
     }
 }
