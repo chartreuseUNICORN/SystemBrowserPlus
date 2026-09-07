@@ -98,6 +98,14 @@ Place at solution root for shared settings across all projects:
 </Project>
 ```
 
+## Build Fails While Revit Is Running
+
+`dotnet build` on `SbPlus.Revit` fails with `MSB3027`/`MSB3021` ("process cannot access the
+file... locked by: Autodesk Revit") during the post-build add-in-copy step whenever a Revit
+session has the deployed DLLs loaded. This is **not a compile error** — grep the output for
+`CS\d+`; if there are none and every error is `MSB3027`/`MSB3021`, compilation succeeded and
+only the deploy copy failed. Fix: close all Revit processes, rebuild.
+
 ## Version Pinning
 
 - Lock to Revit 2025 SDK initially (net8.0-windows TFM)
