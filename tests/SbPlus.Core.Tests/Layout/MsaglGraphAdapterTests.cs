@@ -41,6 +41,19 @@ public class MsaglGraphAdapterTests
 
         var node = Assert.Single(result.Nodes);
         Assert.Equal(Shape.Diamond, node.Attr.Shape);
+        Assert.Equal(2, node.Attr.LabelMargin);
+        Assert.Equal(" ", node.LabelText);
+    }
+
+    [Fact]
+    public void Graph_LowersMinNodeSizeSoSymbolNodesShrink()
+    {
+        var graph = BuildGraph("Test", [("A", 1, NodeKind.Equipment, "AHU")]);
+
+        var result = MsaglGraphAdapter.ToDrawingGraph(graph);
+
+        Assert.Equal(3, result.Attr.MinNodeWidth);
+        Assert.Equal(3, result.Attr.MinNodeHeight);
     }
 
     [Fact]
@@ -240,6 +253,60 @@ public class MsaglGraphAdapterTests
         var result = MsaglGraphAdapter.ToDrawingGraph(graph);
 
         Assert.Equal(Shape.Circle, Assert.Single(result.Nodes).Attr.Shape);
+    }
+
+    [Fact]
+    public void CompactEdgeWithInlineComponentOnCriticalPath_IsStyledCritical()
+    {
+        var builder = new SystemGraphBuilder()
+            .SetSystemType("Test", Discipline.Piping)
+            .AddSystemId(1)
+            .AddNode("A", 1, NodeKind.Equipment, "A")
+            .AddNode("B", 2, NodeKind.Equipment, "B");
+        var edgeIndex = builder.AddEdge("A", "B", EdgeKind.Modeled);
+        builder.AddInlineComponent(edgeIndex, "s1", 5, NodeKind.Segment, null, 0.5);
+        var graph = builder.Build() with
+        {
+            CriticalPath = new CriticalPathInfo
+            {
+                ElementIds = new HashSet<long> { 5 },
+                ElementSections = new Dictionary<long, IReadOnlySet<int>>
+                {
+                    [5] = new HashSet<int> { 0 },
+                },
+            },
+        };
+
+        var result = MsaglGraphAdapter.ToDrawingGraph(graph);
+
+        var edge = Assert.Single(result.Edges);
+        Assert.Equal(3, edge.Attr.LineWidth);
+        Assert.Equal(new Color(220, 50, 50), edge.Attr.Color);
+    }
+
+    [Fact]
+    public void CompactEdgeWithoutCriticalPathElement_StaysDefaultStyle()
+    {
+        var builder = new SystemGraphBuilder()
+            .SetSystemType("Test", Discipline.Piping)
+            .AddSystemId(1)
+            .AddNode("A", 1, NodeKind.Equipment, "A")
+            .AddNode("B", 2, NodeKind.Equipment, "B");
+        var edgeIndex = builder.AddEdge("A", "B", EdgeKind.Modeled);
+        builder.AddInlineComponent(edgeIndex, "s1", 5, NodeKind.Segment, null, 0.5);
+        var graph = builder.Build() with
+        {
+            CriticalPath = new CriticalPathInfo
+            {
+                ElementIds = new HashSet<long> { 999 },
+            },
+        };
+
+        var result = MsaglGraphAdapter.ToDrawingGraph(graph);
+
+        var edge = Assert.Single(result.Edges);
+        Assert.NotEqual(3, edge.Attr.LineWidth);
+        Assert.Equal(Color.Black, edge.Attr.Color);
     }
 
     private static SystemGraph BuildHydronicGraph()

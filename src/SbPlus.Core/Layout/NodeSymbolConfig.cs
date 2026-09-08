@@ -36,4 +36,7 @@ public sealed record NodeSymbolConfig
     public int LabelMargin { get; init; } = 5;
     public PortPlacement Ports { get; init; } = PortPlacement.Auto;
     public LabelDef Label { get; init; } = new();
+
+    /// <summary>When true the node is drawn as a bare symbol: label overrides are ignored and the label stays hidden.</summary>
+    public bool SymbolOnly { get; init; } = false;
 }

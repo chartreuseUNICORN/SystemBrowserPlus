@@ -179,4 +179,24 @@ public class EffectiveConfigResolverTests
 
         Assert.False(result.Label.Visible);
     }
+
+    [Fact]
+    public void JunctionIsSymbolOnly_IgnoresLabelOverride()
+    {
+        var defaultConfig = NodeSymbolCatalog.Get(NodeKind.Junction);
+        var settings = new DisciplineSettings
+        {
+            CategoryOverrides = new Dictionary<string, CategorySymbolConfig>
+            {
+                ["Duct Fittings"] = new CategorySymbolConfig { LabelFormat = "[Name]", Shape = SymbolShape.Box },
+            },
+        };
+
+        var result = EffectiveConfigResolver.Resolve(NodeKind.Junction, "Duct Fittings", settings);
+
+        Assert.False(result.Label.Visible);
+        Assert.Equal(defaultConfig.Label.Format, result.Label.Format);
+        Assert.True(result.SymbolOnly);
+        Assert.Equal(SymbolShape.Box, result.Shape);
+    }
 }

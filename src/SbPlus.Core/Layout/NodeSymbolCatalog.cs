@@ -36,7 +36,8 @@ public static class NodeSymbolCatalog
             Shape = SymbolShape.Diamond,
             FillColor = SymbolColor.Black,
             OutlineColor = SymbolColor.Black,
-            LabelMargin = 4,
+            LabelMargin = 2,
+            SymbolOnly = true,
             Label = new LabelDef { Visible = false, FontSize = 0.01 },
         },
         [NodeKind.Segment] = new NodeSymbolConfig

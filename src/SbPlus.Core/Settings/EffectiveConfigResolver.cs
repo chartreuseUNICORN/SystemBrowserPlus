@@ -8,6 +8,8 @@ public static class EffectiveConfigResolver
     /// <summary>
     /// Layers the symbol configuration for a node: kind default, then the
     /// <paramref name="role"/> override, then the category override (category wins).
+    /// Symbol-only kinds (see <see cref="NodeSymbolConfig.SymbolOnly"/>) ignore label
+    /// overrides from the category layer; their label stays hidden.
     /// </summary>
     public static NodeSymbolConfig Resolve(
         NodeKind kind, string? category, DisciplineSettings? settings,
@@ -34,12 +36,14 @@ public static class EffectiveConfigResolver
             Shape = over.Shape ?? baseConfig.Shape,
             FillColor = over.FillColor ?? baseConfig.FillColor,
             OutlineColor = over.OutlineColor ?? baseConfig.OutlineColor,
-            Label = baseConfig.Label with
-            {
-                Format = over.LabelFormat ?? baseConfig.Label.Format,
-                FallbackFormat = over.LabelFallbackFormat ?? baseConfig.Label.FallbackFormat,
-                Visible = over.LabelFormat is not null || baseConfig.Label.Visible,
-            },
+            Label = baseConfig.SymbolOnly
+                ? baseConfig.Label
+                : baseConfig.Label with
+                {
+                    Format = over.LabelFormat ?? baseConfig.Label.Format,
+                    FallbackFormat = over.LabelFallbackFormat ?? baseConfig.Label.FallbackFormat,
+                    Visible = over.LabelFormat is not null || baseConfig.Label.Visible,
+                },
         };
     }
 }

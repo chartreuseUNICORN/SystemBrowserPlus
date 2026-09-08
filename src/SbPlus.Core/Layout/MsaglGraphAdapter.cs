@@ -10,9 +10,18 @@ public static class MsaglGraphAdapter
 {
     private static readonly Color CriticalPathColor = new(220, 50, 50);
 
+    // The WPF viewer clamps any node whose text-derived size falls below GraphAttr's
+    // default MinNodeWidth/MinNodeHeight (13.5 x 9), and Shape.Diamond doubles that
+    // extent — so hidden-label symbols (junctions, segments) end up sized by that
+    // clamp instead of by their LabelMargin. Labelled nodes are always wider than
+    // this floor anyway, so lowering it only affects symbol-only/hidden-label nodes.
+    private const double MinSymbolNodeSize = 3;
+
     public static Graph ToDrawingGraph(SystemGraph systemGraph, DisciplineSettings? settings = null)
     {
         var graph = new Graph(systemGraph.SystemTypeName);
+        graph.Attr.MinNodeWidth = MinSymbolNodeSize;
+        graph.Attr.MinNodeHeight = MinSymbolNodeSize;
 
         var edges = systemGraph.RootNodeId != null
             ? systemGraph.Edges
@@ -53,9 +62,7 @@ public static class MsaglGraphAdapter
             }
 
             if (nodeElementMap is not null
-                && nodeElementMap.TryGetValue(edge.SourceId, out var srcElem)
-                && nodeElementMap.TryGetValue(edge.TargetId, out var tgtElem)
-                && IsCriticalPathEdge(srcElem, tgtElem, systemGraph.CriticalPath!))
+                && IsCriticalPathEdge(edge, nodeElementMap, systemGraph.CriticalPath!))
             {
                 msaglEdge.Attr.Color = CriticalPathColor;
                 msaglEdge.Attr.LineWidth = 3;
@@ -215,11 +222,26 @@ public static class MsaglGraphAdapter
         return bestEquipment ?? bestAny;
     }
 
-    private static bool IsCriticalPathEdge(long srcElem, long tgtElem, CriticalPathInfo cp)
+    private static bool IsCriticalPathEdge(SysEdge edge, IReadOnlyDictionary<string, long> nodeElementMap, CriticalPathInfo cp)
     {
-        if (!cp.ElementSections.TryGetValue(srcElem, out var srcSections)) return false;
-        if (!cp.ElementSections.TryGetValue(tgtElem, out var tgtSections)) return false;
-        return srcSections.Overlaps(tgtSections);
+        if (nodeElementMap.TryGetValue(edge.SourceId, out var srcElem)
+            && nodeElementMap.TryGetValue(edge.TargetId, out var tgtElem)
+            && cp.ElementSections.TryGetValue(srcElem, out var srcSections)
+            && cp.ElementSections.TryGetValue(tgtElem, out var tgtSections)
+            && srcSections.Overlaps(tgtSections))
+        {
+            return true;
+        }
+
+        foreach (var inline in edge.InlineComponents)
+        {
+            if (cp.ElementIds.Contains(inline.ElementId))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static bool TryParseColorHex(string? hex, out byte r, out byte g, out byte b)
