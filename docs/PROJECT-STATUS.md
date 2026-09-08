@@ -1,6 +1,6 @@
 # SystemBrowserPlus — Project Status
 
-Updated 2026-09-07 (loop-aware pump columns merged to main). Living document: keep the
+Updated 2026-09-07 (Compact layout, `feat/compact-layout`, uncommitted). Living document: keep the
 "Open items" list current; move finished items to "Recently completed" with the commit hash.
 
 ## Objectives
@@ -17,8 +17,13 @@ roles, and lay hydronic graphs out as process loops.
 **Current objective (done 2026-09-07).** Primary/secondary pumping — loop-aware pump columns — landed via
 process-position clustering; see Recently completed.
 
+**Current objective (in progress).** Compact layout — fold degree-2 Segment/InlineComponent chains into a
+single "conductor" edge per run, so a hydronic loop reads as equipment + pumps joined by pipe runs instead of
+every fitting and stub; complete on `feat/compact-layout`, pane render and junction sizing live-confirmed
+2026-09-07, remaining live checklist bullets outstanding (item 15).
+
 **Next objective.** Open — candidates: item 2 (layout-direction label swap), item 11 ladder-layout design note,
-or the product decisions (items 13-14).
+or the product decisions (items 13-14, 16-17).
 
 ## Current state
 
@@ -44,6 +49,22 @@ or the product decisions (items 13-14).
   `tools\rvtharness-snippets\*.cs` (read-only probes), `.claude\skills\revit-mep-domain.md` and
   `.claude\skills\msagl-usage.md` (verified API/geometry facts), plan
   `C:\Users\mattycakes\.claude\plans\we-have-two-major-magical-cloud.md`.
+- Compact layout is uncommitted on branch `feat/compact-layout`: `GraphCompactor.cs` (new), settings/flyout
+  plumbing for `CompactLayout`, `MsaglGraphAdapter.IsCriticalPathEdge` inline-component check,
+  `SystemBrowserViewModel` `_sourceGraph`/`RefreshDisplayGraph` split (also fixes a latent
+  never-rebuilt-`ElementIdMap` bug), `SystemBrowserPane.xaml.cs` highlighting switched to
+  `GraphViewer.Invalidate(IViewerObject)`, `=== COMPACT SUMMARY ===` diagnostics section.
+  `dotnet test tests\SbPlus.Core.Tests\` → 209 passed (was 176); build 0 warnings. A fresh-context verifier
+  first REFUTED it (a pass-through edge after a parallel chain wasn't merged — order-dependent output); fixed
+  and re-probed. Follow-up "symbol-only junctions" fix also landed: `NodeSymbolCatalog`/`EffectiveConfigResolver`
+  suppress category label overrides on symbol-only kinds (`NodeKind.Junction`), and `MsaglGraphAdapter` sets
+  `MinNodeWidth`/`MinNodeHeight` so label-less junctions no longer render oversized; two tests added. Pane
+  render and junction sizing live-confirmed by the user 2026-09-07 (rebuilt, redeployed, opened Revit 2025 on
+  the MEP TechDemo model, duct system "looks pretty good", junctions "look good now" after the fix). Still
+  outstanding: selection-sync (compact edge click/select), critical path on compact edges, and the
+  `rvtharness reload-run extract-system` `=== COMPACT SUMMARY ===` read (gate never opened) — see Open item 15.
+- Note: `src\SbPlus.Export` is a placeholder project with no source files; graph export (PNG/SVG/To Sheet)
+  currently lives in the ViewModel and pane, not a dedicated Export layer.
 
 ## Open items
 
@@ -185,8 +206,42 @@ shipped: a native drafting view with detail lines/annotation generated from the 
 image export is sufficient for the P&ID goal or the drafting-view generator is required; if required, the
 layout coordinates from item 11 are the input. Done when: decided and recorded.
 
+### 15. Compact layout live checklist (human, ~15 min)
+On CHWS 1 + CHWR 4 in the pane: toggle "Compact layout" in the settings flyout → **Apply** → the status line
+shows "(compact; N elements)"; chillers, pumps, AHU and tee/branch nodes remain visible; `ProcessLoop`
+orientation is unchanged; clicking a compact edge selects every folded element in Revit; selecting a pipe in
+Revit highlights the compact edge it folded into; critical path still colours the runs it passes through.
+Repeat on a duct system with plain Sugiyama LR/TB to confirm compaction composes with that layout too. Also
+run `rvtharness reload-run extract-system` (gate open) and read the new `=== COMPACT SUMMARY ===` section of
+`Extract_summary_*.txt` (before/after counts, folded elements, run-length histogram). Done when: each bullet
+observed; failures become new items here.
+
+**Done (2026-09-07):** pane render on a duct system confirmed "looks pretty good"; after the symbol-only
+junction fix, junction rendering confirmed "looks good now". **Still outstanding:** selection-sync bullets
+(click a compact edge selects the run; selecting a pipe in Revit highlights the edge), critical path on
+compact edges, and the `rvtharness reload-run extract-system` COMPACT SUMMARY read (gate never opened).
+
+### 16. Product decision — dead-end pipe stubs in compact mode
+A dead-end run (no anchor at the far end) stays as a bare `Segment` node today because `GraphCompactor` only
+collapses chains between two anchors. Decide: hide stub nodes, keep them as-is, or fold them into their anchor
+as a zero-length inline component. Done when: the decision is recorded here and in `.claude\CLAUDE.md`.
+
+### 17. Category overrides go inert in compact mode
+The "Pipes"/"Pipe Fittings" category symbol/label overrides in the settings flyout have no effect once
+compaction is on, because no `Segment`/`InlineComponent` nodes of those categories remain — they're folded
+into edges. Task: either surface a UI hint that per-category node overrides don't apply while compact, or
+extend the override resolver to apply matching overrides to compact edge styling instead. Done when: decided
+and, if implemented, covered by a test.
+
 ## Recently completed
 
+- Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/
+  `LoopAnalysis` composition, critical-path inline-component check, ViewModel raw/display graph split
+  (fixes a latent `ElementIdMap` rebuild bug), pane highlighting fix (`Invalidate(IViewerObject)`),
+  `COMPACT SUMMARY` diagnostics; 31 new tests; verifier REFUTED once (parallel-run merge order
+  bug) then CONFIRMED after the fix. Follow-up symbol-only-junctions fix (`NodeSymbolCatalog`,
+  `EffectiveConfigResolver`, `MsaglGraphAdapter` min node size) added 2 more tests (209 total). Pane render
+  and junction sizing live-confirmed by the user 2026-09-07. Uncommitted on `feat/compact-layout`.
 - Loop-aware pump columns: `LoopAnalysis` process-position clustering, stage-aware `ProcessLoopLayout`, 14 new
   tests, live check passed (`5791e29`, `8fe4481`).
 - Phase 8 + loop-aware pump columns fast-forward merged to `main` (2026-09-07).
