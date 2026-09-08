@@ -55,6 +55,7 @@ public class ExtractDuctCommand : IExternalCommand
         combined.AppendLine($"  InlineComponent: {graph.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.InlineComponent)}");
         combined.AppendLine($"  Interface: {graph.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Interface)}");
         combined.AppendLine($"Edges: {graph.Edges.Count} (Modeled: {graph.Edges.Count(e => e.Kind == SbPlus.Core.Model.EdgeKind.Modeled)}, Logical: {graph.Edges.Count(e => e.Kind == SbPlus.Core.Model.EdgeKind.Logical)})");
+        AppendCompactSummary(combined, graph);
         combined.AppendLine();
         combined.AppendLine("=== GRAPH JSON ===");
         combined.AppendLine(json);
@@ -68,6 +69,51 @@ public class ExtractDuctCommand : IExternalCommand
         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
 
         return Result.Succeeded;
+    }
+
+    private static void AppendCompactSummary(StringBuilder sb, SbPlus.Core.Model.SystemGraph graph)
+    {
+        sb.AppendLine("=== COMPACT SUMMARY ===");
+        try
+        {
+            var compact = SbPlus.Core.Layout.GraphCompactor.Compact(graph);
+
+            sb.AppendLine($"Nodes: {compact.Nodes.Count} (was {graph.Nodes.Count})");
+            sb.AppendLine(
+                $"  Equipment: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Equipment)}" +
+                $"  Terminal: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Terminal)}" +
+                $"  Apparatus: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Apparatus)}" +
+                $"  Junction: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Junction)}" +
+                $"  Segment: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Segment)}" +
+                $"  InlineComponent: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.InlineComponent)}" +
+                $"  Panel: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Panel)}" +
+                $"  Interface: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Interface)}");
+
+            var compactEdges = compact.Edges.Count(e => e.Metadata.TryGetValue("Compact", out var v) && v is true);
+            var parallelRunEdges = compact.Edges.Count(e => e.Metadata.ContainsKey("ParallelRuns"));
+            var closingEdges = compact.Edges.Count(e => e.Metadata.TryGetValue("Closing", out var v) && v is true);
+            sb.AppendLine(
+                $"Edges: {compact.Edges.Count} (was {graph.Edges.Count}); compact edges: {compactEdges}; " +
+                $"parallel-run edges: {parallelRunEdges}; closing: {closingEdges}");
+
+            var runLengths = compact.Edges
+                .Where(e => e.InlineComponents.Count > 0)
+                .Select(e => e.InlineComponents.Count)
+                .ToList();
+            var folded = runLengths.Sum();
+            var longest = runLengths.Count > 0 ? runLengths.Max() : 0;
+            var histogram = string.Join(" ",
+                runLengths.GroupBy(l => l).OrderBy(g => g.Key).Select(g => $"{g.Key}:{g.Count()}"));
+            sb.AppendLine($"Folded elements: {folded}; longest run: {longest}; runs by length: {(histogram.Length > 0 ? histogram : "(none)")}");
+            sb.AppendLine($"Same instance: {ReferenceEquals(compact, graph)}");
+
+            DebugLog.Write("ExtractDuctCommand",
+                $"compact nodes {graph.Nodes.Count}->{compact.Nodes.Count}, edges {graph.Edges.Count}->{compact.Edges.Count}");
+        }
+        catch (Exception ex)
+        {
+            sb.AppendLine($"ERROR: {ex}");
+        }
     }
 
     private static string BuildDiagnostics(MechanicalSystem system)

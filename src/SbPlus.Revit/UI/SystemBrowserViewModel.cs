@@ -45,14 +45,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _userSettings = _settingsStore.Current;
         if (IsSettingsOpen)
             PopulateCategorySettings();
-        if (_currentGraph is not null)
+        if (_sourceGraph is not null)
         {
             _paramSnapshot.Clear();
-            MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, GetCurrentDisciplineSettings());
-            LogEffectiveFormats(_currentGraph);
-            MsaglGraphUpdated?.Invoke(MsaglGraph);
-            StatusMessage = $"Settings updated — {_currentGraph.SystemTypeName}";
-            _ = PollParametersAsync();
+            RefreshDisplayGraph($"Settings updated — {_sourceGraph.SystemTypeName}");
         }
     }
 
@@ -241,6 +237,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     public event Action<Graph?>? MsaglGraphUpdated;
     [ObservableProperty] private string _statusMessage = "Select Refresh to load systems";
     [ObservableProperty] private HashSet<string>? _highlightedNodeIds;
+    /// <summary>Edges whose folded <see cref="InlineComponent"/>s contain a model-selected element.
+    /// Keys are the display graph's own (SourceId, TargetId); consumers match undirected because
+    /// the MSAGL adapter may re-orient an edge relative to its <see cref="SysEdge"/>.</summary>
+    [ObservableProperty] private HashSet<(string Source, string Target)>? _highlightedEdgeKeys;
     [ObservableProperty] private bool _isInspectMode;
     [ObservableProperty] private InspectData? _currentInspectData;
     [ObservableProperty] private bool _showCriticalPath;
@@ -248,6 +248,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private ColorSchemeMode _selectedColorScheme = ColorSchemeMode.InheritFromRevit;
     [ObservableProperty] private LayoutDirection _selectedLayoutDirection = LayoutDirection.SugiyamaLeftToRight;
     [ObservableProperty] private bool _autoProcessLayout = true;
+    [ObservableProperty] private bool _compactLayout;
     [ObservableProperty] private ObservableCollection<CategorySettingsItemViewModel> _categorySettings = [];
 
     public IReadOnlyList<ColorSchemeMode> ColorSchemeModes { get; } = Enum.GetValues<ColorSchemeMode>().ToList();
@@ -259,6 +260,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     private List<SystemInfo> _allSystems = [];
     private ElementIdMap? _elementIdMap;
+    /// <summary>The raw extracted graph (every modeled element). Survives compaction so the
+    /// display graph can be rebuilt whenever the CompactLayout setting changes.</summary>
+    private SystemGraph? _sourceGraph;
+    /// <summary>The graph actually rendered: <see cref="_sourceGraph"/>, or its compacted form.</summary>
     private SystemGraph? _currentGraph;
     private UserSettings? _userSettings;
     internal volatile bool SuppressNextModelSync;
@@ -669,6 +674,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 CategoryOverrides = overrides,
                 Layout = SelectedLayoutDirection,
                 AutoProcessLayout = AutoProcessLayout,
+                CompactLayout = CompactLayout,
             };
             var disciplines = new Dictionary<Discipline, DisciplineSettings>(_userSettings.Disciplines)
             {
@@ -692,9 +698,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var ds = _userSettings.GetDiscipline(discipline);
         SelectedLayoutDirection = ds.Layout;
         AutoProcessLayout = ds.AutoProcessLayout;
+        CompactLayout = ds.CompactLayout;
         SelectedColorScheme = _userSettings.ColorScheme;
 
-        var categories = _currentGraph.Nodes
+        // Categories come from the SOURCE graph: in compact mode the pipe/fitting nodes are
+        // folded into edges, but their overrides still drive how those runs are labelled.
+        var sourceNodes = (_sourceGraph ?? _currentGraph).Nodes;
+
+        var categories = sourceNodes
             .Where(n => n.Category is not null)
             .Select(n => n.Category!)
             .Distinct()
@@ -704,7 +715,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         foreach (var cat in categories)
         {
             ds.CategoryOverrides.TryGetValue(cat, out var existing);
-            var nodeKind = _currentGraph.Nodes
+            var nodeKind = sourceNodes
                 .FirstOrDefault(n => n.Category == cat)?.Kind ?? NodeKind.Equipment;
             var defaultConfig = NodeSymbolCatalog.Get(nodeKind);
             var item = new CategorySettingsItemViewModel
@@ -726,10 +737,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (_currentGraph is null || CategorySettings.Count == 0) return;
         try
         {
+            var sourceNodes = (_sourceGraph ?? _currentGraph).Nodes;
             var items = new List<(string Category, long ElementId)>();
             foreach (var cs in CategorySettings)
             {
-                var node = _currentGraph.Nodes.FirstOrDefault(n => n.Category == cs.CategoryName);
+                var node = sourceNodes.FirstOrDefault(n => n.Category == cs.CategoryName);
                 if (node is not null)
                     items.Add((cs.CategoryName, node.ElementId));
             }
@@ -749,7 +761,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [RelayCommand]
     private async Task ToggleCriticalPathAsync()
     {
-        if (_currentGraph is null || _currentGraph.Discipline is not (Discipline.Duct or Discipline.Piping))
+        if (_sourceGraph is null || _sourceGraph.Discipline is not (Discipline.Duct or Discipline.Piping))
         {
             ShowCriticalPath = false;
             return;
@@ -762,10 +774,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             StatusMessage = "Extracting critical path…";
             try
             {
-                var cpInfo = await _criticalPathEvent.RaiseAsync(_currentGraph.SystemIds);
-                _currentGraph = _currentGraph with { CriticalPath = cpInfo };
-                MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, GetCurrentDisciplineSettings());
-                MsaglGraphUpdated?.Invoke(MsaglGraph);
+                var cpInfo = await _criticalPathEvent.RaiseAsync(_sourceGraph.SystemIds);
+                _sourceGraph = _sourceGraph with { CriticalPath = cpInfo };
+                RefreshDisplayGraph(_sourceGraph.SystemTypeName);
                 StatusMessage = cpInfo is not null
                     ? $"Critical path: {cpInfo.ElementIds.Count} elements"
                     : "No critical path data available";
@@ -779,10 +790,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
         else
         {
-            _currentGraph = _currentGraph with { CriticalPath = null };
-            MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, GetCurrentDisciplineSettings());
-            MsaglGraphUpdated?.Invoke(MsaglGraph);
-            StatusMessage = $"{_currentGraph.SystemTypeName}: {_currentGraph.Nodes.Count} nodes, {_currentGraph.Edges.Count} edges";
+            _sourceGraph = _sourceGraph with { CriticalPath = null };
+            RefreshDisplayGraph(_sourceGraph.SystemTypeName);
         }
     }
 
@@ -861,11 +870,26 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             if (currentSelection.Count == 0)
             {
                 HighlightedNodeIds = null;
+                HighlightedEdgeKeys = null;
                 return;
             }
 
             var graphIds = _elementIdMap.GetGraphIds(currentSelection).ToHashSet();
             HighlightedNodeIds = graphIds.Count > 0 ? graphIds : null;
+
+            // A selected element that was folded into a compact edge has no node to tint, so the
+            // containing edge is highlighted instead.
+            var edgeKeys = new HashSet<(string Source, string Target)>();
+            if (_currentGraph is not null && graphIds.Count > 0)
+            {
+                foreach (var edge in _currentGraph.Edges)
+                {
+                    if (edge.InlineComponents.Any(ic => graphIds.Contains(ic.Id)))
+                        edgeKeys.Add((edge.SourceId, edge.TargetId));
+                }
+            }
+
+            HighlightedEdgeKeys = edgeKeys.Count > 0 ? edgeKeys : null;
         }
         catch
         {
@@ -1052,25 +1076,51 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return;
         }
 
-        _currentGraph = graph;
-        _elementIdMap = ElementIdMap.Build(graph);
+        _sourceGraph = graph;
+        RefreshDisplayGraph(label);
+    }
+
+    /// <summary>Derives the display graph from <see cref="_sourceGraph"/> (compacting it when the
+    /// discipline asks for it), rebuilds the id map — which then also indexes the folded chain
+    /// elements — and re-renders. Called on every settings change, not just on extraction.</summary>
+    private void RefreshDisplayGraph(string label)
+    {
+        if (_sourceGraph is null || _sourceGraph.Nodes.Count == 0)
+        {
+            ClearGraph($"{label}: extraction returned no data");
+            return;
+        }
+
+        var ds = _userSettings?.GetDiscipline(_sourceGraph.Discipline);
+        _currentGraph = ds?.CompactLayout == true
+            ? GraphCompactor.Compact(_sourceGraph)
+            : _sourceGraph;
+
+        _elementIdMap = ElementIdMap.Build(_currentGraph);
         _lastKnownSelection = [];
         HighlightedNodeIds = null;
-        MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(graph, _userSettings?.GetDiscipline(graph.Discipline));
+        HighlightedEdgeKeys = null;
+        MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, ds);
         DebugLog.Write("VM", $"DisplayGraph: MSAGL graph created — {MsaglGraph.NodeCount} nodes, {MsaglGraph.EdgeCount} edges");
-        LogEffectiveFormats(graph);
-        BuildParamSnapshot(graph);
+        LogEffectiveFormats(_currentGraph);
+        BuildParamSnapshot(_currentGraph);
         MsaglGraphUpdated?.Invoke(MsaglGraph);
         _ = PollParametersAsync();
-        StatusMessage = $"{label}: {graph.Nodes.Count} nodes, {graph.Edges.Count} edges";
+
+        var status = $"{label}: {_currentGraph.Nodes.Count} nodes, {_currentGraph.Edges.Count} edges";
+        if (!ReferenceEquals(_currentGraph, _sourceGraph))
+            status += $" (compact; {_sourceGraph.Nodes.Count} elements)";
+        StatusMessage = status;
     }
 
     private void ClearGraph(string status)
     {
+        _sourceGraph = null;
         _currentGraph = null;
         _elementIdMap = null;
         _lastKnownSelection = [];
         HighlightedNodeIds = null;
+        HighlightedEdgeKeys = null;
         MsaglGraph = null;
         MsaglGraphUpdated?.Invoke(null);
         StatusMessage = status;
@@ -1098,8 +1148,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     public string? GetEdgeTooltip(string sourceId, string targetId)
     {
-        var edge = _currentGraph?.Edges.FirstOrDefault(
-            e => e.SourceId == sourceId && e.TargetId == targetId);
+        if (_currentGraph is null) return null;
+        var edge = GraphCompactor.FindEdgeUndirected(_currentGraph, sourceId, targetId);
         if (edge is null) return null;
 
         var sb = new StringBuilder();
@@ -1114,6 +1164,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             if (edge.Metadata.TryGetValue("WireSize", out var ws) && ws is not null)
                 sb.Append($"\nWire Size: {ws}");
         }
+        else if (edge.Metadata.TryGetValue("Compact", out var isCompact) && isCompact is true)
+        {
+            sb.Append($"Run: {edge.InlineComponents.Count} elements");
+            if (edge.Metadata.TryGetValue("ParallelRuns", out var runs) && runs is not null)
+                sb.Append($" ({runs} parallel runs)");
+        }
         else
         {
             sb.Append($"{edge.Kind} connection");
@@ -1121,9 +1177,19 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         if (edge.InlineComponents.Count > 0)
         {
+            const int maxListed = 12;
             sb.Append($"\nInline: {edge.InlineComponents.Count}");
-            foreach (var ic in edge.InlineComponents)
+            for (var i = 0; i < edge.InlineComponents.Count; i++)
+            {
+                if (i == maxListed)
+                {
+                    sb.Append("\n  …");
+                    break;
+                }
+
+                var ic = edge.InlineComponents[i];
                 sb.Append($"\n  {ic.Name ?? ic.Id} (t={ic.T:F2})");
+            }
         }
 
         return sb.ToString();
@@ -1143,8 +1209,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return Task.CompletedTask;
         }
 
-        var edge = _currentGraph.Edges.FirstOrDefault(
-            e => e.SourceId == sourceId && e.TargetId == targetId);
+        var edge = GraphCompactor.FindEdgeUndirected(_currentGraph, sourceId, targetId);
         if (edge is null || edge.Metadata.Count == 0)
         {
             CurrentInspectData = null;
@@ -1172,13 +1237,19 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         if (_currentGraph is null) return;
 
-        var edge = _currentGraph.Edges.FirstOrDefault(
-            e => e.SourceId == sourceId && e.TargetId == targetId);
+        var edge = GraphCompactor.FindEdgeUndirected(_currentGraph, sourceId, targetId);
 
         if (edge?.Metadata.TryGetValue("CircuitId", out var cidObj) == true && cidObj is long circuitId)
         {
             SuppressNextModelSync = true;
             await _setSelectionEvent.RaiseAsync([circuitId]);
+            return;
+        }
+
+        // A compact edge stands for the whole folded run: clicking it selects every element in it.
+        if (edge is not null && edge.InlineComponents.Count > 0)
+        {
+            await OnGraphSelectionChanged(edge.InlineComponents.Select(ic => ic.Id).ToArray());
             return;
         }
 
@@ -1196,6 +1267,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         DebugLog.Write("VM", "OnDocumentClosing: clearing all state");
         IsSettingsOpen = false;
         CategorySettings.Clear();
+        _sourceGraph = null;
         _currentGraph = null;
         _elementIdMap = null;
         _lastKnownSelection = [];
@@ -1207,6 +1279,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         MsaglGraph = null;
         MsaglGraphUpdated?.Invoke(null);
         HighlightedNodeIds = null;
+        HighlightedEdgeKeys = null;
         _selectionDebounceTimer?.Stop();
         _extractRerunRequested = false;
         _loadRerunRequested = false;

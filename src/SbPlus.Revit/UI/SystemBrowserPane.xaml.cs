@@ -16,11 +16,14 @@ public partial class SystemBrowserPane : IDockablePaneProvider
 {
     private static readonly Microsoft.Msagl.Drawing.Color HighlightColor = new(255, 255, 200);
     private static readonly Microsoft.Msagl.Drawing.Color DefaultFill = Microsoft.Msagl.Drawing.Color.White;
+    private static readonly Microsoft.Msagl.Drawing.Color HighlightEdgeColor = new(255, 140, 0);
+    private const double HighlightEdgeWidth = 3;
 
     private GraphViewer? _viewer;
     private SystemBrowserViewModel? _viewModel;
     private bool _initialLoadDone;
     private Dictionary<string, Microsoft.Msagl.Drawing.Color>? _defaultFills;
+    private Dictionary<(string Source, string Target), (Microsoft.Msagl.Drawing.Color Color, double LineWidth)>? _defaultEdgeStyles;
 
     public SystemBrowserPane()
     {
@@ -50,6 +53,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         {
             if (e.PropertyName == nameof(SystemBrowserViewModel.HighlightedNodeIds))
                 UpdateNodeHighlighting(viewModel.HighlightedNodeIds);
+            else if (e.PropertyName == nameof(SystemBrowserViewModel.HighlightedEdgeKeys))
+                UpdateEdgeHighlighting(viewModel.HighlightedEdgeKeys);
             else if (e.PropertyName == nameof(SystemBrowserViewModel.IsInspectMode))
                 OnInspectModeChanged(viewModel.IsInspectMode);
             else if (e.PropertyName == nameof(SystemBrowserViewModel.CurrentInspectData))
@@ -105,6 +110,11 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                 _viewer.Graph = graph;
                 _defaultFills = graph.Nodes.ToDictionary(
                     n => n.Id, n => n.Attr.FillColor);
+                // Indexer, not ToDictionary: parallel edges share an endpoint pair, and the
+                // highlight restore only needs one representative style per pair.
+                _defaultEdgeStyles = new Dictionary<(string, string), (Microsoft.Msagl.Drawing.Color, double)>();
+                foreach (var e in graph.Edges)
+                    _defaultEdgeStyles[(e.Source, e.Target)] = (e.Attr.Color, e.Attr.LineWidth);
                 DebugLog.Write("Pane", $"_viewer.Graph set OK — panel children now: {GraphPanel.Children.Count}");
             }
             else
@@ -259,7 +269,52 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                 : _defaultFills?.GetValueOrDefault(node.Id, DefaultFill) ?? DefaultFill;
         }
 
-        _viewer.Invalidate();
+        // GraphViewer.Invalidate() (parameterless) is a documented no-op; only the per-object
+        // overload actually repaints, so the redraw is driven off the viewer's entity list.
+        InvalidateViewerObjects(o => o is Node);
+    }
+
+    private void UpdateEdgeHighlighting(HashSet<(string Source, string Target)>? keys)
+    {
+        if (_viewer?.Graph is null) return;
+
+        foreach (var edge in _viewer.Graph.Edges)
+        {
+            // Keys come from the SysEdge; the MSAGL adapter may re-orient it, so match undirected.
+            var highlighted = keys is not null
+                && (keys.Contains((edge.Source, edge.Target)) || keys.Contains((edge.Target, edge.Source)));
+
+            if (highlighted)
+            {
+                edge.Attr.Color = HighlightEdgeColor;
+                edge.Attr.LineWidth = HighlightEdgeWidth;
+            }
+            else if (_defaultEdgeStyles is not null
+                     && _defaultEdgeStyles.TryGetValue((edge.Source, edge.Target), out var style))
+            {
+                edge.Attr.Color = style.Color;
+                edge.Attr.LineWidth = style.LineWidth;
+            }
+            else
+            {
+                edge.Attr.Color = Microsoft.Msagl.Drawing.Color.Black;
+                edge.Attr.LineWidth = 1;
+            }
+        }
+
+        InvalidateViewerObjects(o => o is Microsoft.Msagl.Drawing.Edge);
+    }
+
+    /// <summary>Repaints every already-rendered viewer object whose drawing object matches.</summary>
+    private void InvalidateViewerObjects(Func<DrawingObject, bool> predicate)
+    {
+        if (_viewer is null) return;
+
+        foreach (var entity in _viewer.Entities.ToList())
+        {
+            if (entity.DrawingObject is not null && predicate(entity.DrawingObject))
+                _viewer.Invalidate(entity);
+        }
     }
 
     public byte[]? CaptureGraphAsPng(int scale = 4)
