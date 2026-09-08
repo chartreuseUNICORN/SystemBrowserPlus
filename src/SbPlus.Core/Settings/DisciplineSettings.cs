@@ -10,4 +10,11 @@ public sealed record DisciplineSettings
     /// <see cref="LayoutDirection.ProcessLoop"/> automatically.
     /// </summary>
     public bool AutoProcessLayout { get; init; } = true;
+
+    /// <summary>
+    /// When true, chains of two-connector pipe/duct segments and fittings are collapsed
+    /// into single edges before layout (P&amp;ID conductor abstraction); the collapsed
+    /// elements ride along as the edge's <c>InlineComponents</c>.
+    /// </summary>
+    public bool CompactLayout { get; init; } = false;
 }

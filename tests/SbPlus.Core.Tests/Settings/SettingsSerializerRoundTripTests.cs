@@ -132,6 +132,50 @@ public class SettingsSerializerRoundTripTests
     }
 
     [Fact]
+    public void LegacyJsonWithoutCompactLayout_DefaultsToFalse()
+    {
+        const string json = """
+            {
+              "colorScheme": "Dark",
+              "disciplines": {
+                "Piping": {
+                  "layout": "SugiyamaTopToBottom",
+                  "categoryOverrides": {}
+                }
+              }
+            }
+            """;
+
+        var settings = SettingsSerializer.Deserialize(json);
+
+        Assert.False(settings.Disciplines[Discipline.Piping].CompactLayout);
+    }
+
+    [Fact]
+    public void CompactLayout_RoundTrips()
+    {
+        var settings = new UserSettings
+        {
+            Disciplines = new Dictionary<Discipline, DisciplineSettings>
+            {
+                [Discipline.Piping] = new DisciplineSettings
+                {
+                    CompactLayout = true,
+                },
+            },
+        };
+
+        AssertRoundTrips(settings);
+
+        var json = SettingsSerializer.Serialize(settings);
+        Assert.Contains("\"compactLayout\": true", json);
+
+        var roundTripped = SettingsSerializer.Deserialize(json);
+
+        Assert.True(roundTripped.Disciplines[Discipline.Piping].CompactLayout);
+    }
+
+    [Fact]
     public void ColorSchemeMode_RoundTrips()
     {
         var settings = new UserSettings { ColorScheme = ColorSchemeMode.Dark };

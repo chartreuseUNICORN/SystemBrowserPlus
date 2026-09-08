@@ -17,7 +17,7 @@ public class LoopAnalysisTests
     /// The recon shape: two chillers, two headered parallel pumps, three loads, tee junctions
     /// and a closing edge. <paramref name="withSources"/> false drops the heat-transfer nodes.
     /// </summary>
-    private static SystemGraph BuildRecon(bool withSources = true)
+    internal static SystemGraph BuildRecon(bool withSources = true)
     {
         var b = new SystemGraphBuilder()
             .SetSystemType("Chilled Water", Discipline.Piping)
@@ -78,7 +78,7 @@ public class LoopAnalysisTests
     /// <paramref name="reversed"/> adds every node in reverse order and every edge in reverse
     /// order with its endpoints swapped, which must not change the result.
     /// </summary>
-    private static SystemGraph BuildPrimarySecondary(bool reversed = false)
+    internal static SystemGraph BuildPrimarySecondary(bool reversed = false)
     {
         (string Id, long ElementId, NodeKind Kind, NodeRole Role, string Name)[] nodes =
         [
@@ -123,7 +123,7 @@ public class LoopAnalysisTests
     /// Variable primary flow with an end bypass: the bypass adds a cycle but no stage, so both
     /// plant pumps stay at dS=1, dL=2 → 1/3.
     /// </summary>
-    private static SystemGraph BuildVpf()
+    internal static SystemGraph BuildVpf()
     {
         var b = new SystemGraphBuilder()
             .SetSystemType("Chilled Water", Discipline.Piping)
@@ -166,7 +166,7 @@ public class LoopAnalysisTests
     /// Algorithm stress rather than an industry archetype: three pumps in series on a nine-hop
     /// supply chain with a nine-hop return, giving positions 1/9, 4/9 and 7/9.
     /// </summary>
-    private static SystemGraph BuildThreeStages()
+    internal static SystemGraph BuildThreeStages()
     {
         var b = new SystemGraphBuilder()
             .SetSystemType("Chilled Water", Discipline.Piping)
