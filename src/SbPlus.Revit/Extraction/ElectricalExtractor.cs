@@ -1,5 +1,6 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Electrical;
+using SbPlus.Core.Electrical;
 using SbPlus.Core.Model;
 using SbPlus.Revit.App;
 
@@ -36,74 +37,28 @@ public sealed class ElectricalExtractor : ISystemExtractor
         }
 
         var circuitsByPanel = BuildCircuitsByPanel(doc);
-        var visited = new HashSet<long>();
-        var panelId = panel.Id.Value;
+        ElectricalGraphAssembler.Assemble(builder, panel.Id.Value, circuitsByPanel,
+            id => Describe(doc, id, circuitsByPanel));
 
-        builder.SetRootNodeId($"elem_{panelId}");
-        ExtractFromPanel(doc, panelId, builder, visited, circuitsByPanel);
-
+        var graph = builder.Build();
         DebugLog.Write("ElecExtractor",
-            $"Extraction complete: {visited.Count} elements visited");
-        return builder.Build();
+            $"Extraction complete: {graph.Nodes.Count} nodes, {graph.Edges.Count} edges");
+        return graph;
     }
 
-    private void ExtractFromPanel(
-        Document doc,
-        long panelId,
-        SystemGraphBuilder builder,
-        HashSet<long> visited,
-        Dictionary<long, List<ElectricalSystem>> circuitsByPanel)
+    private static ElectricalElement? Describe(
+        Document doc, long id, Dictionary<long, List<CircuitRecord>> circuitsByPanel)
     {
-        if (!visited.Add(panelId)) return;
+        var element = doc.GetElement(new ElementId(id));
+        if (element is null) return null;
 
-        var panel = doc.GetElement(new ElementId(panelId));
-        if (panel is null) return;
+        if (circuitsByPanel.TryGetValue(id, out var circuits))
+            return new ElectricalElement(NodeKind.Panel, element.Name, element.Category?.Name,
+                BuildPanelMetadata(element, circuits));
 
-        var panelNodeId = $"elem_{panelId}";
-        builder.AddNode(panelNodeId, panelId, NodeKind.Panel,
-            panel.Name, panel.Category?.Name, BuildPanelMetadata(panel, circuitsByPanel));
-
-        if (!circuitsByPanel.TryGetValue(panelId, out var circuits))
-            return;
-
-        foreach (var circuit in circuits)
-        {
-            builder.AddSystemId(circuit.Id.Value);
-            var edgeMeta = BuildCircuitEdgeMetadata(circuit);
-
-            var chainElements = new List<(long Id, Element Element)>();
-
-            foreach (Element element in circuit.Elements)
-            {
-                if (element is null) continue;
-                var elemId = element.Id.Value;
-
-                if (circuitsByPanel.ContainsKey(elemId))
-                {
-                    var isNew = !visited.Contains(elemId);
-                    ExtractFromPanel(doc, elemId, builder, visited, circuitsByPanel);
-                    if (isNew)
-                        builder.AddEdge(panelNodeId, $"elem_{elemId}", EdgeKind.Modeled, null, edgeMeta);
-                }
-                else
-                {
-                    chainElements.Add((elemId, element));
-                }
-            }
-
-            var prevNodeId = panelNodeId;
-            foreach (var (elemId, element) in chainElements)
-            {
-                if (!visited.Add(elemId)) continue;
-                var elemNodeId = $"elem_{elemId}";
-                var kind = ClassifyElectricalElement(element);
-                var meta = BuildElementMetadata(element, kind);
-                builder.AddNode(elemNodeId, elemId, kind,
-                    element.Name, element.Category?.Name, meta);
-                builder.AddEdge(prevNodeId, elemNodeId, EdgeKind.Modeled, null, edgeMeta);
-                prevNodeId = elemNodeId;
-            }
-        }
+        var kind = ClassifyElectricalElement(element);
+        return new ElectricalElement(kind, element.Name, element.Category?.Name,
+            BuildElementMetadata(element, kind));
     }
 
     private void ExtractCircuitElements(
@@ -137,9 +92,9 @@ public sealed class ElectricalExtractor : ISystemExtractor
         }
     }
 
-    private static Dictionary<long, List<ElectricalSystem>> BuildCircuitsByPanel(Document doc)
+    private static Dictionary<long, List<CircuitRecord>> BuildCircuitsByPanel(Document doc)
     {
-        var result = new Dictionary<long, List<ElectricalSystem>>();
+        var result = new Dictionary<long, List<CircuitRecord>>();
         foreach (var es in new FilteredElementCollector(doc)
                      .OfClass(typeof(ElectricalSystem))
                      .Cast<ElectricalSystem>())
@@ -154,9 +109,45 @@ public sealed class ElectricalExtractor : ISystemExtractor
                 list = [];
                 result[panelId] = list;
             }
-            list.Add(es);
+            list.Add(ReadCircuit(es));
         }
         return result;
+    }
+
+    private static CircuitRecord ReadCircuit(ElectricalSystem circuit)
+    {
+        var kind = CircuitKind.Circuit;
+        try
+        {
+            kind = circuit.CircuitType switch
+            {
+                CircuitType.Spare => CircuitKind.Spare,
+                CircuitType.Space => CircuitKind.Space,
+                _ => CircuitKind.Circuit,
+            };
+        }
+        catch { /* not available on every system type */ }
+
+        var metadata = BuildCircuitEdgeMetadata(circuit);
+        var elementIds = new List<long>();
+        if (kind == CircuitKind.Circuit)
+        {
+            foreach (Element element in circuit.Elements)
+            {
+                if (element is not null)
+                    elementIds.Add(element.Id.Value);
+            }
+        }
+
+        var rating = kind == CircuitKind.Spare ? metadata?.GetValueOrDefault("Rating") as string : null;
+        return new CircuitRecord
+        {
+            Id = circuit.Id.Value,
+            Kind = kind,
+            Label = rating is null ? null : $"Spare, {rating}",
+            ElementIds = elementIds,
+            Metadata = metadata,
+        };
     }
 
     private static NodeKind ClassifyElectricalElement(Element element)
@@ -192,7 +183,7 @@ public sealed class ElectricalExtractor : ISystemExtractor
 
         var meta = new Dictionary<string, object?>
         {
-            ["CircuitId"] = circuit.Id.Value,
+            [OneLineView.CircuitIdKey] = circuit.Id.Value,
             ["CircuitNumber"] = circuit.CircuitNumber,
         };
 
@@ -212,6 +203,16 @@ public sealed class ElectricalExtractor : ISystemExtractor
         }
         catch { /* parameter may not be available */ }
 
+        AddParameter(meta, "Rating", circuit, BuiltInParameter.RBS_ELEC_CIRCUIT_RATING_PARAM);
+        AddParameter(meta, "Frame", circuit, BuiltInParameter.RBS_ELEC_CIRCUIT_FRAME_PARAM);
+        AddParameter(meta, "Poles", circuit, BuiltInParameter.RBS_ELEC_NUMBER_OF_POLES);
+
+        try
+        {
+            meta["ConnectionType"] = circuit.CircuitConnectionType.ToString();
+        }
+        catch { /* only meaningful for panel-to-panel feeds */ }
+
         try
         {
             var wireSize = circuit.WireSizeString;
@@ -225,16 +226,30 @@ public sealed class ElectricalExtractor : ISystemExtractor
 
     private static Dictionary<string, object?>? BuildPanelMetadata(
         Element panel,
-        Dictionary<long, List<ElectricalSystem>> circuitsByPanel)
+        List<CircuitRecord> circuits)
     {
         var meta = new Dictionary<string, object?>();
         var mark = panel.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString();
         if (mark is not null) meta["Mark"] = mark;
 
-        if (circuitsByPanel.TryGetValue(panel.Id.Value, out var circuits))
-            meta["CircuitCount"] = circuits.Count;
+        meta["CircuitCount"] = circuits.Count(c => c.Kind == CircuitKind.Circuit);
 
-        return meta.Count > 0 ? meta : null;
+        AddParameter(meta, "MainsType", panel, BuiltInParameter.RBS_ELEC_PANEL_MAINSTYPE_PARAM);
+        AddParameter(meta, "MainBreakerRating", panel, BuiltInParameter.RBS_ELEC_PANEL_MCB_RATING_PARAM);
+        AddParameter(meta, "Mains", panel, BuiltInParameter.RBS_ELEC_MAINS);
+        AddParameter(meta, "ShortCircuitRating", panel, BuiltInParameter.RBS_ELEC_SHORT_CIRCUIT_RATING);
+
+        return meta;
+    }
+
+    /// <summary>Adds the parameter's display text, or nothing when it is absent or blank.</summary>
+    private static void AddParameter(
+        Dictionary<string, object?> meta, string key, Element element, BuiltInParameter id)
+    {
+        var parameter = element.get_Parameter(id);
+        var text = parameter?.AsValueString() ?? parameter?.AsString();
+        if (!string.IsNullOrWhiteSpace(text))
+            meta[key] = text;
     }
 
     private static Dictionary<string, object?>? BuildElementMetadata(Element element, NodeKind kind)

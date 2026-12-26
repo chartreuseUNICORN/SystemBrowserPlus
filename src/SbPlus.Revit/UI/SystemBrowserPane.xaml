@@ -128,6 +128,22 @@
                                   Foreground="{DynamicResource SbTextForeground}"
                                   ToolTip="Collapse runs of pipe/duct and 2-port fittings into single edges (P&amp;ID style). Clicking an edge selects the whole run." />
 
+                        <StackPanel Visibility="{Binding IsElectricalGraph, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="Loads" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource SbTextForeground}"
+                                       Margin="0,0,0,4" />
+                            <ComboBox ItemsSource="{Binding LoadDepths}"
+                                      SelectedItem="{Binding SelectedLoadDepth}"
+                                      Margin="0,0,0,12"
+                                      ToolTip="How far below the panels to draw power circuits" />
+                            <TextBlock Text="Spares and Spaces" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource SbTextForeground}"
+                                       Margin="0,0,0,4" />
+                            <ComboBox ItemsSource="{Binding SpareDisplays}"
+                                      SelectedItem="{Binding SelectedSpareDisplay}"
+                                      Margin="0,0,0,12" />
+                        </StackPanel>
+
                         <TextBlock Text="Category Overrides" FontWeight="SemiBold"
                                    Foreground="{DynamicResource SbTextForeground}"
                                    Margin="0,8,0,4" />

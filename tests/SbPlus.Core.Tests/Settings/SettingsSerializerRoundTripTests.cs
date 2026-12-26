@@ -176,6 +176,21 @@ public class SettingsSerializerRoundTripTests
     }
 
     [Fact]
+    public void OneLine_RoundTripsAndDefaultsWhenAbsent()
+    {
+        var oneLine = new OneLineSettings { Depth = LoadDepth.GroupLoads, Spares = SpareDisplay.Count };
+        var json = SettingsSerializer.Serialize(new UserSettings
+        {
+            Disciplines = new() { [Discipline.Electrical] = new DisciplineSettings { OneLine = oneLine } },
+        });
+
+        Assert.Equal(oneLine, SettingsSerializer.Deserialize(json).GetDiscipline(Discipline.Electrical).OneLine);
+
+        var older = SettingsSerializer.Deserialize("""{ "disciplines": { "Electrical": { "compactLayout": false } } }""");
+        Assert.Equal(new OneLineSettings(), older.GetDiscipline(Discipline.Electrical).OneLine);
+    }
+
+    [Fact]
     public void ColorSchemeMode_RoundTrips()
     {
         var settings = new UserSettings { ColorScheme = ColorSchemeMode.Dark };

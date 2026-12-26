@@ -233,6 +233,18 @@ into edges. Task: either surface a UI hint that per-category node overrides don'
 extend the override resolver to apply matching overrides to compact edge styling instead. Done when: decided
 and, if implemented, covered by a test.
 
+### Electrical one-line: live check of the data and settings (human, ~10 min)
+Loads now connect straight to their panel, a panel or transfer switch fed by two boards keeps both feeds, and
+circuit rating/frame/poles, spares, spaces and main breaker ratings are read (`ElectricalGraphAssembler`,
+`OneLineView`, `OneLineSettings`, `ElectricalExtractor`). Not yet run in Revit. To confirm on a model with
+panel schedules:
+- Hovering a feeder shows Rating, Frame and Poles; hovering a panel shows MainBreakerRating. Blank values mean
+  the parameter is unset in the model or the wrong one is being read.
+- Spares and spaces from the panel schedule appear on their panel (assumes `BaseEquipment` is set on them).
+- A panel or transfer switch with two sources shows two incoming lines.
+- The flyout's Loads and Spares and Spaces choices apply and persist.
+Next: draw the board as main, bus and one way per circuit, on top of the component-symbol work.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

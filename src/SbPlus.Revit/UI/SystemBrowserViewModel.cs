@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Msagl.Drawing;
 using Nice3point.Revit.Toolkit.External;
+using SbPlus.Core.Electrical;
 using SbPlus.Core.Inspection;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
@@ -249,10 +250,15 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private LayoutDirection _selectedLayoutDirection = LayoutDirection.SugiyamaLeftToRight;
     [ObservableProperty] private bool _autoProcessLayout = true;
     [ObservableProperty] private bool _compactLayout;
+    [ObservableProperty] private bool _isElectricalGraph;
+    [ObservableProperty] private LoadDepth _selectedLoadDepth;
+    [ObservableProperty] private SpareDisplay _selectedSpareDisplay;
     [ObservableProperty] private ObservableCollection<CategorySettingsItemViewModel> _categorySettings = [];
 
     public IReadOnlyList<ColorSchemeMode> ColorSchemeModes { get; } = Enum.GetValues<ColorSchemeMode>().ToList();
     public IReadOnlyList<LayoutDirection> LayoutDirections { get; } = Enum.GetValues<LayoutDirection>().ToList();
+    public IReadOnlyList<LoadDepth> LoadDepths { get; } = Enum.GetValues<LoadDepth>().ToList();
+    public IReadOnlyList<SpareDisplay> SpareDisplays { get; } = Enum.GetValues<SpareDisplay>().ToList();
 
     private readonly SystemSelectionSet _selection = new([]);
     private DispatcherTimer? _selectionDebounceTimer;
@@ -675,6 +681,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 Layout = SelectedLayoutDirection,
                 AutoProcessLayout = AutoProcessLayout,
                 CompactLayout = CompactLayout,
+                OneLine = ds.OneLine with { Depth = SelectedLoadDepth, Spares = SelectedSpareDisplay },
             };
             var disciplines = new Dictionary<Discipline, DisciplineSettings>(_userSettings.Disciplines)
             {
@@ -699,6 +706,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         SelectedLayoutDirection = ds.Layout;
         AutoProcessLayout = ds.AutoProcessLayout;
         CompactLayout = ds.CompactLayout;
+        IsElectricalGraph = discipline == Discipline.Electrical;
+        SelectedLoadDepth = ds.OneLine.Depth;
+        SelectedSpareDisplay = ds.OneLine.Spares;
         SelectedColorScheme = _userSettings.ColorScheme;
 
         // Categories come from the SOURCE graph: in compact mode the pipe/fitting nodes are
@@ -1092,9 +1102,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
 
         var ds = _userSettings?.GetDiscipline(_sourceGraph.Discipline);
+        var reduced = OneLineView.Apply(_sourceGraph, ds?.OneLine ?? new OneLineSettings());
         _currentGraph = ds?.CompactLayout == true
-            ? GraphCompactor.Compact(_sourceGraph)
-            : _sourceGraph;
+            ? GraphCompactor.Compact(reduced)
+            : reduced;
 
         _elementIdMap = ElementIdMap.Build(_currentGraph);
         _lastKnownSelection = [];
@@ -1108,7 +1119,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _ = PollParametersAsync();
 
         var status = $"{label}: {_currentGraph.Nodes.Count} nodes, {_currentGraph.Edges.Count} edges";
-        if (!ReferenceEquals(_currentGraph, _sourceGraph))
+        if (!ReferenceEquals(reduced, _sourceGraph))
+            status += $" (one-line; {_sourceGraph.Nodes.Count} in total)";
+        else if (!ReferenceEquals(_currentGraph, _sourceGraph))
             status += $" (compact; {_sourceGraph.Nodes.Count} elements)";
         StatusMessage = status;
     }
@@ -1163,6 +1176,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 sb.Append($"\nCurrent: {c}");
             if (edge.Metadata.TryGetValue("WireSize", out var ws) && ws is not null)
                 sb.Append($"\nWire Size: {ws}");
+            if (edge.Metadata.TryGetValue("Rating", out var rating) && rating is not null)
+                sb.Append($"\nRating: {rating}");
+            if (edge.Metadata.TryGetValue("Frame", out var frame) && frame is not null)
+                sb.Append($"\nFrame: {frame}");
+            if (edge.Metadata.TryGetValue("Poles", out var poles) && poles is not null)
+                sb.Append($"\nPoles: {poles}");
         }
         else if (edge.Metadata.TryGetValue("Compact", out var isCompact) && isCompact is true)
         {
@@ -1225,6 +1244,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             props.Add(new InspectProperty("Apparent Current", c.ToString()!));
         if (edge.Metadata.TryGetValue("WireSize", out var ws) && ws is not null)
             props.Add(new InspectProperty("Wire Size", ws.ToString()!));
+        if (edge.Metadata.TryGetValue("Rating", out var rating) && rating is not null)
+            props.Add(new InspectProperty("Rating", rating.ToString()!));
+        if (edge.Metadata.TryGetValue("Frame", out var frame) && frame is not null)
+            props.Add(new InspectProperty("Frame", frame.ToString()!));
+        if (edge.Metadata.TryGetValue("Poles", out var poles) && poles is not null)
+            props.Add(new InspectProperty("Poles", poles.ToString()!));
 
         CurrentInspectData = props.Count > 0
             ? new InspectData { Title = $"Power Circuit {cn}", Properties = props }

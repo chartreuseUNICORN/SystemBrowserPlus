@@ -17,4 +17,6 @@ public sealed record DisciplineSettings
     /// elements ride along as the edge's <c>InlineComponents</c>.
     /// </summary>
     public bool CompactLayout { get; init; } = false;
+
+    public OneLineSettings OneLine { get; init; } = new();
 }
