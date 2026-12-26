@@ -215,7 +215,14 @@ public sealed class ElectricalExtractor : ISystemExtractor
 
         try
         {
+#if REVIT2026_OR_GREATER
+            // Revit 2026 replaced wire sizes with cable sizes, and WireSizeString is obsolete.
+            var wireSize = circuit.CableSize is { } id && id != ElementId.InvalidElementId
+                ? CableSize.GetCableSize(circuit.Document, id)?.Name
+                : null;
+#else
             var wireSize = circuit.WireSizeString;
+#endif
             if (!string.IsNullOrEmpty(wireSize))
                 meta["WireSize"] = wireSize;
         }

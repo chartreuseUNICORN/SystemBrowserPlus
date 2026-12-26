@@ -1,7 +1,9 @@
+using System.Globalization;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Mechanical;
 using SbPlus.Core.Inspection;
 using SbPlus.Core.Model;
+using SbPlus.Core.Serialization;
 using SbPlus.Revit.Extraction;
 
 namespace SbPlus.Revit.Inspection;
@@ -123,7 +125,7 @@ public sealed class DuctInspectDataProvider : IInspectDataProvider
         }
 
         var cfm = flowAtJunction * 60.0;
-        props.Add(new InspectProperty("Flow at Junction", cfm.ToString("F1"), "CFM"));
+        props.Add(new InspectProperty("Flow at Junction", NumberText.Format($"{cfm:F1}", CultureInfo.CurrentCulture), "CFM"));
 
         if (totalFlowParam?.AsValueString() is { } totalStr)
             props.Add(new InspectProperty("Duct Total Flow", totalStr));
@@ -155,7 +157,7 @@ public sealed class DuctInspectDataProvider : IInspectDataProvider
             try
             {
                 var cfm = c.Flow * 60.0;
-                props.Add(new InspectProperty($"Connector {i} Flow", cfm.ToString("F1"), "CFM"));
+                props.Add(new InspectProperty($"Connector {i} Flow", NumberText.Format($"{cfm:F1}", CultureInfo.CurrentCulture), "CFM"));
             }
             catch
             {

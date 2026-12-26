@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows.Threading;
@@ -6,7 +7,9 @@ using Autodesk.Revit.DB;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Msagl.Drawing;
+#if !NETFRAMEWORK
 using Nice3point.Revit.Toolkit.External;
+#endif
 using SbPlus.Core.Electrical;
 using SbPlus.Core.Editing;
 using SbPlus.Core.Inspection;
@@ -14,6 +17,7 @@ using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 using SbPlus.Core.Selection;
 using SbPlus.Core.Riser;
+using SbPlus.Core.Serialization;
 using SbPlus.Core.Settings;
 using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
@@ -699,19 +703,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     private void SaveAsSvg(string path)
     {
-        using var ms = new MemoryStream();
-        var writer = new Microsoft.Msagl.Drawing.SvgGraphWriter(ms, MsaglGraph!);
-        writer.Write();
-        var svg = Encoding.UTF8.GetString(ms.ToArray());
-
-        svg = RiserSvg.InsertBehind(svg, MsaglGraph!);
+        var svg = RiserSvg.InsertBehind(GraphSvg.Write(MsaglGraph!), MsaglGraph!);
         var labels = new StringBuilder(RiserDiagram.Of(MsaglGraph!) is { } riser ? RiserSvg.InFront(riser) : "");
         labels.Append(SymbolSvg.Render(MsaglGraph!));
         foreach (var node in MsaglGraph!.Nodes)
         {
             if (SymbolPlacement.Of(node)?.Glyph is not null) continue;
             var labelText = node.LabelText?.Trim();
-            if (string.IsNullOrEmpty(labelText) || labelText == " ") continue;
+            if (labelText is null or "" || labelText == " ") continue;
             if (node.GeometryNode is null) continue;
 
             var cx = node.GeometryNode.BoundingBox.Center.X;
@@ -720,17 +719,17 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
             if (lines.Length == 1)
             {
-                labels.Append($"    <text x=\"{cx:F2}\" y=\"{cy:F2}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"Arial,sans-serif\" font-size=\"12\" fill=\"#000000\">{XmlEscape(lines[0])}</text>\n");
+                labels.Append(CultureInfo.CurrentCulture, $"    <text x=\"{cx:F2}\" y=\"{cy:F2}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"Arial,sans-serif\" font-size=\"12\" fill=\"#000000\">{XmlEscape(lines[0])}</text>\n");
             }
             else
             {
                 var lineH = 14.0;
                 var startDy = -(lines.Length - 1) * lineH / 2.0;
-                labels.Append($"    <text x=\"{cx:F2}\" y=\"{cy:F2}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"Arial,sans-serif\" font-size=\"12\" fill=\"#000000\">");
+                labels.Append(CultureInfo.CurrentCulture, $"    <text x=\"{cx:F2}\" y=\"{cy:F2}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"Arial,sans-serif\" font-size=\"12\" fill=\"#000000\">");
                 for (int i = 0; i < lines.Length; i++)
                 {
                     var dy = i == 0 ? startDy : lineH;
-                    labels.Append($"<tspan x=\"{cx:F2}\" dy=\"{dy:F2}\">{XmlEscape(lines[i])}</tspan>");
+                    labels.Append(CultureInfo.CurrentCulture, $"<tspan x=\"{cx:F2}\" dy=\"{dy:F2}\">{XmlEscape(lines[i])}</tspan>");
                 }
                 labels.Append("</text>\n");
             }
@@ -1163,9 +1162,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                     new("Critical Path", "Yes"),
                 };
                 if (cp.ElementPressureDrops.TryGetValue(node.ElementId, out var drop))
-                    enriched.Add(new InspectProperty("Section Pressure Drop", drop.ToString("F4"), "Pa (internal)"));
+                    enriched.Add(new InspectProperty("Section Pressure Drop", NumberText.Format($"{drop:F4}", CultureInfo.CurrentCulture), "Pa (internal)"));
                 if (cp.TotalPressureLoss > 0)
-                    enriched.Add(new InspectProperty("Total Path Loss", cp.TotalPressureLoss.ToString("F4"), "Pa (internal)"));
+                    enriched.Add(new InspectProperty("Total Path Loss", NumberText.Format($"{cp.TotalPressureLoss:F4}", CultureInfo.CurrentCulture), "Pa (internal)"));
                 data = data with { Properties = enriched };
             }
             CurrentInspectData = data;
@@ -1309,7 +1308,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 if (prevValues is not null && ParamDictsEqual(prevValues, paramValues)) continue;
 
                 var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-                var updatedMeta = new Dictionary<string, object?>(node.Metadata);
+                var updatedMeta = node.Metadata.ToDictionary(m => m.Key, m => m.Value);
                 foreach (var (name, value) in paramValues)
                 {
                     // Found-but-unset params store "" (present-but-empty → fallback);
@@ -1539,7 +1538,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                      .Where(m => !SymbolResolver.IsInternal(m.Key) && !PipeData.IsInternal(m.Key)))
         {
             if (value is not null && key is not ("TapT" or "TapConnectorId"))
-                sb.Append($"\n{key}: {value}");
+                sb.Append($"\n{key}: {NumberText.Of(value)}");
         }
 
         return sb.ToString();
@@ -1557,7 +1556,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         {
             sb.Append($"Circuit {cn}");
             if (edge.Metadata.TryGetValue("Voltage", out var v) && v is not null)
-                sb.Append($"\nVoltage: {v}");
+                sb.Append($"\nVoltage: {NumberText.Of(v)}");
             if (edge.Metadata.TryGetValue("Current", out var c) && c is not null)
                 sb.Append($"\nCurrent: {c}");
             if (edge.Metadata.TryGetValue("WireSize", out var ws) && ws is not null)
@@ -1593,7 +1592,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 }
 
                 var ic = edge.InlineComponents[i];
-                sb.Append($"\n  {ic.Name ?? ic.Id} (t={ic.T:F2})");
+                sb.Append(CultureInfo.CurrentCulture, $"\n  {ic.Name ?? ic.Id} (t={ic.T:F2})");
             }
         }
 
@@ -1625,15 +1624,15 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (edge.Metadata.TryGetValue("CircuitNumber", out var cn) && cn is not null)
             props.Add(new InspectProperty("Circuit", cn.ToString()!));
         if (edge.Metadata.TryGetValue("Voltage", out var v) && v is not null)
-            props.Add(new InspectProperty("Voltage", v.ToString()!));
+            props.Add(new InspectProperty("Voltage", NumberText.Of(v)!));
         if (edge.Metadata.TryGetValue("Current", out var c) && c is not null)
-            props.Add(new InspectProperty("Apparent Current", c.ToString()!));
+            props.Add(new InspectProperty("Apparent Current", NumberText.Of(c)!));
         if (edge.Metadata.TryGetValue("WireSize", out var ws) && ws is not null)
             props.Add(new InspectProperty("Wire Size", ws.ToString()!));
         if (edge.Metadata.TryGetValue("Rating", out var rating) && rating is not null)
-            props.Add(new InspectProperty("Rating", rating.ToString()!));
+            props.Add(new InspectProperty("Rating", NumberText.Of(rating)!));
         if (edge.Metadata.TryGetValue("Frame", out var frame) && frame is not null)
-            props.Add(new InspectProperty("Frame", frame.ToString()!));
+            props.Add(new InspectProperty("Frame", NumberText.Of(frame)!));
         if (edge.Metadata.TryGetValue("Poles", out var poles) && poles is not null)
             props.Add(new InspectProperty("Poles", poles.ToString()!));
 
@@ -1733,7 +1732,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
             var values = new Dictionary<string, string?>();
             foreach (var name in paramNames)
-                values[name] = node.Metadata.GetValueOrDefault(name)?.ToString();
+                values[name] = NumberText.Of(node.Metadata.GetValueOrDefault(name));
             _paramSnapshot[node.ElementId] = values;
         }
     }

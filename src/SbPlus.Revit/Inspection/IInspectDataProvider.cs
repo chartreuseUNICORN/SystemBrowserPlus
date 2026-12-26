@@ -8,6 +8,5 @@ public interface IInspectDataProvider
 {
     Discipline Discipline { get; }
     InspectData? GetInspectData(Element element, Document doc);
-    InspectData? GetInspectData(Element element, Document doc, IReadOnlyDictionary<string, object?>? metadata)
-        => GetInspectData(element, doc);
+    InspectData? GetInspectData(Element element, Document doc, IReadOnlyDictionary<string, object?>? metadata);
 }

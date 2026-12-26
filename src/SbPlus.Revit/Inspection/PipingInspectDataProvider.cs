@@ -1,7 +1,9 @@
+using System.Globalization;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
 using SbPlus.Core.Inspection;
 using SbPlus.Core.Model;
+using SbPlus.Core.Serialization;
 using SbPlus.Revit.Extraction;
 
 namespace SbPlus.Revit.Inspection;
@@ -124,7 +126,7 @@ public sealed class PipingInspectDataProvider : IInspectDataProvider
         }
 
         var gpm = flowAtJunction * 7.48052 * 60.0;
-        props.Add(new InspectProperty("Flow at Junction", gpm.ToString("F1"), "GPM"));
+        props.Add(new InspectProperty("Flow at Junction", NumberText.Format($"{gpm:F1}", CultureInfo.CurrentCulture), "GPM"));
 
         if (totalFlowParam?.AsValueString() is { } totalStr)
             props.Add(new InspectProperty("Pipe Total Flow", totalStr));
@@ -156,7 +158,7 @@ public sealed class PipingInspectDataProvider : IInspectDataProvider
             try
             {
                 var gpm = c.Flow * 7.48052 * 60.0;
-                props.Add(new InspectProperty($"Connector {i} Flow", gpm.ToString("F1"), "GPM"));
+                props.Add(new InspectProperty($"Connector {i} Flow", NumberText.Format($"{gpm:F1}", CultureInfo.CurrentCulture), "GPM"));
             }
             catch
             {

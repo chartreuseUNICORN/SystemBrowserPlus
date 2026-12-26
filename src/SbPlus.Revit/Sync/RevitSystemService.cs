@@ -499,7 +499,7 @@ public static class RevitSystemService
             ElementPressureDrops = pressureDrops,
             ElementSections = elementSections.ToDictionary(
                 kv => kv.Key,
-                kv => (IReadOnlySet<int>)kv.Value),
+                kv => (IReadOnlyCollection<int>)kv.Value),
         };
     }
 

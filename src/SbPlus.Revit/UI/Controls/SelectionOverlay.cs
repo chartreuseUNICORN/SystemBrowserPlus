@@ -21,7 +21,7 @@ internal sealed class SelectionOverlay : FrameworkElement
 
     private readonly GraphViewer _viewer;
     private readonly Graph _graph;
-    private IReadOnlySet<string>? _nodeIds;
+    private IReadOnlyCollection<string>? _nodeIds;
     private System.Windows.Media.Color _color;
     private double _drawnWidth;
 
@@ -48,7 +48,7 @@ internal sealed class SelectionOverlay : FrameworkElement
 
     public bool HasSelection => _nodeIds is { Count: > 0 };
 
-    public void Show(IReadOnlySet<string>? nodeIds, Microsoft.Msagl.Drawing.Color color)
+    public void Show(IReadOnlyCollection<string>? nodeIds, Microsoft.Msagl.Drawing.Color color)
     {
         _nodeIds = nodeIds;
         _color = System.Windows.Media.Color.FromRgb(color.R, color.G, color.B);

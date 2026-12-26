@@ -111,7 +111,13 @@ dotnet test tests/SbPlus.Core.Tests/
 
 Live loop against open Revit: `rvtharness` (repo `..\RvtDevHarness`; `hotreload.json` here) — `reload-run extract-system` hot-loads the extractor and writes `%APPDATA%\SystemBrowserPlus\logs\Extract_summary_*.txt`; it extracts the *selected* element's system when the Revit selection is non-empty (`ExtractSystemCommand.ResolveSystems`), otherwise it sweeps every `PipingSystem` whose network has >= 20 elements — press Esc in Revit first for the full sweep; `query --file tools\rvtharness-snippets\<name>.cs --using Autodesk.Revit.DB.Plumbing` for read-only model probes.
 
-Target: `net8.0-windows` (Revit 2025+). Uses Nice3point Revit API NuGet packages for CI builds without local Revit.
+Targets: `net48` (Revit 2024) and `net8.0-windows` (Revit 2025 and 2026). `SbPlus.Core` and its tests build for `net48` and `net8.0`. The configuration picks the year: `Debug.R24`, `Debug.R25`, `Debug.R26`, and the same for `Release`. Needs the .NET 10 SDK, for C# 14. Uses Nice3point Revit API NuGet packages for CI builds without local Revit.
+
+Rules for the two targets (details: `.claude/skills/build-deploy-debug.md`):
+- Write numbers that go into a drawing, a file or a comparison with `NumberText`, and MSAGL's SVG with `GraphSvg`. .NET Framework rounds doubles to 15 digits.
+- Library members that .NET Framework lacks go into `src/SbPlus.Core/Compatibility/`, so callers stay the same.
+- Put `#if REVIT2026_OR_GREATER` only where the Revit API differs.
+- Do not use `Nice3point.Revit.Toolkit` or `.Extensions` in code that 2024 compiles.
 
 ## Agents (`.claude/agents/`)
 

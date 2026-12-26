@@ -346,6 +346,24 @@ VAV box and a panel, in Revit and by clicking the schematic: each gets the borde
 run colours its line; clicking a circuit's line colours that line; the border follows a drag, stays visible zoomed out,
 and is not in PNG or To Sheet; changing Options > Colors > Selection recolours it. Done when: each bullet observed.
 
+### 29. Revit 2024 and 2026: live check (human, ~20 min each)
+The add-in now builds for Revit 2024 (`net48`), 2025 and 2026 (`net8.0-windows`) from one code base. It has not been run
+in Revit 2024 or 2026. The core tests run on both targets, and a console program loaded the 2024 build next to other
+versions of System.Text.Json. What differs:
+
+- Wire size: 2026 shows the name of the cable size, because `ElectricalSystem.WireSizeString` is obsolete there. 2024
+  and 2025 still show `WireSizeString`. The two texts may read differently.
+- 2024 has no Nice3point toolkit. `AsyncRequestExternalEvent` is our own there, and `DependencyResolver` finds the
+  libraries of the add-in.
+- Numbers in drawings, SVG files, settings, symbol files, tooltips and inspector values do not differ.
+- A symbol file or symbol folder with a mistake is reported in the log and skipped. It does not stop the start of Revit.
+
+In each year: the pane opens and the ribbon button works; the add-in loads together with the other add-ins you normally
+use; a piping, a duct and an electrical system are drawn; selection works in both directions; Insert places a component
+on a pipe and one Undo takes it back; critical path and Inspect show values; Save as PNG and SVG and To Sheet work;
+settings survive a restart; the dark theme and the selection colour follow Revit. In 2026 also compare the wire size of
+a circuit with its Wire Size property, and check a circuit without one. Done when: each bullet observed in both years.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/
