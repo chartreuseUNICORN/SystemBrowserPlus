@@ -140,12 +140,18 @@ after the picker rewrite. Task: delete them (and `EnumerateElectricalPanels` if 
 inline it), rebuild, grep for references in `tests\` and `src\`. Done when: build clean and `grep` finds no
 callers.
 
-### 8. Flow-direction rendering on return edges
-Both supply and return graphs orient edges away from the heat-transfer source (so Sugiyama sees no directed
-cycles); return flow therefore runs against edge direction. Task: (a) `TraversalState`/`PipingExtractor` stamp
-`Metadata["FlowReversed"]=true` on edges of `ReturnHydronic` systems; (b) `MsaglGraphAdapter` sets
-`edge.Attr.ArrowheadAtSource/ArrowheadAtTarget` accordingly (MSAGL `EdgeAttr`); (c) test in
-`MsaglGraphAdapterTests`. Done when: arrowheads on CHWR 4 edges point toward the chillers.
+### 8. Flow arrows: live check
+Implemented for piping and duct. Edges still point away from the root for layout; the real direction is stored
+in `SysEdge.Metadata["FlowReversed"]` (`EdgeFlow`: true = target to source, false = known forward, absent =
+unknown). `FlowReader` reads it from the connector directions on both sides of each connection,
+`FlowInference` fills gaps by continuity through pipes, fittings, tees and valves, and `GraphCompactor` carries
+it onto compact edges. `MsaglGraphAdapter` draws one arrowhead per run at the downstream end and none where
+the direction is unknown. Electrical arrows are unchanged.
+Task: on CHWS 1 + CHWR 4 confirm that return arrows point toward the chillers and supply arrows away from them,
+through the pumps to the AHU, with Compact layout on and off; then one supply and one return duct system. Read
+the `Flow (full)` / `Flow (compact)` lines in `Extract_summary_*.txt` for the unknown count. Also check a tapped
+pipe or duct that is reached through a tap: its junction links were corrected as part of this work
+(`TraversalState.RegisterPort`). Done when: each bullet observed.
 
 ### 9. Duct loops and roles — live check
 `DuctExtractor` shares `TraversalState` (closing edges) and ignores roles by design. Task: run

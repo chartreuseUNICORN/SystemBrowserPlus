@@ -242,10 +242,24 @@ public static class GraphCompactor
         string? colorHex = null;
         var closing = false;
         var metadata = new Dictionary<string, object?>();
+        var walkFlow = FlowSense.Unknown;
+        var flowConflict = false;
+        var from = startAnchor;
 
         foreach (var index in walked)
         {
             var edge = graph.Edges[index];
+
+            // Each edge has its own orientation, so flow is compared in walk direction.
+            var alongWalk = edge.SourceId == from;
+            var sense = alongWalk ? EdgeFlow.Get(edge) : EdgeFlow.Invert(EdgeFlow.Get(edge));
+            from = alongWalk ? edge.TargetId : edge.SourceId;
+            if (sense != FlowSense.Unknown)
+            {
+                flowConflict |= walkFlow != FlowSense.Unknown && walkFlow != sense;
+                walkFlow = sense;
+            }
+
             if (edge.Kind == EdgeKind.Logical)
             {
                 kind = EdgeKind.Logical;
@@ -255,7 +269,7 @@ public static class GraphCompactor
 
             foreach (var (key, value) in edge.Metadata)
             {
-                if (key is CompactKey or ParallelRunsKey)
+                if (key is CompactKey or ParallelRunsKey or EdgeFlow.Key)
                 {
                     continue;
                 }
@@ -267,6 +281,8 @@ public static class GraphCompactor
         }
 
         metadata[CompactKey] = true;
+        if (flowConflict) walkFlow = FlowSense.Unknown;
+        EdgeFlow.Write(metadata, forward ? walkFlow : EdgeFlow.Invert(walkFlow));
         if (closing)
         {
             metadata[ClosingKey] = true;
@@ -343,6 +359,16 @@ public static class GraphCompactor
             if (IsTrue(edge.Metadata))
             {
                 metadata[ClosingKey] = true;
+            }
+
+            // One arrow can only speak for all the runs when they all flow the same way (a pump
+            // and its bypass, for instance, do not).
+            var incomingFlow = edge.SourceId == existing.SourceId
+                ? EdgeFlow.Get(edge)
+                : EdgeFlow.Invert(EdgeFlow.Get(edge));
+            if (incomingFlow != EdgeFlow.Get(existing))
+            {
+                EdgeFlow.Write(metadata, FlowSense.Unknown);
             }
 
             // A pass-through incoming edge (no inline components, not itself a compact chain)
