@@ -270,7 +270,7 @@ public class MsaglGraphAdapterTests
             CriticalPath = new CriticalPathInfo
             {
                 ElementIds = new HashSet<long> { 5 },
-                ElementSections = new Dictionary<long, IReadOnlySet<int>>
+                ElementSections = new Dictionary<long, IReadOnlyCollection<int>>
                 {
                     [5] = new HashSet<int> { 0 },
                 },

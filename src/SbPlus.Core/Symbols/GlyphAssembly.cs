@@ -1,3 +1,5 @@
+using SbPlus.Core.Serialization;
+
 namespace SbPlus.Core.Symbols;
 
 /// <summary>One piece of an assembled symbol, with its centre at (X, Y), Y down.</summary>
@@ -35,7 +37,7 @@ public static class GlyphAssembly
         if (outline)
         {
             paths.Add(new GlyphPath(
-                FormattableString.Invariant($"M {-hw} {-hh} L {hw} {-hh} L {hw} {hh} L {-hw} {hh} Z"), GlyphFill.Body));
+                NumberText.Invariant($"M {-hw} {-hh} L {hw} {-hh} L {hw} {hh} L {-hw} {hh} Z"), GlyphFill.Body));
         }
 
         foreach (var piece in pieces)
@@ -58,7 +60,7 @@ public static class GlyphAssembly
                     _ => (x, hh),
                 };
                 if (Math.Abs(ex - x) + Math.Abs(ey - y) > 1e-6)
-                    paths.Add(new GlyphPath(FormattableString.Invariant($"M {x} {y} L {ex} {ey}")));
+                    paths.Add(new GlyphPath(NumberText.Invariant($"M {x} {y} L {ex} {ey}")));
                 ports.Add(port with { X = ex, Y = ey, Name = port.Name is null ? null : piece.Prefix + port.Name });
             }
         }

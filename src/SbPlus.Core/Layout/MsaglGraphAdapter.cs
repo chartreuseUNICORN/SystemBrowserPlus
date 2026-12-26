@@ -309,7 +309,7 @@ public static class MsaglGraphAdapter
             && nodeElementMap.TryGetValue(edge.TargetId, out var tgtElem)
             && cp.ElementSections.TryGetValue(srcElem, out var srcSections)
             && cp.ElementSections.TryGetValue(tgtElem, out var tgtSections)
-            && srcSections.Overlaps(tgtSections))
+            && srcSections.Any(tgtSections.Contains))
         {
             return true;
         }

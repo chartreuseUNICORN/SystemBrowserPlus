@@ -376,11 +376,9 @@ public static class GraphCompactor
             var runs = runCounts[existingIndex] + 1;
             runCounts[existingIndex] = runs;
 
-            var metadata = new Dictionary<string, object?>(existing.Metadata)
-            {
-                [CompactKey] = true,
-                [ParallelRunsKey] = runs,
-            };
+            var metadata = existing.Metadata.ToDictionary(m => m.Key, m => m.Value);
+            metadata[CompactKey] = true;
+            metadata[ParallelRunsKey] = runs;
 
             if (IsTrue(edge.Metadata))
             {

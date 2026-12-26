@@ -17,7 +17,7 @@ public static class LayoutSelector
     /// Revit <c>MEPSystemClassification</c> names that mark a piping graph as hydronic.
     /// Compared case-insensitively.
     /// </summary>
-    public static readonly IReadOnlySet<string> HydronicClassifications =
+    public static readonly IReadOnlyCollection<string> HydronicClassifications =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "SupplyHydronic",

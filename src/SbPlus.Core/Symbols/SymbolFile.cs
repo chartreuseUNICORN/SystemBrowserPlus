@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using SbPlus.Core.Serialization;
 
 namespace SbPlus.Core.Symbols;
 
@@ -11,11 +12,11 @@ namespace SbPlus.Core.Symbols;
 /// centred on the symbol with Y down. A connection point is given as a side and a distance
 /// along it, so it is always on the symbol's edge, where a line can reach it.
 /// </summary>
-public static partial class SymbolFile
+public static class SymbolFile
 {
     private const double MaxSize = 2000;
 
-    private static readonly JsonSerializerOptions Options = new()
+    private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
@@ -27,7 +28,7 @@ public static partial class SymbolFile
         // A misspelt field must be reported, not silently ignored.
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
-    };
+    }.WithSameNumbers();
 
     private sealed record FileDto
     {
@@ -62,6 +63,10 @@ public static partial class SymbolFile
         Require(dto.Width is > 0 and <= MaxSize && dto.Height is > 0 and <= MaxSize,
             $"width and height must be between 0 and {MaxSize}");
         Require(dto.Paths is { Count: > 0 } || dto.Images is { Count: > 0 }, "the symbol needs at least one path or image");
+        RequireEntries(dto.Paths, "paths");
+        RequireEntries(dto.Images, "images");
+        RequireEntries(dto.Ports, "ports");
+        RequireEntries(dto.Texts, "texts");
 
         var ports = (dto.Ports ?? []).Select((p, i) => Port(p, i, dto)).ToList();
         var duplicate = ports.Where(p => p.Name is not null)
@@ -129,11 +134,12 @@ public static partial class SymbolFile
         Require(!string.IsNullOrWhiteSpace(image.File), "an image needs \"file\" or \"typeImage\": true");
         // Symbol folders are shared, so a file may only name a picture that sits beside it.
         Require(image.File!.IndexOfAny(['/', '\\', ':']) < 0, $"image \"{image.File}\" must be a file name without a folder");
-        Require(Path.GetExtension(image.File).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg",
+        Require(new[] { ".png", ".jpg", ".jpeg" }.Any(e => image.File.EndsWith(e, StringComparison.OrdinalIgnoreCase)),
             $"image \"{image.File}\" must be a PNG or JPEG");
-        var path = Path.Combine(folder, image.File);
-        Require(File.Exists(path), $"image \"{image.File}\" is not in the symbol folder");
-        return new GlyphImage(path, width, height, image.X, image.Y);
+        // On .NET Framework, Path.Combine throws for a character that no path can have.
+        Require((folder + image.File).IndexOfAny(Path.GetInvalidPathChars()) < 0 && File.Exists(Path.Combine(folder, image.File)),
+            $"image \"{image.File}\" is not in the symbol folder");
+        return new GlyphImage(Path.Combine(folder, image.File), width, height, image.X, image.Y);
     }
 
     /// <summary>
@@ -143,8 +149,8 @@ public static partial class SymbolFile
     private static string CheckPath(string? data)
     {
         Require(!string.IsNullOrWhiteSpace(data), "a path needs \"data\"");
-        var tokens = PathToken().Matches(data!).Select(m => m.Value).ToList();
-        Require(PathToken().Replace(data!, "").All(c => char.IsWhiteSpace(c) || c == ','),
+        var tokens = PathToken.Matches(data!).Select(m => m.Value).ToList();
+        Require(PathToken.Replace(data!, "").All(c => char.IsWhiteSpace(c) || c == ','),
             $"path \"{data}\" may only use the commands M, L, A and Z in capitals, and numbers");
         Require(tokens.Count > 0 && tokens[0] == "M", $"path \"{data}\" must start with M");
 
@@ -166,11 +172,13 @@ public static partial class SymbolFile
     private static bool IsNumber(string token) =>
         double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
 
+    private static void RequireEntries<T>(List<T>? list, string name) where T : class =>
+        Require(list?.Any(entry => entry is null) != true, $"\"{name}\" has an entry that is null");
+
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new FormatException(message);
     }
 
-    [GeneratedRegex(@"[MLAZ]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")]
-    private static partial Regex PathToken();
+    private static readonly Regex PathToken = new(@"[MLAZ]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", RegexOptions.Compiled);
 }

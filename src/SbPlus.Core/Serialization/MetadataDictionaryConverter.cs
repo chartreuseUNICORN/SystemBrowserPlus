@@ -41,7 +41,7 @@ public sealed class MetadataDictionaryConverter : JsonConverter<IReadOnlyDiction
                 JsonTokenType.String => reader.GetString(),
                 JsonTokenType.True => true,
                 JsonTokenType.False => false,
-                JsonTokenType.Number => reader.GetDouble(),
+                JsonTokenType.Number => NumberText.ReadDouble(ref reader),
                 _ => throw new JsonException($"Unsupported metadata value token: {reader.TokenType}."),
             };
 
@@ -72,10 +72,10 @@ public sealed class MetadataDictionaryConverter : JsonConverter<IReadOnlyDiction
                     writer.WriteBooleanValue(b);
                     break;
                 case double d:
-                    writer.WriteNumberValue(d);
+                    NumberText.WriteNumber(writer, d);
                     break;
                 case float f:
-                    writer.WriteNumberValue(f);
+                    NumberText.WriteNumber(writer, f);
                     break;
                 case int i:
                     writer.WriteNumberValue(i);

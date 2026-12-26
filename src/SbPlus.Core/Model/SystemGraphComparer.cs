@@ -1,5 +1,6 @@
 using SbPlus.Core.Electrical;
 using SbPlus.Core.Riser;
+using SbPlus.Core.Serialization;
 using SbPlus.Core.Symbols;
 
 namespace SbPlus.Core.Model;
@@ -41,7 +42,7 @@ public static class SystemGraphComparer
     private static (string, double) LevelKey(LevelInfo level) => (level.Name, level.Elevation);
 
     private static string? Text(IReadOnlyDictionary<string, object?> metadata, string key) =>
-        metadata.TryGetValue(key, out var value) ? value?.ToString() : null;
+        metadata.TryGetValue(key, out var value) ? NumberText.Of(value) : null;
 
     private static Dictionary<(string, string, EdgeKind, string, FlowSense, string, string), int> CountEdges(SystemGraph graph)
     {

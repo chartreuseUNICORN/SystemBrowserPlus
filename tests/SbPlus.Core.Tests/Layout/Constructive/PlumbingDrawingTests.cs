@@ -165,7 +165,7 @@ public class PlumbingDrawingTests
             Levels = [PlumbingArchetypes.Level(0), PlumbingArchetypes.Level(1)],
             Nodes = [.. system.Nodes.Select(n => n with
             {
-                Metadata = new Dictionary<string, object?>(n.Metadata) { [PipeData.LevelElevation] = 0.0 },
+                Metadata = new Dictionary<string, object?>((IDictionary<string, object?>)n.Metadata) { [PipeData.LevelElevation] = 0.0 },
             })],
         };
 

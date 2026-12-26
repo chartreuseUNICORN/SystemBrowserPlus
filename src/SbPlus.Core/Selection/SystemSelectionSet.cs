@@ -85,7 +85,7 @@ public sealed class SystemSelectionSet
     /// <summary>Systems matching <see cref="TypeFilter"/>, ordered by Name (OrdinalIgnoreCase, SystemId tiebreak).</summary>
     public IReadOnlyList<SystemInfo> Listed => _listedCache ??= BuildListed();
 
-    public IReadOnlySet<long> CheckedIds => _checked;
+    public IReadOnlyCollection<long> CheckedIds => _checked;
 
     /// <summary>Checked systems ordered by Name, regardless of the current filter.</summary>
     public IReadOnlyList<SystemInfo> CheckedSystems => _checkedCache ??= BuildChecked();

@@ -1,3 +1,5 @@
+using SbPlus.Core.Serialization;
+
 namespace SbPlus.Core.Symbols;
 
 /// <summary>The drawing of every <see cref="SymbolKind"/>. Add a symbol by adding an entry.</summary>
@@ -239,10 +241,10 @@ public static class SymbolLibrary
         return new SymbolGlyph
         {
             Width = w, Height = h, Texts = text is null ? [] : [new(text)],
-            Paths = [new(FormattableString.Invariant(box), GlyphFill.Body), .. details.Select(d => new GlyphPath(d))],
+            Paths = [new(NumberText.Invariant(box), GlyphFill.Body), .. details.Select(d => new GlyphPath(d))],
         };
     }
 
     private static string Circle(double r) =>
-        FormattableString.Invariant($"M {-r} 0 A {r} {r} 0 1 1 {r} 0 A {r} {r} 0 1 1 {-r} 0 Z");
+        NumberText.Invariant($"M {-r} 0 A {r} {r} 0 1 1 {r} 0 A {r} {r} 0 1 1 {-r} 0 Z");
 }

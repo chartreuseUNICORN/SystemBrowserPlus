@@ -1,6 +1,7 @@
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
+using SbPlus.Core.Serialization;
 using SbPlus.Core.Settings;
 
 namespace SbPlus.Core.Symbols;
@@ -81,6 +82,6 @@ public static class SymbolComposer
     private static GlyphPath Frame(SymbolGlyph glyph)
     {
         double w = glyph.Width / 2, h = glyph.Height / 2;
-        return new GlyphPath(FormattableString.Invariant($"M {-w} {-h} L {w} {-h} L {w} {h} L {-w} {h} Z"), GlyphFill.Body);
+        return new GlyphPath(NumberText.Invariant($"M {-w} {-h} L {w} {-h} L {w} {h} L {-w} {h} Z"), GlyphFill.Body);
     }
 }

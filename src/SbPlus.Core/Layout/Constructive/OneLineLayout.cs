@@ -14,7 +14,7 @@ namespace SbPlus.Core.Layout.Constructive;
 /// content, never on the order of its nodes and edges. The rules are in
 /// <c>docs/design/electrical-one-line-layout.md</c>.
 /// </summary>
-public sealed partial class OneLineLayout(OneLineLayoutOptions? options = null) : INodePlacer
+public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodePlacer
 {
     /// <summary>Edge metadata written by the extractor: free text such as "2,4,6".</summary>
     private const string CircuitNumberKey = "CircuitNumber";
@@ -225,13 +225,12 @@ public sealed partial class OneLineLayout(OneLineLayoutOptions? options = null) 
     /// that a panel prefix is skipped: 10 for "LP1-10,12".
     /// </summary>
     private static long? FirstPole(string circuitNumber) =>
-        long.TryParse(LastDigits().Match(circuitNumber.Split(',')[0]).Value,
+        long.TryParse(LastDigits.Match(circuitNumber.Split(',')[0]).Value,
             NumberStyles.None, CultureInfo.InvariantCulture, out var number)
             ? number
             : null;
 
-    [GeneratedRegex("[0-9]+(?=[^0-9]*$)")]
-    private static partial Regex LastDigits();
+    private static readonly Regex LastDigits = new("[0-9]+(?=[^0-9]*$)", RegexOptions.Compiled);
 
     private static string? Text(SysEdge edge, string key) =>
         Convert.ToString(edge.Metadata.GetValueOrDefault(key), CultureInfo.InvariantCulture);

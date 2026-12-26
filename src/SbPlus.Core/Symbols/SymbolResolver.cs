@@ -12,7 +12,7 @@ public readonly record struct ComponentStyle(string Symbol, SnapMode Snap, doubl
 /// category shape override (which asks for a plain node), then the built-in map from
 /// part type, family/type name, role and category.
 /// </summary>
-public static partial class SymbolResolver
+public static class SymbolResolver
 {
     /// <summary><see cref="SysNode.Metadata"/> key: the Revit family name.</summary>
     public const string FamilyKey = "Family";
@@ -123,7 +123,7 @@ public static partial class SymbolResolver
         if (Has(text, "elbow", "bend")) return SymbolKind.Elbow;
         if (Has(text, "transition", "reducer", "increaser")) return SymbolKind.Reducer;
         if (Has(text, "union", "coupling", "flange")) return SymbolKind.Union;
-        if (Has(text, "wye", "lateral") || TeeWord().IsMatch(text)) return SymbolKind.Tee;
+        if (Has(text, "wye", "lateral") || TeeWord.IsMatch(text)) return SymbolKind.Tee;
         return node.Kind == NodeKind.Junction ? SymbolKind.Junction : SymbolKind.Union;
     }
 
@@ -144,7 +144,7 @@ public static partial class SymbolResolver
         if (Has(text, "valve")) return SymbolKind.GateValve;
         if (Has(text, "thermo", "temperature")) return SymbolKind.TemperatureInstrument;
         if (Has(text, "pressure", "gauge", "gage")) return SymbolKind.PressureInstrument;
-        if (MeterWord().IsMatch(text)) return SymbolKind.FlowMeter;
+        if (MeterWord.IsMatch(text)) return SymbolKind.FlowMeter;
         return Meta(node, PartTypeKey)?.StartsWith("Valve", StringComparison.Ordinal) == true
             ? SymbolKind.GateValve
             : SymbolKind.Accessory;
@@ -188,14 +188,14 @@ public static partial class SymbolResolver
             return SymbolKind.AirHandler;
         if (Has(text, "tank", "separator", "vessel")) return SymbolKind.Tank;
         if (Has(text, "coil")) return SymbolKind.Coil;
-        if (FanWord().IsMatch(text)) return SymbolKind.Fan;
+        if (FanWord.IsMatch(text)) return SymbolKind.Fan;
         return SymbolKind.Plain;
     }
 
     private static bool Matches(ComponentRule rule, SysNode node)
     {
         var match = rule.Match?.Trim();
-        if (string.IsNullOrEmpty(match)) return false;
+        if (match is null or "") return false;
         return Has(node.Category ?? "", match) || Has(node.Name ?? "", match)
             || Has(Meta(node, FamilyKey) ?? "", match) || Has(Meta(node, PartTypeKey) ?? "", match);
     }
@@ -218,12 +218,9 @@ public static partial class SymbolResolver
 
     // Family names run words together ("ExhaustFan_2") or separate them with underscores, so
     // \b is not enough; these only refuse a hit inside a longer lower-case word.
-    [GeneratedRegex("(?<![A-Za-z])[Tt]ee(?![a-z])|(?<=[a-z])Tee(?![a-z])|TEE")]
-    private static partial Regex TeeWord();
+    private static readonly Regex TeeWord = new("(?<![A-Za-z])[Tt]ee(?![a-z])|(?<=[a-z])Tee(?![a-z])|TEE", RegexOptions.Compiled);
 
-    [GeneratedRegex("(?<![A-Za-z])[Ff]an(?![a-z])|(?<=[a-z])Fan(?![a-z])|FAN")]
-    private static partial Regex FanWord();
+    private static readonly Regex FanWord = new("(?<![A-Za-z])[Ff]an(?![a-z])|(?<=[a-z])Fan(?![a-z])|FAN", RegexOptions.Compiled);
 
-    [GeneratedRegex("(?<!dia|para|peri)meter", RegexOptions.IgnoreCase)]
-    private static partial Regex MeterWord();
+    private static readonly Regex MeterWord = new("(?<!dia|para|peri)meter", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 }

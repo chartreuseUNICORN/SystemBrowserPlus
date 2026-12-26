@@ -74,7 +74,7 @@ public class LiveRefreshCombinationTests
         static SystemGraph At(string level, double elevation)
         {
             var graph = Pipe("Gate Valve");
-            var metadata = new Dictionary<string, object?>(graph.Nodes[1].Metadata)
+            var metadata = new Dictionary<string, object?>((IDictionary<string, object?>)graph.Nodes[1].Metadata)
             {
                 [PipeData.Level] = level, [PipeData.LevelElevation] = elevation,
             };
@@ -95,7 +95,7 @@ public class LiveRefreshCombinationTests
             {
                 Edges = graph.Edges.Select(e => e with
                 {
-                    Metadata = new Dictionary<string, object?>(e.Metadata) { ["CircuitNumber"] = number },
+                    Metadata = new Dictionary<string, object?>((IDictionary<string, object?>)e.Metadata) { ["CircuitNumber"] = number },
                 }).ToList(),
             };
         }
