@@ -265,15 +265,18 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private bool _isElectricalGraph;
     [ObservableProperty] private LoadDepth _selectedLoadDepth;
     [ObservableProperty] private SpareDisplay _selectedSpareDisplay;
+    [ObservableProperty] private bool _arrangeByCircuit = true;
+    [ObservableProperty] private SlotOrder _selectedSlotOrder;
     [ObservableProperty] private ObservableCollection<CategorySettingsItemViewModel> _categorySettings = [];
 
     public IReadOnlyList<ColorSchemeMode> ColorSchemeModes { get; } = Enum.GetValues<ColorSchemeMode>().ToList();
     public IReadOnlyList<SnapMode> SnapModes { get; } = Enum.GetValues<SnapMode>().ToList();
-    /// <summary>The plumbing riser is left out: it is only ever chosen automatically.</summary>
+    /// <summary>The plumbing riser and the electrical one-line are left out: they are only ever chosen automatically.</summary>
     public IReadOnlyList<LayoutDirection> LayoutDirections { get; } =
-        Enum.GetValues<LayoutDirection>().Where(d => d != LayoutDirection.PlumbingRiser).ToList();
+        Enum.GetValues<LayoutDirection>().Where(d => d is not (LayoutDirection.PlumbingRiser or LayoutDirection.ElectricalOneLine)).ToList();
     public IReadOnlyList<LoadDepth> LoadDepths { get; } = Enum.GetValues<LoadDepth>().ToList();
     public IReadOnlyList<SpareDisplay> SpareDisplays { get; } = Enum.GetValues<SpareDisplay>().ToList();
+    public IReadOnlyList<SlotOrder> SlotOrders { get; } = Enum.GetValues<SlotOrder>().ToList();
 
     private readonly SystemSelectionSet _selection = new([]);
     private DispatcherTimer? _selectionDebounceTimer;
@@ -723,7 +726,13 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 Snap = SelectedSnapMode,
                 RunInLength = RunInLength,
                 ComponentRules = ComponentRules.Select(r => r.ToRule()).Where(r => r.Match.Length > 0).ToList(),
-                OneLine = ds.OneLine with { Depth = SelectedLoadDepth, Spares = SelectedSpareDisplay },
+                OneLine = ds.OneLine with
+                {
+                    Depth = SelectedLoadDepth,
+                    Spares = SelectedSpareDisplay,
+                    ArrangeByCircuit = ArrangeByCircuit,
+                    SlotOrder = SelectedSlotOrder,
+                },
             };
             var disciplines = new Dictionary<Discipline, DisciplineSettings>(_userSettings.Disciplines)
             {
@@ -790,6 +799,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         IsElectricalGraph = discipline == Discipline.Electrical;
         SelectedLoadDepth = ds.OneLine.Depth;
         SelectedSpareDisplay = ds.OneLine.Spares;
+        ArrangeByCircuit = ds.OneLine.ArrangeByCircuit;
+        SelectedSlotOrder = ds.OneLine.SlotOrder;
         SelectedColorScheme = _userSettings.ColorScheme;
 
         // Categories come from the SOURCE graph: in compact mode the pipe/fitting nodes are

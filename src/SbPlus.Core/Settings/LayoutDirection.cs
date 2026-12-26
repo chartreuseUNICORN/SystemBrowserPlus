@@ -23,4 +23,11 @@ public enum LayoutDirection
     /// <see cref="SbPlus.Core.Layout.Constructive.PlumbingRiserLayout"/>.
     /// </summary>
     PlumbingRiser,
+
+    /// <summary>
+    /// Every board centred over what it feeds, circuits left to right by number. Chosen automatically
+    /// for electrical graphs (<see cref="OneLineSettings.ArrangeByCircuit"/>), and never offered as a
+    /// choice; see <see cref="SbPlus.Core.Layout.Constructive.OneLineLayout"/>.
+    /// </summary>
+    ElectricalOneLine,
 }

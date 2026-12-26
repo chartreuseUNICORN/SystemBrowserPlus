@@ -306,6 +306,18 @@ the layout direction list does not offer it. Try it with and without compact lay
 drawing with long labels. CHWS 1 + CHWR 4 is drawn as before. Rules: `docs\design\plumbing-riser-layout.md`. Done when:
 each bullet observed; failures become new items here.
 
+### 26. Electrical one-line layout live checklist (human, ~10 min)
+Electrical graphs are now arranged by circuit number (`OneLineLayout`). Built, compiled and unit-tested; it has not been
+run in Revit. On a panel that feeds other panels: every board above what it feeds and centred over it, circuits left to
+right by number, spares and spaces at their own number, lines leaving the bottom of a board and entering the top of what
+it feeds; several panels checked at once stand side by side; dragging a component leaves it where it is dropped, its
+lines snap back on and nothing else moves; PNG, SVG and To Sheet show the whole drawing without floor lines. In the
+flyout: "Arrange by circuit number" off gives the chosen layout direction, "Circuit order" OddEven puts the odd circuits
+first, both apply and persist, and the layout direction list does not offer the one-line. Compact layout makes no
+difference. Try Loads at EveryCircuit on a full panel and watch the width and the lines below the board. A piping system
+is drawn as before. Rules: `docs\design\electrical-one-line-layout.md`. Done when: each bullet observed; failures become
+new items here.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

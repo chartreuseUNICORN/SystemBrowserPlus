@@ -148,4 +148,46 @@ public class LayoutSelectorTests
         Assert.Equal(LayoutDirection.SugiyamaLeftToRight,
             LayoutSelector.Resolve(graph, settings with { AutoProcessLayout = false }));
     }
+
+    // ------------------------------------------------------------ electrical one-line
+
+    private static SystemGraph Feeder(Discipline discipline = Discipline.Electrical)
+    {
+        var builder = new SystemGraphBuilder()
+            .SetSystemType("PowerCircuit", discipline)
+            .AddNode("P", 1, NodeKind.Panel, "Panel")
+            .AddNode("L", 2, NodeKind.Terminal, "Load");
+        builder.AddEdge("P", "L", EdgeKind.Modeled);
+        return builder.Build();
+    }
+
+    [Fact]
+    public void ElectricalWithCircuits_ResolvesToTheOneLine()
+    {
+        Assert.Equal(LayoutDirection.ElectricalOneLine, LayoutSelector.Resolve(Feeder(), new DisciplineSettings()));
+        Assert.Equal(LayoutDirection.ElectricalOneLine,
+            LayoutSelector.Resolve(Feeder(), new DisciplineSettings { Layout = LayoutDirection.SugiyamaTopToBottom }));
+    }
+
+    [Theory]
+    [InlineData(LayoutDirection.SugiyamaTopToBottom, LayoutDirection.SugiyamaTopToBottom)]
+    // A settings file may name it, but it cannot be chosen.
+    [InlineData(LayoutDirection.ElectricalOneLine, LayoutDirection.SugiyamaLeftToRight)]
+    public void OneLine_NeedsItsSettingAndSymbolsAndAnEdge(LayoutDirection chosen, LayoutDirection expected)
+    {
+        var settings = new DisciplineSettings { Layout = chosen };
+
+        Assert.Equal(expected, LayoutSelector.Resolve(Feeder(), settings with { OneLine = new() { ArrangeByCircuit = false } }));
+        Assert.Equal(expected, LayoutSelector.Resolve(Feeder(), settings with { UseComponentSymbols = false }));
+        Assert.Equal(expected, LayoutSelector.Resolve(Feeder() with { Edges = [] }, settings));
+    }
+
+    [Theory]
+    [InlineData(Discipline.Piping)]
+    [InlineData(Discipline.Duct)]
+    public void OtherDisciplines_NeverGetTheOneLine(Discipline discipline)
+    {
+        Assert.Equal(LayoutDirection.SugiyamaLeftToRight,
+            LayoutSelector.Resolve(Feeder(discipline), new DisciplineSettings { Layout = LayoutDirection.ElectricalOneLine }));
+    }
 }

@@ -178,7 +178,13 @@ public class SettingsSerializerRoundTripTests
     [Fact]
     public void OneLine_RoundTripsAndDefaultsWhenAbsent()
     {
-        var oneLine = new OneLineSettings { Depth = LoadDepth.GroupLoads, Spares = SpareDisplay.Count };
+        var oneLine = new OneLineSettings
+        {
+            Depth = LoadDepth.GroupLoads,
+            Spares = SpareDisplay.Count,
+            ArrangeByCircuit = false,
+            SlotOrder = SlotOrder.OddEven,
+        };
         var json = SettingsSerializer.Serialize(new UserSettings
         {
             Disciplines = new() { [Discipline.Electrical] = new DisciplineSettings { OneLine = oneLine } },
@@ -188,6 +194,14 @@ public class SettingsSerializerRoundTripTests
 
         var older = SettingsSerializer.Deserialize("""{ "disciplines": { "Electrical": { "compactLayout": false } } }""");
         Assert.Equal(new OneLineSettings(), older.GetDiscipline(Discipline.Electrical).OneLine);
+
+        // Written before circuits could be arranged by number.
+        var partial = SettingsSerializer.Deserialize(
+            """{ "disciplines": { "Electrical": { "oneLine": { "depth": "EveryCircuit", "spares": "Hide" } } } }""");
+        var loaded = partial.GetDiscipline(Discipline.Electrical).OneLine;
+        Assert.Equal(LoadDepth.EveryCircuit, loaded.Depth);
+        Assert.True(loaded.ArrangeByCircuit);
+        Assert.Equal(SlotOrder.Numeric, loaded.SlotOrder);
     }
 
     [Fact]
