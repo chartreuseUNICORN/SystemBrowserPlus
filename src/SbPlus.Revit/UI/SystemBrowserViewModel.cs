@@ -107,12 +107,18 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return true;
         });
 
-    private readonly AsyncRequestExternalEvent<HashSet<long>> _getSelectionEvent =
+    private readonly AsyncRequestExternalEvent<(HashSet<long> Ids, Microsoft.Msagl.Drawing.Color Color)> _getSelectionEvent =
         new(app =>
         {
+            // Options > Colors > Selection, which can change at any time.
+            using var options = Autodesk.Revit.DB.ColorOptions.GetColorOptions();
+            var color = options.SelectionColor is { IsValid: true } c
+                ? new Microsoft.Msagl.Drawing.Color(c.Red, c.Green, c.Blue)
+                : DefaultSelectionColor;
+
             var uidoc = app.ActiveUIDocument;
-            if (uidoc is null) return [];
-            return uidoc.Selection.GetElementIds().Select(id => id.Value).ToHashSet();
+            if (uidoc is null) return ([], color);
+            return (uidoc.Selection.GetElementIds().Select(id => id.Value).ToHashSet(), color);
         });
 
     private readonly AsyncRequestExternalEvent<List<(long ElementId, HashSet<string> ParamNames)>, Dictionary<long, Dictionary<string, string?>>> _readParamsEvent =
@@ -265,6 +271,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// Keys are the display graph's own (SourceId, TargetId); consumers match undirected because
     /// the MSAGL adapter may re-orient an edge relative to its <see cref="SysEdge"/>.</summary>
     [ObservableProperty] private HashSet<(string Source, string Target)>? _highlightedEdgeKeys;
+    internal static readonly Microsoft.Msagl.Drawing.Color DefaultSelectionColor = new(0, 59, 189);
+    /// <summary>Revit's own selection colour, used for selected components and lines.</summary>
+    [ObservableProperty] private Microsoft.Msagl.Drawing.Color _selectionColor = DefaultSelectionColor;
     [ObservableProperty] private bool _isInspectMode;
     [ObservableProperty] private InspectData? _currentInspectData;
     [ObservableProperty] private bool _showCriticalPath;
@@ -1190,7 +1199,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 return;
             }
 
-            var currentSelection = await _getSelectionEvent.RaiseAsync();
+            (var currentSelection, SelectionColor) = await _getSelectionEvent.RaiseAsync();
             if (currentSelection.SetEquals(_lastKnownSelection)) return;
 
             _lastKnownSelection = currentSelection;
@@ -1205,14 +1214,17 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             var graphIds = _elementIdMap.GetGraphIds(currentSelection).ToHashSet();
             HighlightedNodeIds = graphIds.Count > 0 ? graphIds : null;
 
-            // A selected element that was folded into a compact edge has no node to tint, so the
+            // A selected element that was folded into a compact edge has no node to mark, so the
             // containing edge is highlighted instead.
             var edgeKeys = new HashSet<(string Source, string Target)>();
-            if (_currentGraph is not null && graphIds.Count > 0)
+            if (_currentGraph is not null)
             {
                 foreach (var edge in _currentGraph.Edges)
                 {
-                    if (edge.InlineComponents.Any(ic => graphIds.Contains(ic.Id)))
+                    // Clicking a circuit's line selects the circuit, which has no node either.
+                    var isSelectedCircuit = edge.Metadata.TryGetValue(OneLineView.CircuitIdKey, out var circuit)
+                        && circuit is long circuitId && currentSelection.Contains(circuitId);
+                    if (isSelectedCircuit || edge.InlineComponents.Any(ic => graphIds.Contains(ic.Id)))
                         edgeKeys.Add((edge.SourceId, edge.TargetId));
                 }
             }

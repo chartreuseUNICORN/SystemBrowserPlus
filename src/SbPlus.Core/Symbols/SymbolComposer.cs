@@ -64,7 +64,7 @@ public static class SymbolComposer
             msagl.UserData = placement;
 
             // The node outline becomes an invisible rectangle around the symbol: it is what the
-            // viewer hit-tests, and what selection highlighting fills behind the symbol.
+            // viewer hit-tests, and what the selection border goes around.
             msagl.Attr.Shape = Shape.Box;
             msagl.Attr.XRadius = 0;
             msagl.Attr.YRadius = 0;

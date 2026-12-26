@@ -339,6 +339,13 @@ cap with diffusers off the side, and left and right match a plan view. Repeat wi
 return or exhaust system, and with a duct that has a real tee fitting. "Keep straight duct in line" off gives the old
 drawing. Rules: `docs\design\duct-layout.md`. Done when: each bullet observed; failures become new items here.
 
+### 28. Selection border live check (human, ~5 min)
+Selected components get a border in Revit's selection colour (`ColorOptions.SelectionColor`) instead of the pale
+yellow fill, in every discipline (`SelectionOverlay`). Compiled, not seen in the pane. Select a duct elbow, a valve, a
+VAV box and a panel, in Revit and by clicking the schematic: each gets the border within a second; a pipe folded into a
+run colours its line; clicking a circuit's line colours that line; the border follows a drag, stays visible zoomed out,
+and is not in PNG or To Sheet; changing Options > Colors > Selection recolours it. Done when: each bullet observed.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

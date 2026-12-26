@@ -19,7 +19,6 @@ internal sealed class SymbolVisual : Canvas
 {
     private readonly Node _node;
     private readonly SymbolPlacement _placement;
-    private bool _highlighted;
 
     public SymbolVisual(Node node, SymbolPlacement placement)
     {
@@ -27,13 +26,6 @@ internal sealed class SymbolVisual : Canvas
         _placement = placement;
         // The viewer hit-tests the node outline behind the symbol.
         IsHitTestVisible = false;
-        Redraw();
-    }
-
-    public void SetHighlighted(bool highlighted)
-    {
-        if (_highlighted == highlighted) return;
-        _highlighted = highlighted;
         Redraw();
     }
 
@@ -46,7 +38,7 @@ internal sealed class SymbolVisual : Canvas
         Width = _placement.DrawnWidth;
         Height = _placement.DrawnHeight;
         var stroke = ToBrush(_placement.Stroke);
-        var body = _highlighted ? HighlightBrush : ToBrush(_placement.Fill);
+        var body = ToBrush(_placement.Fill);
 
         var transform = new TransformGroup();
         transform.Children.Add(new RotateTransform(90 * _placement.QuarterTurns));
@@ -100,8 +92,6 @@ internal sealed class SymbolVisual : Canvas
         var size = CreateText(text, fontSize).DesiredSize;
         return (size.Width, size.Height);
     }
-
-    private static readonly Brush HighlightBrush = Frozen(System.Windows.Media.Color.FromRgb(255, 255, 200));
 
     private static System.Windows.Media.Transform Shifted(double x, double y, System.Windows.Media.Transform then)
     {
