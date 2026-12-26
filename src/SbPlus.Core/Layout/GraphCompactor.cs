@@ -238,8 +238,15 @@ public static class GraphCompactor
 
         var ordered = forward ? chain : Enumerable.Reverse(chain).ToList();
 
+        // The compact edge attaches where the run attached. Either outer edge may be stored
+        // anchor-as-target, so its side is chosen by id, not by position.
+        var startEnd = EndAt(graph.Edges[walked[0]], startAnchor);
+        var endEnd = EndAt(graph.Edges[walked[^1]], endAnchor!);
+
         var kind = EdgeKind.Modeled;
         string? colorHex = null;
+        long? systemId = null;
+        string? systemClassification = null;
         var closing = false;
         var metadata = new Dictionary<string, object?>();
         var walkFlow = FlowSense.Unknown;
@@ -266,6 +273,8 @@ public static class GraphCompactor
             }
 
             colorHex ??= edge.ColorHex;
+            systemId ??= edge.SystemId;
+            systemClassification ??= edge.SystemClassification;
 
             foreach (var (key, value) in edge.Metadata)
             {
@@ -298,10 +307,21 @@ public static class GraphCompactor
             TargetId = targetId,
             Kind = kind,
             ColorHex = colorHex,
+            SourceEnd = forward ? startEnd : endEnd,
+            TargetEnd = forward ? endEnd : startEnd,
+            SystemId = systemId,
+            SystemClassification = systemClassification,
             InlineComponents = BuildInline(ordered),
             Metadata = metadata,
         };
     }
+
+    /// <summary>
+    /// The endpoint <paramref name="edge"/> records at <paramref name="anchorId"/>, whichever
+    /// side of the edge that node is stored on.
+    /// </summary>
+    private static EdgeEndpoint? EndAt(SysEdge edge, string anchorId) =>
+        edge.SourceId == anchorId ? edge.SourceEnd : edge.TargetEnd;
 
     private static bool IsTrue(IReadOnlyDictionary<string, object?> metadata) =>
         metadata.TryGetValue(ClosingKey, out var value) && value is true;
@@ -361,12 +381,12 @@ public static class GraphCompactor
                 metadata[ClosingKey] = true;
             }
 
+            // Same orientation as the existing edge, so ends and flow can be compared directly.
+            var aligned = edge.SourceId == existing.SourceId ? edge : edge.Reversed();
+
             // One arrow can only speak for all the runs when they all flow the same way (a pump
             // and its bypass, for instance, do not).
-            var incomingFlow = edge.SourceId == existing.SourceId
-                ? EdgeFlow.Get(edge)
-                : EdgeFlow.Invert(EdgeFlow.Get(edge));
-            if (incomingFlow != EdgeFlow.Get(existing))
+            if (EdgeFlow.Get(aligned) != EdgeFlow.Get(existing))
             {
                 EdgeFlow.Write(metadata, FlowSense.Unknown);
             }
@@ -384,6 +404,11 @@ public static class GraphCompactor
                 Kind = existing.Kind == EdgeKind.Logical || edge.Kind == EdgeKind.Logical
                     ? EdgeKind.Logical
                     : EdgeKind.Modeled,
+                // The incoming run is a different physical path, so it only fills gaps.
+                SourceEnd = existing.SourceEnd ?? aligned.SourceEnd,
+                TargetEnd = existing.TargetEnd ?? aligned.TargetEnd,
+                SystemId = existing.SystemId ?? aligned.SystemId,
+                SystemClassification = existing.SystemClassification ?? aligned.SystemClassification,
                 InlineComponents = isPassThrough
                     ? existing.InlineComponents
                     : Renumber(existing.InlineComponents.Concat(edge.InlineComponents)),

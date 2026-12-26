@@ -239,6 +239,17 @@ into edges. Task: either surface a UI hint that per-category node overrides don'
 extend the override resolver to apply matching overrides to compact edge styling instead. Done when: decided
 and, if implemented, covered by a test.
 
+### 18. Edge endpoints and system tags: live check
+Piping and duct edges record the connector at each end (`SysEdge.SourceEnd`/`TargetEnd`: connector id, flow
+direction, world and family-local origin and normal) and their system (`SystemId`, `SystemClassification`).
+`SysEdge.Reversed()` swaps ids and ends and inverts `FlowReversed` together; use it for every flip. An end stays
+null when it is not known, including a closing edge that lands on a tapped run anywhere but the junction's own
+tap. `ElectricalExtractor` records no ends yet; `RevitSystemService.ExtractSystems` fills missing system tags only.
+**Not yet run in Revit.** Task: run `tools\rvtharness-snippets\connector-endpoint-probe.cs`, then
+`reload-run extract-system` and `extract-duct`, and read `=== ENDPOINTS ===`. Questions to answer:
+`docs\recon\connector-endpoints-2026-09-08.md`. Done when: the note's "Observed" column is filled in and edge
+counts are unchanged.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/
