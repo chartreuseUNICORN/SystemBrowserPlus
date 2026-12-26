@@ -260,7 +260,8 @@ component re-snaps its lines when the mouse is released; selecting an element in
 click and critical path still work on symbols; PNG, SVG and To Sheet include them; settings flyout "Component
 Symbols" (on/off, snap mode, run-in, rules) applies and persists. Watch the pause on graphs near 400 lines:
 routing took about 2.5 s for 385 lines on a Linux test machine. Code: `src\SbPlus.Core\Symbols\`,
-`src\SbPlus.Revit\UI\Controls\SymbolVisual.cs`. Then the user's own symbols (`docs\symbol-files.md`): "Open" creates the
+`src\SbPlus.Revit\UI\Controls\SymbolVisual.cs`. On SA 1: end caps are flat plates, takeoffs are boots with
+the wide end on the main, transitions narrow towards the smaller duct, terminal units show "VAV". Then the user's own symbols (`docs\symbol-files.md`): "Open" creates the
 folder with `ExampleValve.json`; a rule using it draws it after Apply; an edited file shows after the next Apply; a
 broken file is named in red in the flyout; a symbol with `"typeImage": true` shows the family's type image (check
 the picture's quality and background); a `{Mark}` text slot follows a change of Mark in Revit. Done when: each bullet observed; failures become new items here.
@@ -329,6 +330,13 @@ first, both apply and persist, and the layout direction list does not offer the 
 difference. Try Loads at EveryCircuit on a full panel and watch the width and the lines below the board. A piping system
 is drawn as before. Rules: `docs\design\electrical-one-line-layout.md`. Done when: each bullet observed; failures become
 new items here.
+
+### 27. Duct layout live checklist (human, ~5 min)
+Rules checked against connector data read live from SA 1; the drawing itself has not been seen in the pane. On SA 1:
+the trunk runs straight to its end cap with the VAV branches square off it, each branch runs straight to its own end
+cap with diffusers off the side, and left and right match a plan view. Repeat with Compact layout on and off, with a
+return or exhaust system, and with a duct that has a real tee fitting. "Keep straight duct in line" off gives the old
+drawing. Rules: `docs\design\duct-layout.md`. Done when: each bullet observed; failures become new items here.
 
 ## Recently completed
 

@@ -8,8 +8,8 @@ namespace SbPlus.Core.Layout;
 /// Decides which <see cref="LayoutDirection"/> a graph should actually be drawn with.
 /// Hydronic piping graphs get the process-loop layout automatically unless the user
 /// turned that off (<see cref="DisciplineSettings.AutoProcessLayout"/>). Plumbing, vent and fire
-/// protection graphs that know their levels get a riser drawing of their own, and electrical graphs
-/// a one-line arranged by circuit number.
+/// protection graphs that know their levels get a riser drawing of their own, electrical graphs a
+/// one-line arranged by circuit number, and ducts a layout that keeps the straight duct in line.
 /// </summary>
 public static class LayoutSelector
 {
@@ -44,12 +44,15 @@ public static class LayoutSelector
             && graph.Discipline == Discipline.Electrical && graph.Edges.Count > 0)
             return LayoutDirection.ElectricalOneLine;
 
+        if (settings.StraightDucts && settings.UseComponentSymbols && graph.Discipline == Discipline.Duct)
+            return LayoutDirection.DuctTree;
+
         // The riser drawing places symbols itself, so it needs them switched on.
         var canDrawRiser = settings.UseComponentSymbols && IsHydronic(graph) && RiserDiagram.Suits(graph);
 
         if (!settings.AutoProcessLayout || !IsHydronic(graph))
         {
-            return settings.Layout is LayoutDirection.PlumbingRiser or LayoutDirection.ElectricalOneLine
+            return settings.Layout is LayoutDirection.PlumbingRiser or LayoutDirection.ElectricalOneLine or LayoutDirection.DuctTree
                 || (settings.Layout == LayoutDirection.Riser && !canDrawRiser)
                 ? LayoutDirection.SugiyamaLeftToRight
                 : settings.Layout;

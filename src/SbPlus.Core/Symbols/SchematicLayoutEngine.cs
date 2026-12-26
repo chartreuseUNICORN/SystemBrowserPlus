@@ -104,6 +104,15 @@ public static class SchematicLayoutEngine
         {
             placement.LabelWidth = placement.ShowLabel ? labelWidth : 0;
             placement.LabelHeight = placement.ShowLabel ? labelHeight : 0;
+            if (ConstructivePlan.Of(graph) is { RunsTurn: true })
+            {
+                var size = glyph.Rotates ? Math.Max(glyph.Width, glyph.Height) : 0;
+                var beside = placement.LabelWidth > 0 ? 2 * (placement.LabelWidth + SymbolPlacement.LabelGap) : 0;
+                var above = placement.LabelWidth > 0 ? 2 * (placement.LabelHeight + SymbolPlacement.LabelGap) : 0;
+                return CurveFactory.CreateRectangle(
+                    Math.Max(glyph.Width, size) + beside, Math.Max(glyph.Height, size) + above, new Point());
+            }
+
             var turned = glyph.Rotates && !horizontal;
             var (w, h) = turned ? (glyph.Height, glyph.Width) : (glyph.Width, glyph.Height);
             if (placement.LabelWidth > 0)
@@ -211,10 +220,14 @@ public static class SchematicLayoutEngine
 
             var placement = SymbolPlacement.Of(node);
             var glyph = placement?.Glyph;
-            var bend = SymbolLibrary.Get(SymbolKind.Elbow)!;
-            var straight = SymbolLibrary.StraightElbow;
+            if (placement?.WideConnector is { } wide)
+            {
+                for (var i = 0; i < lines.Count; i++)
+                    lines[i] = lines[i] with { Wide = ConnectorAt(incident[i].Edge, incident[i].AtSource) is { } id ? id == wide : null };
+            }
+
             // A user symbol that replaces the elbow is always drawn as given.
-            if (placement is not null && (glyph == bend || glyph == straight))
+            if (placement is not null && SymbolLibrary.ElbowForms(glyph) is var (bend, straight))
             {
                 glyph = PortAssigner.Mismatch(bend, lines, horizontal) <= PortAssigner.Mismatch(straight, lines, horizontal)
                     ? bend
@@ -256,6 +269,10 @@ public static class SchematicLayoutEngine
         (edge.UserData as SysEdge)?.Metadata.GetValueOrDefault("FlowReversed") is bool reversed
             ? reversed == atSource
             : null;
+
+    /// <summary>Id of the connector this end of the line joins, when the model says.</summary>
+    private static int? ConnectorAt(Edge edge, bool atSource) =>
+        edge.UserData is SysEdge line ? (atSource ? line.SourceEnd : line.TargetEnd)?.ConnectorId : null;
 
     private static Side FreeSide(Attachment[] ends, bool horizontal)
     {

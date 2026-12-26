@@ -35,7 +35,7 @@ public static class SymbolLibrary
         {
             Width = 16, Height = 14, IsLine = true, HideDefaultLabel = true,
             Paths = [new("M -8 -7 L 8 -4 L 8 4 L -8 7 Z", GlyphFill.Body)],
-            Ports = Inline(8),
+            Ports = Tapered(8),
         },
 
         [SymbolKind.GateValve] = Valve(14, new GlyphPath(Bowtie, GlyphFill.Body)),
@@ -104,6 +104,27 @@ public static class SymbolLibrary
             "M 20.5 -11.3 L 39 -5 M 20.5 11.3 L 39 5"),
         [SymbolKind.VavBox] = Equipment(44, 28, "VAV", "M -18 10 L -10 -10"),
 
+        // Duct fittings leave out the flange ticks, which are a piping convention.
+        [SymbolKind.DuctElbow] = Line(16, 16,
+            [new(-8, 0, Side.Left), new(0, 8, Side.Bottom)], "M -8 0 L -4 0 A 4 4 0 0 1 0 4 L 0 8"),
+        [SymbolKind.DuctTee] = Line(16, 16,
+            [new(-8, 0, Side.Left), new(8, 0, Side.Right), new(0, 8, Side.Bottom)], "M -8 0 L 8 0 M 0 0 L 0 8"),
+        [SymbolKind.DuctCross] = Line(16, 16,
+            [new(-8, 0, Side.Left), new(8, 0, Side.Right), new(0, 8, Side.Bottom), new(0, -8, Side.Top)],
+            "M -8 0 L 8 0 M 0 -8 L 0 8"),
+        [SymbolKind.DuctUnion] = Line(16, 10, Inline(8), "M -8 0 L 8 0 M 0 -5 L 0 5"),
+        [SymbolKind.DuctCap] = new SymbolGlyph
+        {
+            Width = 8, Height = 14, IsLine = true, HideDefaultLabel = true,
+            Paths = [new("M -4 0 L 2 0"), new("M 2 -7 L 4 -7 L 4 7 L 2 7 Z", GlyphFill.Solid)],
+            Ports = [new(-4, 0, Side.Left)],
+        },
+        [SymbolKind.Takeoff] = new SymbolGlyph
+        {
+            Width = 14, Height = 14, IsLine = true, HideDefaultLabel = true,
+            Paths = [new("M -7 -7 L -1 -3 L -1 3 L -7 7 Z", GlyphFill.Body), new("M -1 0 L 7 0")],
+            Ports = Tapered(7),
+        },
         [SymbolKind.Damper] = Valve(18,
             new GlyphPath("M -12 -9 L 12 -9 L 12 9 L -12 9 Z", GlyphFill.Body),
             new GlyphPath("M -8 -5 L -8 5 L 8 -5 L 8 5 Z")),
@@ -128,11 +149,31 @@ public static class SymbolLibrary
     internal static readonly SymbolGlyph StraightElbow =
         Line(16, 10, Inline(8), "M -8 0 L 8 0 M -5 -4 L -5 4 M 5 -4 L 5 4");
 
+    private static readonly SymbolGlyph StraightDuctElbow =
+        Line(16, 10, Inline(8), "M -8 0 L 8 0 M -3 4 L 3 -4");
+
+    /// <summary>
+    /// The bent and straight drawings of a built-in elbow, given either one; null for any other
+    /// glyph, including a user symbol that replaces the elbow.
+    /// </summary>
+    internal static (SymbolGlyph Bend, SymbolGlyph Straight)? ElbowForms(SymbolGlyph? glyph)
+    {
+        if (glyph is null) return null;
+        SymbolGlyph pipe = Glyphs[SymbolKind.Elbow], duct = Glyphs[SymbolKind.DuctElbow];
+        if (glyph == pipe || glyph == StraightElbow) return (pipe, StraightElbow);
+        if (glyph == duct || glyph == StraightDuctElbow) return (duct, StraightDuctElbow);
+        return null;
+    }
+
     /// <summary>The glyph for a kind, or null for <see cref="SymbolKind.Plain"/>.</summary>
     public static SymbolGlyph? Get(SymbolKind kind) => Glyphs.GetValueOrDefault(kind);
 
     private static GlyphPort[] Inline(double half) =>
         [new(-half, 0, Side.Left), new(half, 0, Side.Right)];
+
+    /// <summary>In-line connection points of a symbol whose left end is the wide one.</summary>
+    private static GlyphPort[] Tapered(double half) =>
+        [new(-half, 0, Side.Left, Wide: true), new(half, 0, Side.Right, Wide: false)];
 
     private static SymbolGlyph Line(double w, double h, GlyphPort[] ports, string data) => new()
     {
