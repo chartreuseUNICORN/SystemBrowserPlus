@@ -23,6 +23,9 @@ public sealed class SymbolPlacement
     /// <summary>Picture file of the component's Revit type image, when it has one.</summary>
     public string? TypeImage { get; init; }
 
+    /// <summary>Connector at the wide end of a transition or takeoff, when known.</summary>
+    public int? WideConnector { get; init; }
+
     public Color Stroke { get; init; }
     public Color Fill { get; init; }
     public double LineWidth { get; init; } = 1.5;

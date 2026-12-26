@@ -45,6 +45,12 @@ public enum SymbolKind
     VavBox,
 
     // Duct
+    DuctElbow,
+    DuctTee,
+    DuctCross,
+    DuctUnion,
+    DuctCap,
+    Takeoff,
     Damper,
     FireDamper,
     SupplyDiffuser,

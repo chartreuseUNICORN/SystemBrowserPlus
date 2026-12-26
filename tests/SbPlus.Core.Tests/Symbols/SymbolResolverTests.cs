@@ -53,6 +53,7 @@ public class SymbolResolverTests
     [InlineData("_AirCooledScrollChiller_2017", NodeRole.HeatTransfer, SymbolKind.Chiller)]
     [InlineData("_ME_BuiltUpAHU_R24", NodeRole.Load, SymbolKind.AirHandler)]
     [InlineData("Inline Pump - Vertical", NodeRole.None, SymbolKind.Pump)]
+    [InlineData("ME_SingleDuctTerminalUnit_R24", NodeRole.None, SymbolKind.VavBox)]
     [InlineData("Unnamed circulator", NodeRole.Pump, SymbolKind.Pump)]
     [InlineData("ExhaustFan_2", NodeRole.None, SymbolKind.Fan)]
     [InlineData("Infant Incubator", NodeRole.None, SymbolKind.Plain)]
@@ -60,6 +61,21 @@ public class SymbolResolverTests
     public void Equipment_FollowsRoleAndFamilyName(string family, NodeRole role, SymbolKind expected) =>
         Assert.Equal(expected, SymbolResolver.BuiltIn(
             Node(NodeKind.Equipment, "Mechanical Equipment", family, role: role)));
+
+    [Theory]
+    [InlineData("Elbow", SymbolKind.DuctElbow)]
+    [InlineData("Cap", SymbolKind.DuctCap)]
+    [InlineData("TapAdjustable", SymbolKind.Takeoff)]
+    [InlineData("Transition", SymbolKind.Reducer)]
+    [InlineData("Union", SymbolKind.DuctUnion)]
+    public void DuctFittings_HaveTheirOwnSymbols(string part, SymbolKind expected)
+    {
+        var node = Node(NodeKind.InlineComponent, "Duct Fittings", "Family") with
+        {
+            Metadata = new Dictionary<string, object?> { [SymbolResolver.PartTypeKey] = part },
+        };
+        Assert.Equal(expected, SymbolResolver.BuiltIn(node));
+    }
 
     [Fact]
     public void TapJunction_IsADot_EvenThoughItsCategoryIsPipes()

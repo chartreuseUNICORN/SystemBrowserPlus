@@ -31,6 +31,10 @@ description: "Visual language for schematics: line styles, symbols, labels, colo
 | Receptacle | Parallel lines | Electrical fixture |
 | Instrument | Circle with letters | Instrument bubble (e.g., "TI" for temp indicator) |
 | Junction (tee/wye) | Dot | Branch point, no label |
+| Duct elbow, tee, cross | Plain bend or crossing | No flange ticks (those are piping) |
+| Duct end cap | Flat plate across the line | |
+| Duct takeoff | Boot, wide on the main | |
+| Transition / reducer | Trapezoid | Wide end at the larger connection |
 
 Symbol glyphs live in `src/SbPlus.Core/Symbols/SymbolLibrary.cs` as path data shared by the WPF pane and SVG
 export; `SymbolResolver` maps components to them. To add a symbol, add a `SymbolKind` and its library entry.

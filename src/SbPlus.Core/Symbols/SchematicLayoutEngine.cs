@@ -189,10 +189,14 @@ public static class SchematicLayoutEngine
 
             var placement = SymbolPlacement.Of(node);
             var glyph = placement?.Glyph;
-            var bend = SymbolLibrary.Get(SymbolKind.Elbow)!;
-            var straight = SymbolLibrary.StraightElbow;
+            if (placement?.WideConnector is { } wide)
+            {
+                for (var i = 0; i < lines.Count; i++)
+                    lines[i] = lines[i] with { Wide = ConnectorAt(incident[i].Edge, incident[i].AtSource) is { } id ? id == wide : null };
+            }
+
             // A user symbol that replaces the elbow is always drawn as given.
-            if (placement is not null && (glyph == bend || glyph == straight))
+            if (placement is not null && SymbolLibrary.ElbowForms(glyph) is var (bend, straight))
             {
                 glyph = PortAssigner.Mismatch(bend, lines, horizontal) <= PortAssigner.Mismatch(straight, lines, horizontal)
                     ? bend
@@ -234,6 +238,10 @@ public static class SchematicLayoutEngine
         (edge.UserData as SysEdge)?.Metadata.GetValueOrDefault("FlowReversed") is bool reversed
             ? reversed == atSource
             : null;
+
+    /// <summary>Id of the connector this end of the line joins, when the model says.</summary>
+    private static int? ConnectorAt(Edge edge, bool atSource) =>
+        edge.UserData is SysEdge line ? (atSource ? line.SourceEnd : line.TargetEnd)?.ConnectorId : null;
 
     private static Side FreeSide(Attachment[] ends, bool horizontal)
     {

@@ -6,7 +6,8 @@ namespace SbPlus.Core.Symbols;
 /// <param name="Dx">Neighbour centre minus component centre.</param>
 /// <param name="Dy">Neighbour centre minus component centre, Y down.</param>
 /// <param name="FlowsIn">True/false when the flow direction is known, null when it is not.</param>
-internal readonly record struct LineEnd(double Dx, double Dy, bool? FlowsIn);
+/// <param name="Wide">Whether it joins the wide end of a tapered fitting, null when that is not known.</param>
+internal readonly record struct LineEnd(double Dx, double Dy, bool? FlowsIn, bool? Wide = null);
 
 /// <summary>Where a line end attaches, relative to the component centre (Y down).</summary>
 internal readonly record struct Attachment(double X, double Y, Side Side);
@@ -22,6 +23,7 @@ internal static class PortAssigner
 
     private const double ReusePenalty = 3;
     private const double WrongFlowPenalty = 2.5;
+    private const double WrongEndPenalty = 2.5;
 
     /// <summary>
     /// Layers are far apart along the flow axis but a neighbour can sit far off to the side
@@ -73,6 +75,8 @@ internal static class PortAssigner
                     var flow = glyph.Ports[p].Flow;
                     if (flow != PortFlow.Any && ends[e].FlowsIn is { } flowsIn && flowsIn != (flow == PortFlow.In))
                         cost += WrongFlowPenalty;
+                    if (glyph.Ports[p].Wide is { } isWide && ends[e].Wide is { } wide && wide != isWide)
+                        cost += WrongEndPenalty;
                     costs[e, p] = cost;
                 }
             }

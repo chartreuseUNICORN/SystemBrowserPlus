@@ -228,6 +228,39 @@ public class SchematicLayoutEngineTests
         Assert.All(graph.Edges, e => Assert.Contains(Ports(e.TargetNode), p => (p - Line(e)[^1]).Length < 0.01));
     }
 
+    [Theory]
+    [InlineData("Transition", 1)]
+    [InlineData("Transition", 2)]
+    [InlineData("TapAdjustable", 1)]
+    [InlineData("TapAdjustable", 2)]
+    public void TaperedFittings_PutTheirWideEndOnTheRightLine(string part, int wide)
+    {
+        SysNode Duct(string id) => Node(id, NodeKind.Segment, "Ducts", "Duct");
+        var fitting = Node("f", NodeKind.InlineComponent, "Duct Fittings", "F") with
+        {
+            Metadata = new Dictionary<string, object?>
+            {
+                [SymbolResolver.PartTypeKey] = part, [SymbolResolver.WideConnectorKey] = wide,
+            },
+        };
+        var system = Chain(Duct("a"), fitting, Duct("b")) with
+        {
+            Discipline = Discipline.Duct,
+            Edges =
+            [
+                Edge("a", "f", false) with { TargetEnd = new EdgeEndpoint { ConnectorId = 1 } },
+                Edge("f", "b", false) with { SourceEnd = new EdgeEndpoint { ConnectorId = 2 } },
+            ],
+        };
+        var graph = Draw(system, TopDown);
+
+        var placement = SymbolPlacement.Of(graph.FindNode("f"))!;
+        var port = placement.Glyph!.Ports.Single(p => p.Wide == true);
+        var (x, y) = placement.Rotated(port.X, port.Y);
+        var neighbour = graph.FindNode(wide == 1 ? "a" : "b").GeometryNode.Center - graph.FindNode("f").GeometryNode.Center;
+        Assert.True(x * neighbour.X - y * neighbour.Y > 0);
+    }
+
     [Fact]
     public void SymbolsOff_LeavesTheGraphUntouched()
     {

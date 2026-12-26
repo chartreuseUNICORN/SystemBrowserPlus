@@ -22,10 +22,48 @@ internal static class ComponentMetadata
         if (part is { } value && Enum.IsDefined(typeof(PartType), value) && (PartType)value != PartType.Undefined)
             metadata[SymbolResolver.PartTypeKey] = ((PartType)value).ToString();
 
+        if (WideConnector(element) is { } wide)
+            metadata[SymbolResolver.WideConnectorKey] = wide;
+
         if (TypeImageFile(element) is { } image)
             metadata[SymbolResolver.TypeImageKey] = image;
         return metadata;
     }
+
+    /// <summary>
+    /// The connector at the wide end of a tapered two-ended fitting: the one that sits on the side
+    /// of another duct or pipe, otherwise the larger one. Null when the ends are alike.
+    /// </summary>
+    private static int? WideConnector(Element element)
+    {
+        if (element.Category?.BuiltInCategory is not (BuiltInCategory.OST_DuctFitting or BuiltInCategory.OST_PipeFitting))
+            return null;
+
+        try
+        {
+            var ends = ((FamilyInstance)element).MEPModel?.ConnectorManager?.Connectors.Cast<Connector>()
+                .Where(c => c.ConnectorType != ConnectorType.Logical).ToList();
+            if (ends is not { Count: 2 }) return null;
+
+            var onSide = ends.Where(c => c.AllRefs.Cast<Connector>()
+                .Any(r => r.ConnectorType == ConnectorType.Curve && r.Owner.Id != element.Id)).ToList();
+            if (onSide.Count == 1) return onSide[0].Id;
+
+            double first = Area(ends[0]), second = Area(ends[1]);
+            if (Math.Abs(first - second) < 1e-6 * Math.Max(first, second)) return null;
+            return (first > second ? ends[0] : ends[1]).Id;
+        }
+        catch (Exception ex)
+        {
+            // Without it the symbol is only drawn facing an arbitrary way.
+            DebugLog.Write("ComponentMetadata", $"Ends of {element.Id.Value} not read: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static double Area(Connector connector) => connector.Shape == ConnectorProfileType.Round
+        ? Math.PI * connector.Radius * connector.Radius
+        : connector.Width * connector.Height;
 
     /// <summary>
     /// Copies the type image to a temporary PNG, once per image version, because the picture is

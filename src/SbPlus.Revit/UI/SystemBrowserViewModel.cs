@@ -1207,7 +1207,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (node.Category is not null)
             sb.Append($" — {node.Category}");
 
-        foreach (var (key, value) in node.Metadata.Where(m => m.Key != SymbolResolver.TypeImageKey))
+        foreach (var (key, value) in node.Metadata.Where(m => !SymbolResolver.IsInternal(m.Key)))
         {
             if (value is not null)
                 sb.Append($"\n{key}: {value}");
