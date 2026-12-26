@@ -240,6 +240,19 @@
                             <ComboBox ItemsSource="{Binding SpareDisplays}"
                                       SelectedItem="{Binding SelectedSpareDisplay}"
                                       Margin="0,0,0,12" />
+                            <CheckBox Content="Arrange by circuit number"
+                                      IsChecked="{Binding ArrangeByCircuit}"
+                                      Margin="0,0,0,4"
+                                      Foreground="{DynamicResource SbTextForeground}"
+                                      ToolTip="Draw every board centred over what it feeds, with its circuits left to right by number. Needs component symbols. Switch off for the layout direction above." />
+                            <StackPanel Margin="20,0,0,12"
+                                        IsEnabled="{Binding ArrangeByCircuit}">
+                                <TextBlock Text="Circuit order"
+                                           Foreground="{DynamicResource SbTextForeground}" />
+                                <ComboBox ItemsSource="{Binding SlotOrders}"
+                                          SelectedItem="{Binding SelectedSlotOrder}"
+                                          ToolTip="Numeric: 1, 2, 3, 4. OddEven: 1, 3, 2, 4, like the columns of a panel schedule." />
+                            </StackPanel>
                         </StackPanel>
 
                         <TextBlock Text="Category Overrides" FontWeight="SemiBold"

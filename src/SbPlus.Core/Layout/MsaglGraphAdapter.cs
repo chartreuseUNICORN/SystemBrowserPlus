@@ -47,6 +47,14 @@ public static class MsaglGraphAdapter
         else if (effective == LayoutDirection.PlumbingRiser)
             // Everything but the risers themselves runs along its floor.
             graph.UserData = new ConstructivePlan { Graph = systemGraph, Placer = new PlumbingRiserLayout(), Horizontal = true };
+        else if (effective == LayoutDirection.ElectricalOneLine)
+            graph.UserData = new ConstructivePlan
+            {
+                Graph = systemGraph,
+                Placer = new OneLineLayout(new OneLineLayoutOptions { SlotOrder = ds.OneLine.SlotOrder }),
+                Horizontal = false,
+                LinesFollowRows = true,
+            };
 
         foreach (var node in systemGraph.Nodes)
         {

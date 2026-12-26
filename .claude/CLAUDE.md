@@ -52,6 +52,8 @@ Edge orientation is a layout concern and never means flow. Real direction lives 
 
 **Riser layout** (complete, pending Revit integration test)
 Default drawing for hydronic systems, by floor: plant bottom left, supply and return risers side by side, headers in their installed order, fed loops growing right from the linking equipment. `src/SbPlus.Core/Riser/`; rules and design in `docs/riser-layout.md`, which wins over the general style guide. `LayoutDirection.Riser` is picked by `LayoutSelector` when `AutoProcessLayout`, `RiserLayout` and `UseComponentSymbols` are on; `RiserLayout = false` restores ProcessLoop. The view model always compacts the graph for it. Extractor facts use the keys in `PipeData`. Floor lines, crossings and sizes live in `RiserDiagram` (`graph.UserData`), drawn by `RiserOverlay` and `RiserSvg`. Live checklist: `docs\PROJECT-STATUS.md` item 23.
+Plumbing, vent and fire protection systems have their own riser drawing (`LayoutDirection.PlumbingRiser`): `docs/design/plumbing-riser-layout.md`, live checklist item 25.
+Electrical graphs are drawn as a one-line arranged by circuit number (`LayoutDirection.ElectricalOneLine`): `docs/design/electrical-one-line-layout.md`, live checklist item 26.
 
 ## Current Objectives (as of 2026-09-07)
 

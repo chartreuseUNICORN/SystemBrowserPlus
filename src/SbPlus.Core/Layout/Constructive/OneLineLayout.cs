@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using SbPlus.Core.Electrical;
 using SbPlus.Core.Model;
+using SbPlus.Core.Settings;
 
 namespace SbPlus.Core.Layout.Constructive;
 

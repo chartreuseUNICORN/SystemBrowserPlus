@@ -2,10 +2,33 @@
 
 `OneLineLayout` (`src/SbPlus.Core/Layout/Constructive/`) computes where the nodes of an electrical
 one-line go, from drafting rules instead of an optimiser. It is an `INodePlacer`: it returns node
-centres and no lines. **Nothing uses it yet.** The pane still draws electrical graphs with the
-Sugiyama layout.
+centres and no lines. The pane draws electrical graphs with it unless the user switches it off.
 
 This note is the rule set. Keep it in step with the code.
+
+## How it is drawn
+
+1. `LayoutSelector.Resolve` returns `LayoutDirection.ElectricalOneLine` when the discipline is
+   electrical, `OneLineSettings.ArrangeByCircuit` and `DisciplineSettings.UseComponentSymbols` are on,
+   and the graph has at least one edge. Otherwise the chosen layout direction is used. The value is
+   never offered in the pane's list. A settings file that names it for another graph gets
+   `SugiyamaLeftToRight`.
+2. `MsaglGraphAdapter` puts a `ConstructivePlan` with this placer on the drawing graph. There are no
+   floor lines.
+3. `SchematicLayoutEngine` measures the components, asks the placer for positions and routes the lines.
+   `ConstructivePlan.LinesFollowRows` makes every line leave the bottom of a board and enter the top of
+   what it feeds, however far to the side that is. A dragged component stays where it is dropped, and
+   only the lines are routed again.
+
+The settings are in the flyout for electrical graphs:
+
+| Setting (`OneLineSettings`) | Flyout | Default |
+|---|---|---|
+| `ArrangeByCircuit` | Arrange by circuit number | on |
+| `SlotOrder` | Circuit order | `Numeric` |
+
+Compact layout changes nothing here. `GraphCompactor` folds only pipe and duct segments and inline
+fittings, and electrical graphs have none, so feeds and circuit numbers reach the placer unchanged.
 
 ## Input
 
@@ -59,9 +82,12 @@ board takes the first of them.
 ## Limits
 
 - Every load of a circuit has its own column, so a full panel in `LoadDepth.EveryCircuit` is very wide.
+- The lines of a full panel share the narrow space below the board, so many of them lie on top of each
+  other and read as one bus.
 - The second feed of a node may cross other lines. Placement does not try to avoid that.
 - A graph merged from several systems keeps one edge per pair of nodes (`GraphMerger`), so a load on
   two circuits is ordered by whichever circuit was kept.
 - A panel prefix that ends in a digit, with no separator, is read as part of the number: `"LP110"` is 110.
 - The walk recurses once per level of boards.
-- It has only run on graphs built in tests, never on a Revit model.
+- It has only run on graphs built in tests, never on a Revit model. Live checklist:
+  `docs/PROJECT-STATUS.md` item 26.

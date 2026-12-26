@@ -25,7 +25,14 @@ public sealed class ConstructivePlan
     /// <summary>Whether symbols face left and right rather than up and down.</summary>
     public required bool Horizontal { get; init; }
 
-    /// <summary>The floor lines to draw behind the pipes. Empty until the graph has been laid out.</summary>
+    /// <summary>
+    /// Whether lines keep to the top and bottom of components however far to the side they go.
+    /// Otherwise a line to a distant neighbour may leave from the side that faces it.
+    /// </summary>
+    public bool LinesFollowRows { get; init; }
+
+    /// <summary>The floor lines to draw behind the pipes. Empty until the graph has been laid out, and
+    /// for drawings that have none.</summary>
     public IReadOnlyList<FloorLine> Floors { get; private set; } = [];
 
     /// <summary>
