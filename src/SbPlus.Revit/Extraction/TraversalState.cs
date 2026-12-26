@@ -16,6 +16,9 @@ internal sealed class TraversalState
     /// <summary>Element id → the node id that represents it in the graph.</summary>
     private readonly Dictionary<long, string> _nodeIndex = [];
 
+    /// <summary>(split element, neighbour) → the junction of the split element that neighbour joins.</summary>
+    private readonly Dictionary<(long ElementId, long NeighborId), string> _ports = [];
+
     private readonly IReadOnlyDictionary<long, NodeRole>? _roles;
     private readonly string _logTag;
 
@@ -49,12 +52,23 @@ internal sealed class TraversalState
             _nodeIndex[elementId] = nodeId;
     }
 
+    /// <summary>
+    /// Records which node of an element that was split into several junctions a neighbour joins.
+    /// </summary>
+    public void RegisterPort(long elementId, long neighborElementId, string nodeId) =>
+        _ports[(elementId, neighborElementId)] = nodeId;
+
+    public string? FindPort(long elementId, long neighborElementId) =>
+        _ports.GetValueOrDefault((elementId, neighborElementId));
+
     /// <summary>Adds a tree edge unless the same undirected pair is already present.</summary>
-    public void AddEdge(string sourceNodeId, string targetNodeId, EdgeKind kind)
+    public void AddEdge(string sourceNodeId, string targetNodeId, EdgeKind kind, FlowSense flow = FlowSense.Unknown)
     {
         if (!_edges.TryAdd(sourceNodeId, targetNodeId))
             return;
-        _builder.AddEdge(sourceNodeId, targetNodeId, kind);
+        var metadata = new Dictionary<string, object?>();
+        EdgeFlow.Write(metadata, flow);
+        _builder.AddEdge(sourceNodeId, targetNodeId, kind, null, metadata);
     }
 
     /// <summary>
@@ -62,17 +76,20 @@ internal sealed class TraversalState
     /// spanning tree back into the looped graph the model actually contains.
     /// No-op when the neighbour has no node yet (visited but skipped, e.g. insulation).
     /// </summary>
-    public void AddClosingEdge(string sourceNodeId, long neighborElementId)
+    public void AddClosingEdge(string sourceNodeId, long sourceElementId, long neighborElementId, FlowSense flow)
     {
-        if (!_nodeIndex.TryGetValue(neighborElementId, out var targetNodeId))
+        var targetNodeId = FindPort(neighborElementId, sourceElementId)
+            ?? _nodeIndex.GetValueOrDefault(neighborElementId);
+        if (targetNodeId is null)
             return;
         if (sourceNodeId == targetNodeId)
             return;
         if (!_edges.TryAdd(sourceNodeId, targetNodeId))
             return;
 
-        _builder.AddEdge(sourceNodeId, targetNodeId, EdgeKind.Modeled, null,
-            new Dictionary<string, object?> { ["Closing"] = true });
+        var metadata = new Dictionary<string, object?> { ["Closing"] = true };
+        EdgeFlow.Write(metadata, flow);
+        _builder.AddEdge(sourceNodeId, targetNodeId, EdgeKind.Modeled, null, metadata);
         ClosingEdgeCount++;
         DebugLog.Write(_logTag, $"Closing edge: {sourceNodeId} <-> {targetNodeId}");
     }

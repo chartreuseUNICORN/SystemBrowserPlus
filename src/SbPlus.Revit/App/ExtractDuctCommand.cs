@@ -89,6 +89,15 @@ public class ExtractDuctCommand : IExternalCommand
                 $"  Panel: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Panel)}" +
                 $"  Interface: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Interface)}");
 
+            foreach (var (label, g) in new[] { ("full", graph), ("compact", compact) })
+            {
+                var senses = g.Edges.Select(SbPlus.Core.Model.EdgeFlow.Get).ToList();
+                sb.AppendLine(
+                    $"Flow ({label}): forward {senses.Count(s => s == SbPlus.Core.Model.FlowSense.Forward)}" +
+                    $", reversed {senses.Count(s => s == SbPlus.Core.Model.FlowSense.Reverse)}" +
+                    $", unknown {senses.Count(s => s == SbPlus.Core.Model.FlowSense.Unknown)}");
+            }
+
             var compactEdges = compact.Edges.Count(e => e.Metadata.TryGetValue("Compact", out var v) && v is true);
             var parallelRunEdges = compact.Edges.Count(e => e.Metadata.ContainsKey("ParallelRuns"));
             var closingEdges = compact.Edges.Count(e => e.Metadata.TryGetValue("Closing", out var v) && v is true);
