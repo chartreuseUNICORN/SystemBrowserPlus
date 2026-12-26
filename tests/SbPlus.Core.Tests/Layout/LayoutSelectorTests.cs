@@ -57,7 +57,7 @@ public class LayoutSelectorTests
     [Fact]
     public void NonPipingDisciplineWithHydronicStrings_UsesSettingsLayout()
     {
-        var settings = new DisciplineSettings { Layout = LayoutDirection.SugiyamaLeftToRight };
+        var settings = new DisciplineSettings { Layout = LayoutDirection.SugiyamaLeftToRight, StraightDucts = false };
 
         var result = LayoutSelector.Resolve(Graph(Discipline.Duct, "SupplyHydronic"), settings);
 
@@ -146,7 +146,7 @@ public class LayoutSelectorTests
 
         Assert.NotEqual(LayoutDirection.PlumbingRiser, LayoutSelector.Resolve(graph, settings));
         Assert.Equal(LayoutDirection.SugiyamaLeftToRight,
-            LayoutSelector.Resolve(graph, settings with { AutoProcessLayout = false }));
+            LayoutSelector.Resolve(graph, settings with { AutoProcessLayout = false, StraightDucts = false }));
     }
 
     // ------------------------------------------------------------ electrical one-line
@@ -183,11 +183,12 @@ public class LayoutSelectorTests
     }
 
     [Theory]
-    [InlineData(Discipline.Piping)]
-    [InlineData(Discipline.Duct)]
-    public void OtherDisciplines_NeverGetTheOneLine(Discipline discipline)
+    [InlineData(Discipline.Piping, true, LayoutDirection.SugiyamaLeftToRight)]
+    [InlineData(Discipline.Duct, true, LayoutDirection.DuctTree)]
+    [InlineData(Discipline.Duct, false, LayoutDirection.SugiyamaLeftToRight)]
+    public void OtherDisciplines_NeverGetTheOneLine(Discipline discipline, bool straightDucts, LayoutDirection expected)
     {
-        Assert.Equal(LayoutDirection.SugiyamaLeftToRight,
-            LayoutSelector.Resolve(Feeder(discipline), new DisciplineSettings { Layout = LayoutDirection.ElectricalOneLine }));
+        Assert.Equal(expected,
+            LayoutSelector.Resolve(Feeder(discipline), new DisciplineSettings { StraightDucts = straightDucts, Layout = LayoutDirection.ElectricalOneLine }));
     }
 }

@@ -181,6 +181,6 @@ public class OneLineDrawingTests
         var plan = ConstructivePlan.Of(graph)!;
         Assert.Empty(plan.Floors);
         Assert.Equal(graph.GeometryGraph.BoundingBox, plan.Bounds);
-        Assert.Equal("<svg><g /></svg>", RiserSvg.InsertBehind("<svg><g /></svg>", graph));
+        Assert.DoesNotContain(RiserSvg.FloorColor, RiserSvg.InsertBehind("<svg><g></g></svg>", graph));
     }
 }

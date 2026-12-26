@@ -31,6 +31,12 @@ public sealed class ConstructivePlan
     /// </summary>
     public bool LinesFollowRows { get; init; }
 
+    /// <summary>
+    /// Whether some components face the other way than <see cref="Horizontal"/>, so each needs room
+    /// for its label on every side.
+    /// </summary>
+    public bool RunsTurn { get; init; }
+
     /// <summary>The floor lines to draw behind the pipes. Empty until the graph has been laid out, and
     /// for drawings that have none.</summary>
     public IReadOnlyList<FloorLine> Floors { get; private set; } = [];

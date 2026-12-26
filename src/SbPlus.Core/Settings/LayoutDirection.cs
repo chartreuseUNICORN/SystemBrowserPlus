@@ -30,4 +30,10 @@ public enum LayoutDirection
     /// choice; see <see cref="SbPlus.Core.Layout.Constructive.OneLineLayout"/>.
     /// </summary>
     ElectricalOneLine,
+
+    /// <summary>
+    /// Straight duct stays in line and branches turn off square. Chosen automatically for duct
+    /// graphs, and never offered as a choice; see <see cref="SbPlus.Core.Layout.Constructive.DuctTreeLayout"/>.
+    /// </summary>
+    DuctTree,
 }

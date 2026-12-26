@@ -140,6 +140,11 @@
                                      Margin="0,0,0,4"
                                      ToolTip="Header branches this close in length are drawn as an even split" />
                         </StackPanel>
+                        <CheckBox Content="Keep straight duct in line"
+                                  IsChecked="{Binding StraightDucts}"
+                                  Margin="0,0,0,4"
+                                  Foreground="{DynamicResource SbTextForeground}"
+                                  ToolTip="Draw duct systems with the straight duct in line at every junction and branches turning off to the side they are on in plan. Needs component symbols." />
                         <CheckBox Content="Compact layout"
                                   IsChecked="{Binding CompactLayout}"
                                   Margin="0,0,0,12"
