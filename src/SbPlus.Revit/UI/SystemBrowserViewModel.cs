@@ -12,6 +12,7 @@ using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 using SbPlus.Core.Selection;
 using SbPlus.Core.Settings;
+using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
 using SbPlus.Revit.Inspection;
 using SbPlus.Revit.Settings;
@@ -249,9 +250,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private LayoutDirection _selectedLayoutDirection = LayoutDirection.SugiyamaLeftToRight;
     [ObservableProperty] private bool _autoProcessLayout = true;
     [ObservableProperty] private bool _compactLayout;
+    [ObservableProperty] private bool _useComponentSymbols = true;
+    [ObservableProperty] private SnapMode _selectedSnapMode = SnapMode.ConnectionPoints;
+    [ObservableProperty] private double _runInLength;
+    [ObservableProperty] private ObservableCollection<ComponentRuleItemViewModel> _componentRules = [];
     [ObservableProperty] private ObservableCollection<CategorySettingsItemViewModel> _categorySettings = [];
 
     public IReadOnlyList<ColorSchemeMode> ColorSchemeModes { get; } = Enum.GetValues<ColorSchemeMode>().ToList();
+    public IReadOnlyList<SnapMode> SnapModes { get; } = Enum.GetValues<SnapMode>().ToList();
     public IReadOnlyList<LayoutDirection> LayoutDirections { get; } = Enum.GetValues<LayoutDirection>().ToList();
 
     private readonly SystemSelectionSet _selection = new([]);
@@ -556,9 +562,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         writer.Write();
         var svg = Encoding.UTF8.GetString(ms.ToArray());
 
-        var labels = new StringBuilder();
+        var labels = new StringBuilder(SymbolSvg.Render(MsaglGraph!));
         foreach (var node in MsaglGraph!.Nodes)
         {
+            if (SymbolPlacement.Of(node)?.Glyph is not null) continue;
             var labelText = node.LabelText?.Trim();
             if (string.IsNullOrEmpty(labelText) || labelText == " ") continue;
             if (node.GeometryNode is null) continue;
@@ -675,6 +682,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 Layout = SelectedLayoutDirection,
                 AutoProcessLayout = AutoProcessLayout,
                 CompactLayout = CompactLayout,
+                UseComponentSymbols = UseComponentSymbols,
+                Snap = SelectedSnapMode,
+                RunInLength = RunInLength,
+                ComponentRules = ComponentRules.Select(r => r.ToRule()).Where(r => r.Match.Length > 0).ToList(),
             };
             var disciplines = new Dictionary<Discipline, DisciplineSettings>(_userSettings.Disciplines)
             {
@@ -689,6 +700,15 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         ThemeChanged?.Invoke(isDark);
     }
 
+    [RelayCommand]
+    private void AddComponentRule() => ComponentRules.Add(new ComponentRuleItemViewModel());
+
+    [RelayCommand]
+    private void RemoveComponentRule(ComponentRuleItemViewModel? rule)
+    {
+        if (rule is not null) ComponentRules.Remove(rule);
+    }
+
     private void PopulateCategorySettings()
     {
         CategorySettings.Clear();
@@ -699,6 +719,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         SelectedLayoutDirection = ds.Layout;
         AutoProcessLayout = ds.AutoProcessLayout;
         CompactLayout = ds.CompactLayout;
+        UseComponentSymbols = ds.UseComponentSymbols;
+        SelectedSnapMode = ds.Snap;
+        RunInLength = ds.RunInLength;
+        ComponentRules = new(ds.ComponentRules.Select(ComponentRuleItemViewModel.From));
         SelectedColorScheme = _userSettings.ColorScheme;
 
         // Categories come from the SOURCE graph: in compact mode the pipe/fitting nodes are
@@ -1100,7 +1124,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _lastKnownSelection = [];
         HighlightedNodeIds = null;
         HighlightedEdgeKeys = null;
-        MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, ds);
+        var drawing = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, ds);
+        SymbolComposer.Attach(drawing, _currentGraph, ds);
+        MsaglGraph = drawing;
         DebugLog.Write("VM", $"DisplayGraph: MSAGL graph created — {MsaglGraph.NodeCount} nodes, {MsaglGraph.EdgeCount} edges");
         LogEffectiveFormats(_currentGraph);
         BuildParamSnapshot(_currentGraph);

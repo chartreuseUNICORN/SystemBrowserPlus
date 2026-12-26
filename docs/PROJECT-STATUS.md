@@ -233,6 +233,15 @@ into edges. Task: either surface a UI hint that per-category node overrides don'
 extend the override resolver to apply matching overrides to compact edge styling instead. Done when: decided
 and, if implemented, covered by a test.
 
+### 20. Component symbols live checklist (human, ~10 min)
+Built and unit-tested without Revit; the pane itself has not been seen running. On CHWS 1 + CHWR 4, then a duct
+system: valves, fittings, pumps and equipment draw as symbols; lines end on their connection points; dragging a
+component re-snaps its lines when the mouse is released; selecting an element in Revit tints its symbol; hover,
+click and critical path still work on symbols; PNG, SVG and To Sheet include them; settings flyout "Component
+Symbols" (on/off, snap mode, run-in, rules) applies and persists. Watch the pause on graphs near 400 lines:
+routing took about 2.5 s for 385 lines on a Linux test machine. Code: `src\SbPlus.Core\Symbols\`,
+`src\SbPlus.Revit\UI\Controls\SymbolVisual.cs`. Done when: each bullet observed; failures become new items here.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

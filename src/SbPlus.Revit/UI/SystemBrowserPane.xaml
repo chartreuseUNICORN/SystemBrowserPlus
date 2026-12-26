@@ -128,6 +128,73 @@
                                   Foreground="{DynamicResource SbTextForeground}"
                                   ToolTip="Collapse runs of pipe/duct and 2-port fittings into single edges (P&amp;ID style). Clicking an edge selects the whole run." />
 
+                        <TextBlock Text="Component Symbols" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource SbTextForeground}"
+                                   Margin="0,0,0,4" />
+                        <CheckBox Content="Draw components as symbols"
+                                  IsChecked="{Binding UseComponentSymbols}"
+                                  Margin="0,0,0,4"
+                                  Foreground="{DynamicResource SbTextForeground}"
+                                  ToolTip="Draw valves, fittings and equipment as schematic symbols and route lines to their connection points" />
+                        <StackPanel IsEnabled="{Binding UseComponentSymbols}">
+                            <TextBlock Text="Lines snap to"
+                                       Foreground="{DynamicResource SbTextForeground}" />
+                            <ComboBox ItemsSource="{Binding SnapModes}"
+                                      SelectedItem="{Binding SelectedSnapMode}"
+                                      Margin="0,0,0,4"
+                                      ToolTip="ConnectionPoints: the symbol's own connections. SideCenters: middle of the facing side. AnywhereOnSide: wherever gives the straightest line." />
+                            <TextBlock Text="Run-in length"
+                                       Foreground="{DynamicResource SbTextForeground}" />
+                            <TextBox Text="{Binding RunInLength}"
+                                     Margin="0,0,0,8"
+                                     ToolTip="Straight approach into a connection point, 0 to 200 diagram units" />
+
+                            <TextBlock Text="Component rules"
+                                       Foreground="{DynamicResource SbTextForeground}"
+                                       ToolTip="Earlier rules win. Blank fields use the general setting." />
+                            <ItemsControl ItemsSource="{Binding ComponentRules}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource SbBorderBrush}"
+                                                BorderThickness="1" Padding="6" Margin="0,2,0,4">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="70" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <TextBlock Text="Name has" Foreground="{DynamicResource SbTextForeground}" />
+                                                <TextBox Grid.Column="1" Text="{Binding Match}" Margin="0,0,0,2"
+                                                         ToolTip="Matches any part of the family, type, category or part type name" />
+                                                <TextBlock Grid.Row="1" Text="Symbol" Foreground="{DynamicResource SbTextForeground}" />
+                                                <ComboBox Grid.Row="1" Grid.Column="1" Margin="0,0,0,2"
+                                                          ItemsSource="{Binding AvailableSymbols}"
+                                                          SelectedItem="{Binding Symbol}" />
+                                                <TextBlock Grid.Row="2" Text="Snap to" Foreground="{DynamicResource SbTextForeground}" />
+                                                <ComboBox Grid.Row="2" Grid.Column="1" Margin="0,0,0,2"
+                                                          ItemsSource="{Binding AvailableSnapModes}"
+                                                          SelectedItem="{Binding Snap}" />
+                                                <TextBlock Grid.Row="3" Text="Run-in" Foreground="{DynamicResource SbTextForeground}" />
+                                                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding RunIn}" Margin="0,0,0,2" />
+                                                <Button Grid.Row="4" Grid.Column="1" Content="Remove"
+                                                        HorizontalAlignment="Right" Padding="6,1"
+                                                        Command="{Binding DataContext.RemoveComponentRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        CommandParameter="{Binding}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Content="Add rule" Command="{Binding AddComponentRuleCommand}"
+                                    HorizontalAlignment="Left" Padding="6,2" Margin="0,2,0,8" />
+                        </StackPanel>
+
                         <TextBlock Text="Category Overrides" FontWeight="SemiBold"
                                    Foreground="{DynamicResource SbTextForeground}"
                                    Margin="0,8,0,4" />

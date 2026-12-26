@@ -32,7 +32,8 @@ description: "Visual language for schematics: line styles, symbols, labels, colo
 | Instrument | Circle with letters | Instrument bubble (e.g., "TI" for temp indicator) |
 | Junction (tee/wye) | Dot | Branch point, no label |
 
-Symbol glyphs are defined as vector paths (WPF `Geometry` or inline SVG) in an extensible symbol registry. New categories map to symbols by adding entries to the registry.
+Symbol glyphs live in `src/SbPlus.Core/Symbols/SymbolLibrary.cs` as path data shared by the WPF pane and SVG
+export; `SymbolResolver` maps components to them. To add a symbol, add a `SymbolKind` and its library entry.
 
 ## Inline Component Placement
 

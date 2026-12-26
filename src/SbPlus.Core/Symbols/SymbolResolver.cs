@@ -1,0 +1,187 @@
+using System.Text.RegularExpressions;
+using SbPlus.Core.Model;
+using SbPlus.Core.Settings;
+
+namespace SbPlus.Core.Symbols;
+
+/// <summary>How one component is drawn and connected, after all rules are applied.</summary>
+public readonly record struct ComponentStyle(SymbolKind Symbol, SnapMode Snap, double RunIn);
+
+/// <summary>
+/// Picks the symbol, snap mode and run-in for a node: user rules first, then an explicit
+/// category shape override (which asks for a plain node), then the built-in map from
+/// part type, family/type name, role and category.
+/// </summary>
+public static partial class SymbolResolver
+{
+    /// <summary><see cref="SysNode.Metadata"/> key: the Revit family name.</summary>
+    public const string FamilyKey = "Family";
+
+    /// <summary><see cref="SysNode.Metadata"/> key: the Revit <c>PartType</c> name of a fitting or accessory.</summary>
+    public const string PartTypeKey = "PartType";
+
+    public static ComponentStyle Resolve(SysNode node, DisciplineSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        SymbolKind? symbol = null;
+        SnapMode? snap = null;
+        double? runIn = null;
+        foreach (var rule in settings.ComponentRules)
+        {
+            if (!Matches(rule, node)) continue;
+            symbol ??= rule.Symbol;
+            snap ??= rule.Snap;
+            runIn ??= rule.RunIn;
+        }
+
+        if (symbol is null && node.Category is not null
+            && settings.CategoryOverrides.TryGetValue(node.Category, out var over) && over.Shape is not null)
+            symbol = SymbolKind.Plain;
+
+        return new ComponentStyle(
+            symbol ?? BuiltIn(node),
+            snap ?? settings.Snap,
+            SanitizeRunIn(runIn ?? settings.RunInLength));
+    }
+
+    /// <summary>The symbol for a node when no user setting applies.</summary>
+    public static SymbolKind BuiltIn(SysNode node)
+    {
+        ArgumentNullException.ThrowIfNull(node);
+        var text = $"{Meta(node, FamilyKey)} {node.Name}";
+        var category = node.Category ?? "";
+
+        return node.Kind switch
+        {
+            NodeKind.Segment => SymbolKind.Run,
+            NodeKind.Junction or NodeKind.InlineComponent => Fitting(node, text),
+            NodeKind.Terminal => Terminal(category, text),
+            NodeKind.Equipment => EquipmentSymbol(node, text),
+            NodeKind.Apparatus => Has(category, "Duct") ? DuctAccessory(text)
+                : Has(category, "Pipe") ? PipeAccessory(node, text)
+                : EquipmentSymbol(node, text),
+            _ => SymbolKind.Plain,
+        };
+    }
+
+    private static SymbolKind Fitting(SysNode node, string text)
+    {
+        // Virtual tap junctions belong to the pipe/duct itself, not to a fitting.
+        if (node.Metadata.ContainsKey("TapIndex")) return SymbolKind.Junction;
+
+        var part = Meta(node, PartTypeKey);
+        var byPart = part switch
+        {
+            "Elbow" => SymbolKind.Elbow,
+            "Tee" or "LateralTee" or "Wye" or "Pants" => SymbolKind.Tee,
+            "Cross" or "LateralCross" => SymbolKind.Cross,
+            "Transition" => SymbolKind.Reducer,
+            "Cap" => SymbolKind.Cap,
+            "Union" or "PipeFlange" or "Offset" => SymbolKind.Union,
+            _ => (SymbolKind?)null,
+        };
+        if (byPart is { } known) return known;
+        if (part is not null && (part.StartsWith("Tap", StringComparison.Ordinal)
+            || part.StartsWith("Spud", StringComparison.Ordinal)))
+            return SymbolKind.Junction;
+
+        if (Has(text, "elbow", "bend")) return SymbolKind.Elbow;
+        if (Has(text, "transition", "reducer", "increaser")) return SymbolKind.Reducer;
+        if (Has(text, "union", "coupling", "flange")) return SymbolKind.Union;
+        if (Has(text, "wye", "lateral") || TeeWord().IsMatch(text)) return SymbolKind.Tee;
+        return node.Kind == NodeKind.Junction ? SymbolKind.Junction : SymbolKind.Union;
+    }
+
+    private static SymbolKind PipeAccessory(SysNode node, string text)
+    {
+        if (node.Role == NodeRole.Pump || Has(text, "pump")) return SymbolKind.Pump;
+        if (Has(text, "strainer")) return SymbolKind.Strainer;
+        if (Has(text, "check", "non-return", "backflow")) return SymbolKind.CheckValve;
+        if (Has(text, "3-way", "3 way", "three-way", "three way", "mixing valve", "diverting"))
+            return SymbolKind.ThreeWayValve;
+        if (Has(text, "relief", "safety")) return SymbolKind.ReliefValve;
+        if (Has(text, "balanc", "circuit setter")) return SymbolKind.BalancingValve;
+        if (Has(text, "control", "actuat", "motorized", "motorised", "solenoid", "reducing"))
+            return SymbolKind.ControlValve;
+        if (Has(text, "butterfly")) return SymbolKind.ButterflyValve;
+        if (Has(text, "globe")) return SymbolKind.GlobeValve;
+        if (Has(text, "ball")) return SymbolKind.BallValve;
+        if (Has(text, "valve")) return SymbolKind.GateValve;
+        if (Has(text, "thermo", "temperature")) return SymbolKind.TemperatureInstrument;
+        if (Has(text, "pressure", "gauge", "gage")) return SymbolKind.PressureInstrument;
+        if (MeterWord().IsMatch(text)) return SymbolKind.FlowMeter;
+        return Meta(node, PartTypeKey)?.StartsWith("Valve", StringComparison.Ordinal) == true
+            ? SymbolKind.GateValve
+            : SymbolKind.Accessory;
+    }
+
+    private static SymbolKind DuctAccessory(string text)
+    {
+        if (Has(text, "fire", "smoke")) return SymbolKind.FireDamper;
+        if (Has(text, "damper")) return SymbolKind.Damper;
+        if (Has(text, "vav", "terminal unit")) return SymbolKind.VavBox;
+        if (Has(text, "coil")) return SymbolKind.Coil;
+        return SymbolKind.Accessory;
+    }
+
+    private static SymbolKind Terminal(string category, string text)
+    {
+        if (Has(category, "Sprinkler")) return SymbolKind.Sprinkler;
+        if (!Has(text, "supply") && Has(text, "return", "exhaust", "extract", "grille"))
+            return SymbolKind.ReturnGrille;
+        return SymbolKind.SupplyDiffuser;
+    }
+
+    private static SymbolKind EquipmentSymbol(SysNode node, string text)
+    {
+        if (node.Role == NodeRole.Pump || Has(text, "pump") && !Has(text, "heat pump")) return SymbolKind.Pump;
+        if (Has(text, "chiller")) return SymbolKind.Chiller;
+        if (Has(text, "boiler")) return SymbolKind.Boiler;
+        if (Has(text, "cooling tower", "coolingtower")) return SymbolKind.CoolingTower;
+        if (Has(text, "exchanger")) return SymbolKind.HeatExchanger;
+        if (Has(text, "vav", "terminal unit")) return SymbolKind.VavBox;
+        if (Has(text, "ahu", "air handl", "airhandl", "fan coil", "fancoil", "rooftop"))
+            return SymbolKind.AirHandler;
+        if (Has(text, "tank", "separator", "vessel")) return SymbolKind.Tank;
+        if (Has(text, "coil")) return SymbolKind.Coil;
+        if (FanWord().IsMatch(text)) return SymbolKind.Fan;
+        return SymbolKind.Plain;
+    }
+
+    private static bool Matches(ComponentRule rule, SysNode node)
+    {
+        var match = rule.Match?.Trim();
+        if (string.IsNullOrEmpty(match)) return false;
+        return Has(node.Category ?? "", match) || Has(node.Name ?? "", match)
+            || Has(Meta(node, FamilyKey) ?? "", match) || Has(Meta(node, PartTypeKey) ?? "", match);
+    }
+
+    private static double SanitizeRunIn(double value) =>
+        double.IsFinite(value) ? Math.Clamp(value, 0, 200) : 0;
+
+    private static string? Meta(SysNode node, string key) =>
+        node.Metadata.TryGetValue(key, out var value) ? value?.ToString() : null;
+
+    private static bool Has(string text, params string[] words)
+    {
+        foreach (var word in words)
+        {
+            if (text.Contains(word, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+
+        return false;
+    }
+
+    // Family names run words together ("ExhaustFan_2") or separate them with underscores, so
+    // \b is not enough; these only refuse a hit inside a longer lower-case word.
+    [GeneratedRegex("(?<![A-Za-z])[Tt]ee(?![a-z])|(?<=[a-z])Tee(?![a-z])|TEE")]
+    private static partial Regex TeeWord();
+
+    [GeneratedRegex("(?<![A-Za-z])[Ff]an(?![a-z])|(?<=[a-z])Fan(?![a-z])|FAN")]
+    private static partial Regex FanWord();
+
+    [GeneratedRegex("(?<!dia|para|peri)meter", RegexOptions.IgnoreCase)]
+    private static partial Regex MeterWord();
+}

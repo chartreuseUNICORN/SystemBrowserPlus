@@ -67,6 +67,8 @@ public static class MsaglGraphAdapter
                 msaglEdge.Attr.Color = CriticalPathColor;
                 msaglEdge.Attr.LineWidth = 3;
             }
+
+            msaglEdge.UserData = edge;
         }
 
         var effective = LayoutSelector.Resolve(systemGraph, ds);

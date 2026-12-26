@@ -514,6 +514,6 @@ public sealed class DuctExtractor : ISystemExtractor
             }
         }
 
-        return meta;
+        return ComponentMetadata.AddTo(meta, element);
     }
 }

@@ -8,7 +8,9 @@ using Autodesk.Revit.UI;
 using Microsoft.Msagl.Drawing;
 using Microsoft.Msagl.WpfGraphControl;
 using SbPlus.Core.Inspection;
+using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
+using SbPlus.Revit.UI.Controls;
 
 namespace SbPlus.Revit.UI;
 
@@ -23,6 +25,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     private SystemBrowserViewModel? _viewModel;
     private bool _initialLoadDone;
     private Dictionary<string, Microsoft.Msagl.Drawing.Color>? _defaultFills;
+    private readonly Dictionary<string, SymbolVisual> _symbolVisuals = [];
+    private Dictionary<string, Microsoft.Msagl.Core.Geometry.Point>? _nodeCenters;
     private Dictionary<(string Source, string Target), (Microsoft.Msagl.Drawing.Color Color, double LineWidth)>? _defaultEdgeStyles;
 
     public SystemBrowserPane()
@@ -62,6 +66,9 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         };
 
         GraphPanel.PreviewMouseLeftButtonUp += OnGraphClick;
+        // Preview runs before the viewer finishes a drag, so look at the result afterwards.
+        GraphPanel.PreviewMouseLeftButtonUp += (_, _) =>
+            Dispatcher.BeginInvoke(ResnapMovedNodes, System.Windows.Threading.DispatcherPriority.Background);
         GraphPanel.MouseMove += OnGraphMouseMove;
 
         viewModel.StartSelectionPolling();
@@ -107,6 +114,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             if (graph is not null)
             {
                 DebugLog.Write("Pane", "Setting _viewer.Graph...");
+                PrepareSymbols(_viewer, graph);
                 _viewer.Graph = graph;
                 _defaultFills = graph.Nodes.ToDictionary(
                     n => n.Id, n => n.Attr.FillColor);
@@ -127,6 +135,52 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             DebugLog.Write("Pane", $"RENDER ERROR: {ex}");
             if (_viewModel is not null)
                 _viewModel.StatusMessage = $"Render error: {ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Lays out a graph that uses component symbols and tells the viewer how to draw them.
+    /// Graphs without symbols keep the viewer's own layout.
+    /// </summary>
+    private void PrepareSymbols(GraphViewer viewer, Graph graph)
+    {
+        _symbolVisuals.Clear();
+        _nodeCenters = null;
+        if (!graph.Nodes.Any(n => SymbolPlacement.Of(n) is not null)) return;
+
+        SchematicLayoutEngine.Layout(graph, SymbolVisual.Measure);
+        viewer.NeedToCalculateLayout = false;
+        _nodeCenters = graph.Nodes.ToDictionary(n => n.Id, n => n.GeometryNode.Center);
+
+        foreach (var node in graph.Nodes)
+        {
+            if (SymbolPlacement.Of(node) is not { Glyph: not null } placement) continue;
+            viewer.RegisterLabelCreator(node, _ =>
+            {
+                var visual = new SymbolVisual(node, placement);
+                _symbolVisuals[node.Id] = visual;
+                return visual;
+            });
+        }
+    }
+
+    /// <summary>After the user dragged a component, snaps its lines back onto connection points.</summary>
+    private void ResnapMovedNodes()
+    {
+        if (_viewer?.Graph is not { } graph || _nodeCenters is null) return;
+        if (graph.Nodes.All(n => _nodeCenters.TryGetValue(n.Id, out var was) && was == n.GeometryNode.Center)) return;
+
+        try
+        {
+            SchematicLayoutEngine.Reroute(graph);
+            _nodeCenters = graph.Nodes.ToDictionary(n => n.Id, n => n.GeometryNode.Center);
+            foreach (var visual in _symbolVisuals.Values)
+                visual.Redraw();
+            InvalidateViewerObjects(_ => true);
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("Pane", $"Re-snap after drag failed: {ex}");
         }
     }
 
@@ -267,6 +321,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             node.Attr.FillColor = highlightedIds?.Contains(node.Id) == true
                 ? HighlightColor
                 : _defaultFills?.GetValueOrDefault(node.Id, DefaultFill) ?? DefaultFill;
+            if (_symbolVisuals.TryGetValue(node.Id, out var visual))
+                visual.SetHighlighted(highlightedIds?.Contains(node.Id) == true);
         }
 
         // GraphViewer.Invalidate() (parameterless) is a documented no-op; only the per-object
