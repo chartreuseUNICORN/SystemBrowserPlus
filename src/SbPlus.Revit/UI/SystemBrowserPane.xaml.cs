@@ -52,6 +52,13 @@ public partial class SystemBrowserPane : IDockablePaneProvider
 
         viewModel.MsaglGraphUpdated += OnMsaglGraphUpdated;
         viewModel.NodeLabelsChanged += OnNodeLabelsChanged;
+        viewModel.SymbolTextsChanged += ids =>
+        {
+            foreach (var id in ids)
+            {
+                if (_symbolVisuals.TryGetValue(id, out var visual)) visual.Redraw();
+            }
+        };
 
         viewModel.PropertyChanged += (_, e) =>
         {

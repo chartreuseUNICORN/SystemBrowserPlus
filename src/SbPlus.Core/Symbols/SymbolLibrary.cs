@@ -151,7 +151,7 @@ public static class SymbolLibrary
 
     private static SymbolGlyph Instrument(string text) => new()
     {
-        Width = 24, Height = 24, Ports = Inline(12), Text = text,
+        Width = 24, Height = 24, Ports = Inline(12), Texts = [new(text)],
         Paths = [new(Circle(12), GlyphFill.Body)],
     };
 
@@ -164,7 +164,7 @@ public static class SymbolLibrary
             $"M {-w / 2} {-h / 2} L {w / 2} {-h / 2} L {w / 2} {h / 2} L {-w / 2} {h / 2} Z";
         return new SymbolGlyph
         {
-            Width = w, Height = h, Text = text,
+            Width = w, Height = h, Texts = text is null ? [] : [new(text)],
             Paths = [new(FormattableString.Invariant(box), GlyphFill.Body), .. details.Select(d => new GlyphPath(d))],
         };
     }

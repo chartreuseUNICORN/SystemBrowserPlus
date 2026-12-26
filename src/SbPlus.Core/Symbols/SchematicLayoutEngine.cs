@@ -189,10 +189,11 @@ public static class SchematicLayoutEngine
 
             var placement = SymbolPlacement.Of(node);
             var glyph = placement?.Glyph;
-            if (placement is { Symbol: SymbolKind.Elbow })
+            var bend = SymbolLibrary.Get(SymbolKind.Elbow)!;
+            var straight = SymbolLibrary.StraightElbow;
+            // A user symbol that replaces the elbow is always drawn as given.
+            if (placement is not null && (glyph == bend || glyph == straight))
             {
-                var bend = SymbolLibrary.Get(SymbolKind.Elbow)!;
-                var straight = SymbolLibrary.StraightElbow;
                 glyph = PortAssigner.Mismatch(bend, lines, horizontal) <= PortAssigner.Mismatch(straight, lines, horizontal)
                     ? bend
                     : straight;

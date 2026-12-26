@@ -79,15 +79,15 @@ public class SymbolResolverTests
             RunInLength = 20,
             ComponentRules =
             [
-                new ComponentRule { Match = "ACME", Symbol = SymbolKind.GlobeValve },
-                new ComponentRule { Match = "pipe accessories", Symbol = SymbolKind.Accessory, Snap = SnapMode.SideCenters },
+                new ComponentRule { Match = "ACME", Symbol = nameof(SymbolKind.GlobeValve) },
+                new ComponentRule { Match = "pipe accessories", Symbol = nameof(SymbolKind.Accessory), Snap = SnapMode.SideCenters },
                 new ComponentRule { Match = " ", RunIn = 99 },
             ],
         };
 
         var style = SymbolResolver.Resolve(Node(NodeKind.Apparatus, "Pipe Accessories", "Acme V200"), settings);
 
-        Assert.Equal(new ComponentStyle(SymbolKind.GlobeValve, SnapMode.SideCenters, 20), style);
+        Assert.Equal(new ComponentStyle(nameof(SymbolKind.GlobeValve), SnapMode.SideCenters, 20), style);
     }
 
     [Fact]
@@ -98,10 +98,10 @@ public class SymbolResolverTests
         {
             CategoryOverrides = new() { ["Mechanical Equipment"] = new CategorySymbolConfig { Shape = SymbolShape.Ellipse } },
         };
-        Assert.Equal(SymbolKind.Plain, SymbolResolver.Resolve(node, settings).Symbol);
+        Assert.Equal(nameof(SymbolKind.Plain), SymbolResolver.Resolve(node, settings).Symbol);
 
-        settings = settings with { ComponentRules = [new ComponentRule { Match = "chiller", Symbol = SymbolKind.Chiller }] };
-        Assert.Equal(SymbolKind.Chiller, SymbolResolver.Resolve(node, settings).Symbol);
+        settings = settings with { ComponentRules = [new ComponentRule { Match = "chiller", Symbol = nameof(SymbolKind.Chiller) }] };
+        Assert.Equal(nameof(SymbolKind.Chiller), SymbolResolver.Resolve(node, settings).Symbol);
     }
 
     [Fact]
@@ -138,13 +138,13 @@ public class SymbolResolverTests
                 [Discipline.Piping] = new DisciplineSettings
                 {
                     Snap = SnapMode.AnywhereOnSide,
-                    ComponentRules = [new ComponentRule { Match = "x", Symbol = SymbolKind.Pump, RunIn = 8 }],
+                    ComponentRules = [new ComponentRule { Match = "x", Symbol = nameof(SymbolKind.Pump), RunIn = 8 }],
                 },
             },
         };
         var piping = SettingsSerializer.Deserialize(SettingsSerializer.Serialize(settings)).GetDiscipline(Discipline.Piping);
         Assert.Equal(SnapMode.AnywhereOnSide, piping.Snap);
-        Assert.Equal(new ComponentRule { Match = "x", Symbol = SymbolKind.Pump, RunIn = 8 }, Assert.Single(piping.ComponentRules));
+        Assert.Equal(new ComponentRule { Match = "x", Symbol = nameof(SymbolKind.Pump), RunIn = 8 }, Assert.Single(piping.ComponentRules));
 
         var old = SettingsSerializer.Deserialize("""{"disciplines":{"Piping":{"compactLayout":true}}}""")
             .GetDiscipline(Discipline.Piping);

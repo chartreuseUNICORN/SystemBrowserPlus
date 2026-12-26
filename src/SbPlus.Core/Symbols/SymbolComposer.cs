@@ -12,11 +12,12 @@ public static class SymbolComposer
     /// No-op (returns false) when the discipline has component symbols turned off; the graph
     /// is then laid out and drawn by the MSAGL viewer exactly as before.
     /// </summary>
-    public static bool Attach(Graph drawing, SystemGraph system, DisciplineSettings? settings)
+    public static bool Attach(Graph drawing, SystemGraph system, DisciplineSettings? settings, SymbolCatalog? catalog = null)
     {
         ArgumentNullException.ThrowIfNull(drawing);
         ArgumentNullException.ThrowIfNull(system);
 
+        catalog ??= SymbolCatalog.BuiltIn;
         var ds = settings ?? new DisciplineSettings();
         if (!ds.UseComponentSymbols) return false;
 
@@ -25,13 +26,17 @@ public static class SymbolComposer
             var msagl = drawing.FindNode(node.Id);
             if (msagl is null) continue;
 
-            var style = SymbolResolver.Resolve(node, ds);
-            var glyph = SymbolLibrary.Get(style.Symbol);
+            var style = SymbolResolver.Resolve(node, ds, catalog);
+            var glyph = catalog.Get(style.Symbol);
             if (glyph is null)
             {
-                msagl.UserData = new SymbolPlacement { Symbol = SymbolKind.Plain, Snap = style.Snap, RunIn = style.RunIn };
+                msagl.UserData = new SymbolPlacement { Symbol = nameof(SymbolKind.Plain), Snap = style.Snap, RunIn = style.RunIn };
                 continue;
             }
+
+            var typeImage = node.Metadata.GetValueOrDefault(SymbolResolver.TypeImageKey) as string;
+            if (typeImage is null && glyph.Paths.Count == 0 && glyph.Images.All(i => i.File is null))
+                glyph = glyph with { Paths = [Frame(glyph)] };
 
             var onCriticalPath = system.CriticalPath?.ElementIds.Contains(node.ElementId) == true;
             var stroke = msagl.Attr.Color;
@@ -42,7 +47,7 @@ public static class SymbolComposer
             var userLabel = node.Category is not null
                 && ds.CategoryOverrides.TryGetValue(node.Category, out var over) && over.LabelFormat is not null;
 
-            msagl.UserData = new SymbolPlacement
+            var placement = new SymbolPlacement
             {
                 Symbol = style.Symbol,
                 Glyph = glyph,
@@ -52,7 +57,10 @@ public static class SymbolComposer
                 Fill = msagl.Attr.FillColor,
                 LineWidth = onCriticalPath ? 3 : glyph.IsLine ? 1 : 1.5,
                 ShowLabel = label.Visible && (userLabel || !glyph.HideDefaultLabel),
+                TypeImage = typeImage,
             };
+            placement.UpdateTexts(node, markMissing: false);
+            msagl.UserData = placement;
 
             // The node outline becomes an invisible rectangle around the symbol: it is what the
             // viewer hit-tests, and what selection highlighting fills behind the symbol.
@@ -66,5 +74,12 @@ public static class SymbolComposer
         }
 
         return true;
+    }
+
+    /// <summary>Stands in for a type image the family does not have, so the component stays visible.</summary>
+    private static GlyphPath Frame(SymbolGlyph glyph)
+    {
+        double w = glyph.Width / 2, h = glyph.Height / 2;
+        return new GlyphPath(FormattableString.Invariant($"M {-w} {-h} L {w} {-h} L {w} {h} L {-w} {h} Z"), GlyphFill.Body);
     }
 }

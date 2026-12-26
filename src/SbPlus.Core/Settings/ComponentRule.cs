@@ -10,7 +10,8 @@ namespace SbPlus.Core.Settings;
 public sealed record ComponentRule
 {
     public string Match { get; init; } = "";
-    public SymbolKind? Symbol { get; init; }
+    /// <summary>A <see cref="SymbolKind"/> name or the name of a symbol file.</summary>
+    public string? Symbol { get; init; }
     public SnapMode? Snap { get; init; }
     public double? RunIn { get; init; }
 }

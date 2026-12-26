@@ -240,7 +240,10 @@ component re-snaps its lines when the mouse is released; selecting an element in
 click and critical path still work on symbols; PNG, SVG and To Sheet include them; settings flyout "Component
 Symbols" (on/off, snap mode, run-in, rules) applies and persists. Watch the pause on graphs near 400 lines:
 routing took about 2.5 s for 385 lines on a Linux test machine. Code: `src\SbPlus.Core\Symbols\`,
-`src\SbPlus.Revit\UI\Controls\SymbolVisual.cs`. Done when: each bullet observed; failures become new items here.
+`src\SbPlus.Revit\UI\Controls\SymbolVisual.cs`. Then the user's own symbols (`docs\symbol-files.md`): "Open" creates the
+folder with `ExampleValve.json`; a rule using it draws it after Apply; an edited file shows after the next Apply; a
+broken file is named in red in the flyout; a symbol with `"typeImage": true` shows the family's type image (check
+the picture's quality and background); a `{Mark}` text slot follows a change of Mark in Revit. Done when: each bullet observed; failures become new items here.
 
 ## Recently completed
 

@@ -1,5 +1,6 @@
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Layout;
+using SbPlus.Core.Model;
 using SbPlus.Core.Settings;
 
 namespace SbPlus.Core.Symbols;
@@ -13,9 +14,15 @@ public sealed class SymbolPlacement
     /// <summary>Null when the node keeps its plain labelled box.</summary>
     public SymbolGlyph? Glyph { get; internal set; }
 
-    public required SymbolKind Symbol { get; init; }
+    public required string Symbol { get; init; }
     public required SnapMode Snap { get; init; }
     public required double RunIn { get; init; }
+    /// <summary>The symbol's texts with parameters filled in, in <see cref="SymbolGlyph.Texts"/> order.</summary>
+    public IReadOnlyList<string> Texts { get; internal set; } = [];
+
+    /// <summary>Picture file of the component's Revit type image, when it has one.</summary>
+    public string? TypeImage { get; init; }
+
     public Color Stroke { get; init; }
     public Color Fill { get; init; }
     public double LineWidth { get; init; } = 1.5;
@@ -46,6 +53,34 @@ public sealed class SymbolPlacement
     };
 
     internal const double LabelGap = 3;
+
+    /// <summary>A point of the symbol after rotation, relative to its centre, Y down.</summary>
+    public (double X, double Y) Rotated(double x, double y)
+    {
+        for (var i = 0; i < QuarterTurns; i++)
+            (x, y) = (-y, x);
+        return (x, y);
+    }
+
+    /// <summary>
+    /// Fills the text slots from current parameter values and reports whether anything changed.
+    /// The symbol's size does not depend on them, so a change needs no new layout.
+    /// </summary>
+    /// <param name="markMissing">Show a marker for unknown parameters rather than leaving the slot blank.</param>
+    public bool UpdateTexts(SysNode node, bool markMissing)
+    {
+        if (Glyph is null || Glyph.Texts.Count == 0) return false;
+        var texts = Glyph.Texts.Select(t =>
+        {
+            if (!markMissing && LabelResolver.ExtractParameterNames(t.Format).Any(p => !node.Metadata.ContainsKey(p)))
+                return "";
+            // An unset parameter leaves the slot blank instead of showing the element id.
+            return LabelResolver.Resolve(node, new LabelDef { Format = t.Format, FallbackFormat = " " }).Trim();
+        }).ToList();
+        if (texts.SequenceEqual(Texts)) return false;
+        Texts = texts;
+        return true;
+    }
 
     public static SymbolPlacement? Of(Node node) => node.UserData as SymbolPlacement;
 }

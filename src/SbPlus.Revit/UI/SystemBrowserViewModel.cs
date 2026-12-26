@@ -253,6 +253,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private bool _useComponentSymbols = true;
     [ObservableProperty] private SnapMode _selectedSnapMode = SnapMode.ConnectionPoints;
     [ObservableProperty] private double _runInLength;
+    /// <summary>Blank means the per-user default folder.</summary>
+    [ObservableProperty] private string _symbolFolder = "";
+    [ObservableProperty] private string _symbolProblems = "";
     [ObservableProperty] private ObservableCollection<ComponentRuleItemViewModel> _componentRules = [];
     [ObservableProperty] private ObservableCollection<CategorySettingsItemViewModel> _categorySettings = [];
 
@@ -297,6 +300,19 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private bool _drainingRerun;
 
     public event Action<Dictionary<string, string>>? NodeLabelsChanged;
+
+    /// <summary>Text inside these nodes' symbols changed; they need a redraw but no new layout.</summary>
+    public event Action<IReadOnlyList<string>>? SymbolTextsChanged;
+
+    /// <summary>Every parameter shown on a node: in its label, and in the text slots of its symbol.</summary>
+    private List<string> DisplayedParameters(SysNode node, LabelDef label)
+    {
+        var formats = new List<string> { label.Format };
+        if (label.FallbackFormat is not null) formats.Add(label.FallbackFormat);
+        if (MsaglGraph?.FindNode(node.Id) is { } drawn && SymbolPlacement.Of(drawn)?.Glyph is { } glyph)
+            formats.AddRange(glyph.Texts.Select(t => t.Format));
+        return formats.SelectMany(LabelResolver.ExtractParameterNames).Distinct().ToList();
+    }
 
     private DisciplineSettings? GetCurrentDisciplineSettings() =>
         _currentGraph is not null ? _userSettings?.GetDiscipline(_currentGraph.Discipline) : null;
@@ -652,7 +668,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         if (_settingsStore is null || _userSettings is null) return;
 
-        var updated = _userSettings with { ColorScheme = SelectedColorScheme };
+        var updated = _userSettings with
+        {
+            ColorScheme = SelectedColorScheme,
+            SymbolFolder = string.IsNullOrWhiteSpace(SymbolFolder) ? null : SymbolFolder.Trim(),
+        };
 
         if (_currentGraph is not null)
         {
@@ -701,7 +721,24 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void AddComponentRule() => ComponentRules.Add(new ComponentRuleItemViewModel());
+    private void AddComponentRule() => ComponentRules.Add(new ComponentRuleItemViewModel(Symbols));
+
+    private SymbolCatalog Symbols => _settingsStore?.Symbols ?? SymbolCatalog.BuiltIn;
+
+    [RelayCommand]
+    private void OpenSymbolFolder()
+    {
+        if (_settingsStore is null) return;
+        try
+        {
+            var folder = _settingsStore.PrepareSymbolFolder();
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Symbol folder: {ex.Message}";
+        }
+    }
 
     [RelayCommand]
     private void RemoveComponentRule(ComponentRuleItemViewModel? rule)
@@ -712,6 +749,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private void PopulateCategorySettings()
     {
         CategorySettings.Clear();
+        // Set even when no graph is shown, because Apply writes it back either way.
+        SymbolFolder = _userSettings?.SymbolFolder ?? "";
+        SymbolProblems = string.Join("\n", Symbols.Problems);
         if (_currentGraph is null || _userSettings is null) return;
 
         var discipline = _currentGraph.Discipline;
@@ -722,7 +762,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         UseComponentSymbols = ds.UseComponentSymbols;
         SelectedSnapMode = ds.Snap;
         RunInLength = ds.RunInLength;
-        ComponentRules = new(ds.ComponentRules.Select(ComponentRuleItemViewModel.From));
+        ComponentRules = new(ds.ComponentRules.Select(r => ComponentRuleItemViewModel.From(r, Symbols)));
+        SymbolProblems = string.Join("\n", Symbols.Problems.Concat(ds.ComponentRules
+            .Where(r => r.Symbol is not null && !Symbols.Contains(r.Symbol))
+            .Select(r => $"Rule \"{r.Match}\": there is no symbol called {r.Symbol}")));
         SelectedColorScheme = _userSettings.ColorScheme;
 
         // Categories come from the SOURCE graph: in compact mode the pipe/fitting nodes are
@@ -937,12 +980,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             foreach (var node in _currentGraph.Nodes)
             {
                 var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-                var paramNames = LabelResolver.ExtractParameterNames(config.Label.Format);
-                if (config.Label.FallbackFormat is not null)
-                {
-                    var fallbackNames = LabelResolver.ExtractParameterNames(config.Label.FallbackFormat);
-                    paramNames = paramNames.Concat(fallbackNames).Distinct().ToList();
-                }
+                var paramNames = DisplayedParameters(node, config.Label);
                 if (paramNames.Count == 0) continue;
 
                 if (!elemParamRequests.TryGetValue(node.ElementId, out var existing))
@@ -989,6 +1027,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 DebugLog.Write("ParamPoll", $"Sample elem {sampleElem.Key}: {string.Join(", ", sampleElem.Value.Select(kv => $"{kv.Key}={kv.Value ?? "(null)"}"))}");
 
             var changedLabels = new Dictionary<string, string>();
+            var changedTexts = new List<string>();
             foreach (var node in _currentGraph.Nodes)
             {
                 if (!current.TryGetValue(node.ElementId, out var paramValues)) continue;
@@ -1008,9 +1047,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 var tempNode = node with { Metadata = updatedMeta };
                 var resolvedLabel = LabelResolver.Resolve(tempNode, config.Label);
                 changedLabels[node.Id] = resolvedLabel;
+                if (MsaglGraph?.FindNode(node.Id) is { } drawn
+                    && SymbolPlacement.Of(drawn)?.UpdateTexts(tempNode, markMissing: true) == true)
+                    changedTexts.Add(node.Id);
             }
 
             _paramSnapshot = current;
+            if (changedTexts.Count > 0)
+                SymbolTextsChanged?.Invoke(changedTexts);
 
             DebugLog.Write("ParamPoll", $"Changed labels: {changedLabels.Count}");
             if (changedLabels.Count > 0)
@@ -1125,7 +1169,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         HighlightedNodeIds = null;
         HighlightedEdgeKeys = null;
         var drawing = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, ds);
-        SymbolComposer.Attach(drawing, _currentGraph, ds);
+        SymbolComposer.Attach(drawing, _currentGraph, ds, _settingsStore?.Symbols);
         MsaglGraph = drawing;
         DebugLog.Write("VM", $"DisplayGraph: MSAGL graph created — {MsaglGraph.NodeCount} nodes, {MsaglGraph.EdgeCount} edges");
         LogEffectiveFormats(_currentGraph);
@@ -1165,7 +1209,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         foreach (var (key, value) in node.Metadata)
         {
-            if (value is not null)
+            if (value is not null && key != SymbolResolver.TypeImageKey)
                 sb.Append($"\n{key}: {value}");
         }
 
@@ -1339,9 +1383,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         foreach (var node in graph.Nodes)
         {
             var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-            var paramNames = LabelResolver.ExtractParameterNames(config.Label.Format);
-            if (config.Label.FallbackFormat is not null)
-                paramNames = paramNames.Concat(LabelResolver.ExtractParameterNames(config.Label.FallbackFormat)).Distinct().ToList();
+            var paramNames = DisplayedParameters(node, config.Label);
             if (paramNames.Count == 0) continue;
 
             var values = new Dictionary<string, string?>();

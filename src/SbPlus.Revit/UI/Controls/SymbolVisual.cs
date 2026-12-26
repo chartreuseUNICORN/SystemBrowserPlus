@@ -1,9 +1,12 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Symbols;
+using SbPlus.Revit.App;
+using Image = System.Windows.Controls.Image;
 using Brush = System.Windows.Media.Brush;
 
 namespace SbPlus.Revit.UI.Controls;
@@ -48,6 +51,18 @@ internal sealed class SymbolVisual : Canvas
         var transform = new TransformGroup();
         transform.Children.Add(new RotateTransform(90 * _placement.QuarterTurns));
         transform.Children.Add(new TranslateTransform(Width / 2, Height / 2));
+        foreach (var image in glyph.Images)
+        {
+            if ((image.File ?? _placement.TypeImage) is not { } file || LoadImage(file) is not { } source) continue;
+            Children.Add(new Image
+            {
+                Source = source,
+                Width = image.Width,
+                Height = image.Height,
+                RenderTransform = Shifted(image.X - image.Width / 2, image.Y - image.Height / 2, transform),
+            });
+        }
+
         foreach (var path in glyph.Paths)
         {
             Children.Add(new Path
@@ -62,12 +77,16 @@ internal sealed class SymbolVisual : Canvas
                     GlyphFill.Solid => stroke,
                     _ => null,
                 },
-                RenderTransform = transform,
+                RenderTransform = Shifted(path.X, path.Y, transform),
             });
         }
 
-        if (glyph.Text is not null)
-            AddText(glyph.Text, SymbolSvg.SymbolTextSize, 0, 0);
+        for (var i = 0; i < glyph.Texts.Count; i++)
+        {
+            var (x, y) = _placement.Rotated(glyph.Texts[i].X, glyph.Texts[i].Y);
+            AddText(_placement.Texts[i], glyph.Texts[i].Size, x, y);
+        }
+
         if (_placement.LabelWidth > 0)
         {
             var (x, y) = _placement.LabelOffset;
@@ -83,6 +102,36 @@ internal sealed class SymbolVisual : Canvas
     }
 
     private static readonly Brush HighlightBrush = Frozen(System.Windows.Media.Color.FromRgb(255, 255, 200));
+
+    private static System.Windows.Media.Transform Shifted(double x, double y, System.Windows.Media.Transform then)
+    {
+        if (x == 0 && y == 0) return then;
+        var group = new TransformGroup();
+        group.Children.Add(new TranslateTransform(x, y));
+        group.Children.Add(then);
+        return group;
+    }
+
+    private static BitmapImage? LoadImage(string file)
+    {
+        try
+        {
+            var image = new BitmapImage();
+            image.BeginInit();
+            // Load now and let go of the file, so it can be edited while the pane is open.
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+            image.UriSource = new Uri(file);
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or NotSupportedException or FormatException)
+        {
+            DebugLog.Write("SymbolVisual", $"Picture {file} not drawn: {ex.Message}");
+            return null;
+        }
+    }
 
     private void AddText(string text, double fontSize, double x, double y)
     {

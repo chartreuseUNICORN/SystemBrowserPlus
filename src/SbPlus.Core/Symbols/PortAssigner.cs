@@ -17,8 +17,8 @@ internal readonly record struct Attachment(double X, double Y, Side Side);
 /// </summary>
 internal static class PortAssigner
 {
-    /// <summary>Exhaustive search is ports^lines * 4; past this many lines each picks its own best.</summary>
-    private const int MaxExhaustiveLines = 5;
+    /// <summary>Exhaustive search tries ports^lines combinations; past this many, lines pick in turn.</summary>
+    private const double MaxCombinations = 5000;
 
     private const double ReusePenalty = 3;
     private const double WrongFlowPenalty = 2.5;
@@ -77,7 +77,7 @@ internal static class PortAssigner
                 }
             }
 
-            var (ports, total) = ends.Count <= MaxExhaustiveLines
+            var (ports, total) = Math.Pow(glyph.Ports.Count, ends.Count) <= MaxCombinations
                 ? Exhaustive(costs)
                 : Greedy(costs);
             if (total < best.Cost - 1e-9)
@@ -93,8 +93,9 @@ internal static class PortAssigner
         var current = new int[lines];
         var best = new int[lines];
         var bestCost = double.MaxValue;
+        var uses = new int[portCount];
 
-        void Search(int line, double cost, int usedMask)
+        void Search(int line, double cost)
         {
             if (cost >= bestCost - 1e-9) return;
             if (line == lines)
@@ -107,27 +108,33 @@ internal static class PortAssigner
             for (var p = 0; p < portCount; p++)
             {
                 current[line] = p;
-                var reuse = (usedMask & (1 << p)) != 0 ? ReusePenalty : 0;
-                Search(line + 1, cost + costs[line, p] + reuse, usedMask | (1 << p));
+                var reuse = uses[p] > 0 ? ReusePenalty : 0;
+                uses[p]++;
+                Search(line + 1, cost + costs[line, p] + reuse);
+                uses[p]--;
             }
         }
 
-        Search(0, 0, 0);
+        Search(0, 0);
         return (best, bestCost);
     }
 
     private static (int[] Ports, double Cost) Greedy(double[,] costs)
     {
         var ports = new int[costs.GetLength(0)];
+        var uses = new int[costs.GetLength(1)];
         double total = 0;
         for (var e = 0; e < ports.Length; e++)
         {
-            for (var p = 1; p < costs.GetLength(1); p++)
+            var best = double.MaxValue;
+            for (var p = 0; p < uses.Length; p++)
             {
-                if (costs[e, p] < costs[e, ports[e]] - 1e-9) ports[e] = p;
+                var cost = costs[e, p] + (uses[p] > 0 ? ReusePenalty : 0);
+                if (cost < best - 1e-9) (best, ports[e]) = (cost, p);
             }
 
-            total += costs[e, ports[e]];
+            uses[ports[e]]++;
+            total += best;
         }
 
         return (ports, total);

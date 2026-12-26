@@ -20,10 +20,22 @@ public enum GlyphFill
 /// One path of a symbol. <see cref="Data"/> uses only the M/L/A/Z commands that SVG and WPF's
 /// <c>Geometry.Parse</c> read identically, so the pane and the export share one definition.
 /// </summary>
-public readonly record struct GlyphPath(string Data, GlyphFill Fill = GlyphFill.None);
+/// <param name="X">Offset of the path, so symbols can be assembled without rewriting path data.</param>
+/// <param name="Y">Offset of the path, Y down.</param>
+public readonly record struct GlyphPath(string Data, GlyphFill Fill = GlyphFill.None, double X = 0, double Y = 0);
+
+/// <summary>
+/// Upright text centred on a point of the symbol. <see cref="Format"/> uses the label syntax:
+/// <c>{Parameter}</c> for a Revit parameter, <c>[Name]</c> for a node property.
+/// </summary>
+public readonly record struct GlyphText(string Format, double X = 0, double Y = 0, double Size = 10);
+
+/// <summary>A picture inside a symbol, centred on (X, Y).</summary>
+/// <param name="File">Full path of the picture, or null to use the component's Revit type image.</param>
+public readonly record struct GlyphImage(string? File, double Width, double Height, double X = 0, double Y = 0);
 
 /// <summary>A connection point, in the symbol's unrotated coordinates.</summary>
-public readonly record struct GlyphPort(double X, double Y, Side Side, PortFlow Flow = PortFlow.Any);
+public readonly record struct GlyphPort(double X, double Y, Side Side, PortFlow Flow = PortFlow.Any, string? Name = null);
 
 /// <summary>
 /// A symbol centred on (0, 0) with Y pointing DOWN (screen/SVG/WPF convention; MSAGL geometry
@@ -40,8 +52,13 @@ public sealed record SymbolGlyph
     /// <summary>Fixed connection points. Empty means lines share out the sides evenly.</summary>
     public IReadOnlyList<GlyphPort> Ports { get; init; } = [];
 
-    /// <summary>Letters drawn upright in the middle, whatever the rotation.</summary>
-    public string? Text { get; init; }
+    public IReadOnlyList<GlyphText> Texts { get; init; } = [];
+
+    public IReadOnlyList<GlyphImage> Images { get; init; } = [];
+
+    /// <summary>Named points that are not connections, used to line pieces up in <see cref="GlyphAssembly"/>.</summary>
+    public IReadOnlyDictionary<string, (double X, double Y)> Anchors { get; init; } =
+        new Dictionary<string, (double X, double Y)>();
 
     /// <summary>True for symbols that are part of the line and so take the line's colour.</summary>
     public bool IsLine { get; init; }

@@ -5,7 +5,7 @@ using SbPlus.Core.Settings;
 namespace SbPlus.Core.Symbols;
 
 /// <summary>How one component is drawn and connected, after all rules are applied.</summary>
-public readonly record struct ComponentStyle(SymbolKind Symbol, SnapMode Snap, double RunIn);
+public readonly record struct ComponentStyle(string Symbol, SnapMode Snap, double RunIn);
 
 /// <summary>
 /// Picks the symbol, snap mode and run-in for a node: user rules first, then an explicit
@@ -20,28 +20,33 @@ public static partial class SymbolResolver
     /// <summary><see cref="SysNode.Metadata"/> key: the Revit <c>PartType</c> name of a fitting or accessory.</summary>
     public const string PartTypeKey = "PartType";
 
-    public static ComponentStyle Resolve(SysNode node, DisciplineSettings settings)
+    /// <summary><see cref="SysNode.Metadata"/> key: path of a picture file holding the Revit type image.</summary>
+    public const string TypeImageKey = "TypeImageFile";
+
+    public static ComponentStyle Resolve(SysNode node, DisciplineSettings settings, SymbolCatalog? catalog = null)
     {
         ArgumentNullException.ThrowIfNull(node);
         ArgumentNullException.ThrowIfNull(settings);
+        catalog ??= SymbolCatalog.BuiltIn;
 
-        SymbolKind? symbol = null;
+        string? symbol = null;
         SnapMode? snap = null;
         double? runIn = null;
         foreach (var rule in settings.ComponentRules)
         {
             if (!Matches(rule, node)) continue;
-            symbol ??= rule.Symbol;
+            // A rule naming a symbol that no longer exists must not blank the component out.
+            if (rule.Symbol is not null && catalog.Contains(rule.Symbol)) symbol ??= rule.Symbol;
             snap ??= rule.Snap;
             runIn ??= rule.RunIn;
         }
 
         if (symbol is null && node.Category is not null
             && settings.CategoryOverrides.TryGetValue(node.Category, out var over) && over.Shape is not null)
-            symbol = SymbolKind.Plain;
+            symbol = nameof(SymbolKind.Plain);
 
         return new ComponentStyle(
-            symbol ?? BuiltIn(node),
+            symbol ?? BuiltIn(node).ToString(),
             snap ?? settings.Snap,
             SanitizeRunIn(runIn ?? settings.RunInLength));
     }

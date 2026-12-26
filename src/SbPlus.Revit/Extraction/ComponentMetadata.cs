@@ -1,5 +1,7 @@
+using System.IO;
 using Autodesk.Revit.DB;
 using SbPlus.Core.Symbols;
+using SbPlus.Revit.App;
 
 namespace SbPlus.Revit.Extraction;
 
@@ -19,6 +21,40 @@ internal static class ComponentMetadata
         var part = family.get_Parameter(BuiltInParameter.FAMILY_CONTENT_PART_TYPE)?.AsInteger();
         if (part is { } value && Enum.IsDefined(typeof(PartType), value) && (PartType)value != PartType.Undefined)
             metadata[SymbolResolver.PartTypeKey] = ((PartType)value).ToString();
+
+        if (TypeImageFile(element) is { } image)
+            metadata[SymbolResolver.TypeImageKey] = image;
         return metadata;
+    }
+
+    /// <summary>
+    /// Copies the type image to a temporary PNG, once per image version, because the picture is
+    /// drawn after extraction, when the model may no longer be read.
+    /// </summary>
+    private static string? TypeImageFile(Element element)
+    {
+        try
+        {
+            var doc = element.Document;
+            if (doc.GetElement(element.GetTypeId())?.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_IMAGE)?.AsElementId()
+                    is not { } id || doc.GetElement(id) is not ImageType image)
+                return null;
+
+            var folder = Path.Combine(Path.GetTempPath(), "SystemBrowserPlus", "type-images");
+            var path = Path.Combine(folder, $"{image.UniqueId}-{image.VersionGuid:N}.png");
+            if (File.Exists(path)) return path;
+
+            Directory.CreateDirectory(folder);
+            using var bitmap = image.GetImage();
+            if (bitmap is null) return null;
+            bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            return path;
+        }
+        catch (Exception ex)
+        {
+            // A missing picture must not stop the extraction.
+            DebugLog.Write("ComponentMetadata", $"Type image of {element.Id.Value} not read: {ex.Message}");
+            return null;
+        }
     }
 }
