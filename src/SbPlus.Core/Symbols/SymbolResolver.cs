@@ -23,6 +23,15 @@ public static partial class SymbolResolver
     /// <summary><see cref="SysNode.Metadata"/> key: path of a picture file holding the Revit type image.</summary>
     public const string TypeImageKey = "TypeImageFile";
 
+    /// <summary>
+    /// <see cref="SysNode.Metadata"/> key: <see cref="EdgeEndpoint.ConnectorId"/> of the larger end of
+    /// a transition, or of the end of a takeoff that sits on the duct.
+    /// </summary>
+    public const string WideConnectorKey = "WideConnector";
+
+    /// <summary>Whether a metadata key only serves the drawing and means nothing to the user.</summary>
+    public static bool IsInternal(string key) => key is TypeImageKey or WideConnectorKey;
+
     public static ComponentStyle Resolve(SysNode node, DisciplineSettings settings, SymbolCatalog? catalog = null)
     {
         ArgumentNullException.ThrowIfNull(node);
@@ -73,6 +82,23 @@ public static partial class SymbolResolver
 
     private static SymbolKind Fitting(SysNode node, string text)
     {
+        var fitting = AnyFitting(node, text);
+        if (!Has(node.Category ?? "", "Duct")) return fitting;
+        return fitting switch
+        {
+            SymbolKind.Elbow => SymbolKind.DuctElbow,
+            SymbolKind.Tee => SymbolKind.DuctTee,
+            SymbolKind.Cross => SymbolKind.DuctCross,
+            SymbolKind.Union => SymbolKind.DuctUnion,
+            SymbolKind.Cap => SymbolKind.DuctCap,
+            // A takeoff is a fitting of its own beside the dot that marks where the duct is tapped.
+            SymbolKind.Junction when node.Kind == NodeKind.InlineComponent => SymbolKind.Takeoff,
+            _ => fitting,
+        };
+    }
+
+    private static SymbolKind AnyFitting(SysNode node, string text)
+    {
         // Virtual tap junctions belong to the pipe/duct itself, not to a fitting.
         if (node.Metadata.ContainsKey("TapIndex")) return SymbolKind.Junction;
 
@@ -92,6 +118,8 @@ public static partial class SymbolResolver
             || part.StartsWith("Spud", StringComparison.Ordinal)))
             return SymbolKind.Junction;
 
+        if (Has(text, "takeoff", "take-off")) return SymbolKind.Junction;
+        if (Has(text, "endcap", "end cap")) return SymbolKind.Cap;
         if (Has(text, "elbow", "bend")) return SymbolKind.Elbow;
         if (Has(text, "transition", "reducer", "increaser")) return SymbolKind.Reducer;
         if (Has(text, "union", "coupling", "flange")) return SymbolKind.Union;
@@ -126,7 +154,7 @@ public static partial class SymbolResolver
     {
         if (Has(text, "fire", "smoke")) return SymbolKind.FireDamper;
         if (Has(text, "damper")) return SymbolKind.Damper;
-        if (Has(text, "vav", "terminal unit")) return SymbolKind.VavBox;
+        if (Has(text, "vav", "terminal unit", "terminalunit")) return SymbolKind.VavBox;
         if (Has(text, "coil")) return SymbolKind.Coil;
         return SymbolKind.Accessory;
     }
@@ -146,7 +174,7 @@ public static partial class SymbolResolver
         if (Has(text, "boiler")) return SymbolKind.Boiler;
         if (Has(text, "cooling tower", "coolingtower")) return SymbolKind.CoolingTower;
         if (Has(text, "exchanger")) return SymbolKind.HeatExchanger;
-        if (Has(text, "vav", "terminal unit")) return SymbolKind.VavBox;
+        if (Has(text, "vav", "terminal unit", "terminalunit")) return SymbolKind.VavBox;
         if (Has(text, "ahu", "air handl", "airhandl", "fan coil", "fancoil", "rooftop"))
             return SymbolKind.AirHandler;
         if (Has(text, "tank", "separator", "vessel")) return SymbolKind.Tank;

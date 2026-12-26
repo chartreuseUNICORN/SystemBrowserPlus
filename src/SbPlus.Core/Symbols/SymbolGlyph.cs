@@ -35,7 +35,11 @@ public readonly record struct GlyphText(string Format, double X = 0, double Y = 
 public readonly record struct GlyphImage(string? File, double Width, double Height, double X = 0, double Y = 0);
 
 /// <summary>A connection point, in the symbol's unrotated coordinates.</summary>
-public readonly record struct GlyphPort(double X, double Y, Side Side, PortFlow Flow = PortFlow.Any, string? Name = null);
+/// <param name="Wide">
+/// Which end of the fitting this is: true for the larger end of a transition or the duct side of
+/// a takeoff, false for the other end, null when the ends are alike.
+/// </param>
+public readonly record struct GlyphPort(double X, double Y, Side Side, PortFlow Flow = PortFlow.Any, string? Name = null, bool? Wide = null);
 
 /// <summary>
 /// A symbol centred on (0, 0) with Y pointing DOWN (screen/SVG/WPF convention; MSAGL geometry

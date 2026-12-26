@@ -58,6 +58,7 @@ public static class SymbolComposer
                 LineWidth = onCriticalPath ? 3 : glyph.IsLine ? 1 : 1.5,
                 ShowLabel = label.Visible && (userLabel || !glyph.HideDefaultLabel),
                 TypeImage = typeImage,
+                WideConnector = node.Metadata.GetValueOrDefault(SymbolResolver.WideConnectorKey) as int?,
             };
             placement.UpdateTexts(node, markMissing: false);
             msagl.UserData = placement;
