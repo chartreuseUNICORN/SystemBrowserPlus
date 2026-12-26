@@ -154,7 +154,7 @@ public static class GraphCompactor
         return null;
     }
 
-    private static bool IsCollapsible(SysNode node, string? rootNodeId, int degree) =>
+    internal static bool IsCollapsible(SysNode node, string? rootNodeId, int degree) =>
         node.Kind is NodeKind.Segment or NodeKind.InlineComponent
         && node.Role == NodeRole.None
         && degree == 2

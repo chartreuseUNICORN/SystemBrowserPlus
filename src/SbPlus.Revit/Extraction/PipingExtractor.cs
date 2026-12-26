@@ -114,6 +114,8 @@ public sealed class PipingExtractor : ISystemExtractor
                 {
                     ["TapIndex"] = i,
                     ["TapCount"] = tapResult.OrderedTaps.Count,
+                    ["TapT"] = tap.T,
+                    ["TapConnectorId"] = tap.TapConnector.Id,
                 });
             _state.AddEdge(prevNodeId, junctionId, EdgeKind.Modeled);
 

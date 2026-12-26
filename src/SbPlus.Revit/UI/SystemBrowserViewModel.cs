@@ -1139,7 +1139,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         foreach (var (key, value) in node.Metadata)
         {
-            if (value is not null)
+            if (value is not null && key is not ("TapT" or "TapConnectorId"))
                 sb.Append($"\n{key}: {value}");
         }
 

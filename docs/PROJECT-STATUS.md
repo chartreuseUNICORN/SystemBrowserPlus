@@ -233,6 +233,14 @@ into edges. Task: either surface a UI hint that per-category node overrides don'
 extend the override resolver to apply matching overrides to compact edge styling instead. Done when: decided
 and, if implemented, covered by a test.
 
+### 18. Two-way editing: insert, then move/swap/remove inline components
+Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Decided 2026-12-26: moving, swapping and removing
+components follows insertion. Core mapping is in `src\SbPlus.Core\Editing\`: `RunResolver` (schematic edge → ordered
+physical run, parallel runs kept apart) and `RunPlacement` (drop point → pipe and offset, sliding to where the component
+fits). Junctions of tapped pipes now carry `TapT` and `TapConnectorId`. Next: a rolled-back trial insertion on CHWS 1 in
+live Revit, `DocumentChanged` refresh, then the Sync-layer handler that measures the run and edits the model.
+Done when: a valve dropped on a run appears in the model at that fraction of its length and the schematic redraws.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/
