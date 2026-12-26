@@ -26,17 +26,22 @@ Hydronic systems are drawn as risers: `docs/riser-layout.md` holds the rules the
 | Valve (check) | Bowtie with bar | One-way indicator |
 | Heat Exchanger / Coil | Rectangle with diagonal lines | Coil/HX symbol |
 | Air Handling Unit | Large rectangle | AHU box |
-| Air Terminal | Triangle | Diffuser/grille |
-| Damper | Bowtie (duct variant) | Duct accessory |
+| Air Terminal | Square with both diagonals (supply), one diagonal (return, exhaust) | SMACNA CAD Standard DS082, DS087 |
+| Volume damper | Piece of duct, dashed blade, handle, "VD" | SMACNA DS034 |
+| Motorized / backdraft damper | Dashed blade with boxed "M" / "BDD" | SMACNA DS033, DS032 |
+| Fire / smoke damper | Solid blade, solid / open triangle; both for combined | SMACNA DS046 to DS048 |
+| Terminal unit (VAV) | Box with "TU", tag beside it | SMACNA DS077 |
 | Panel / Panelboard | Rectangle with bus | Electrical panel |
 | Breaker | Rectangle notch | Circuit breaker |
 | Receptacle | Parallel lines | Electrical fixture |
 | Instrument | Circle with letters | Instrument bubble (e.g., "TI" for temp indicator) |
 | Junction (tee/wye) | Dot | Branch point, no label |
-| Duct elbow, tee, cross | Plain bend or crossing | No flange ticks (those are piping) |
-| Duct end cap | Flat plate across the line | |
-| Duct takeoff | Boot, wide on the main | |
-| Transition / reducer | Trapezoid | Wide end at the larger connection |
+| Duct elbow, tee, cross, union | Bare line | As Revit's families draw in coarse detail; a line across would read as a damper |
+| Duct end cap | Bracket: bar across the line, short legs beyond it | Revit families; not in SMACNA |
+| Duct takeoff | Boot with a 45 degree entry on the air side | SMACNA DS036; Revit draws a bare line |
+| Transition / reducer | Trapezoid | Revit families; wide end at the larger connection |
+
+SMACNA's CAD Standard (second edition) shows ducts in double line only, so its fittings are adapted here.
 
 Symbol glyphs live in `src/SbPlus.Core/Symbols/SymbolLibrary.cs` as path data shared by the WPF pane and SVG
 export; `SymbolResolver` maps components to them. To add a symbol, add a `SymbolKind` and its library entry.

@@ -152,8 +152,17 @@ public static partial class SymbolResolver
 
     private static SymbolKind DuctAccessory(string text)
     {
-        if (Has(text, "fire", "smoke")) return SymbolKind.FireDamper;
-        if (Has(text, "damper")) return SymbolKind.Damper;
+        if (Has(text, "detector")) return SymbolKind.Accessory;
+        if (Has(text, "smoke")) return Has(text, "fire") ? SymbolKind.FireSmokeDamper : SymbolKind.SmokeDamper;
+        if (Has(text, "fire")) return SymbolKind.FireDamper;
+        if (Has(text, "backdraft", "back draft", "back-draft")) return SymbolKind.BackdraftDamper;
+        if (Has(text, "damper"))
+        {
+            return Has(text, "motor", "control", "actuat") && !Has(text, "volume control")
+                ? SymbolKind.MotorizedDamper
+                : SymbolKind.Damper;
+        }
+
         if (Has(text, "vav", "terminal unit", "terminalunit")) return SymbolKind.VavBox;
         if (Has(text, "coil")) return SymbolKind.Coil;
         return SymbolKind.Accessory;
