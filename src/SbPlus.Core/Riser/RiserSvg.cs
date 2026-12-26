@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Msagl.Drawing;
 
 namespace SbPlus.Core.Riser;
@@ -9,6 +10,25 @@ public static class RiserSvg
 {
     public const string FloorColor = "#B4BCC4";
     public const string TextColor = "#404850";
+
+    /// <summary>
+    /// Puts the floor lines behind the pipes of a written SVG and widens the page to hold them; the
+    /// writer only counts nodes and edges. The rest of the drawing goes last, with the symbols.
+    /// </summary>
+    public static string InsertBehind(string svg, RiserDiagram diagram)
+    {
+        var group = svg.IndexOf("<g", StringComparison.Ordinal);
+        var end = group < 0 ? -1 : svg.IndexOf('>', group);
+        if (end < 0) return svg;
+
+        var box = diagram.Bounds;
+        const double margin = 6;
+        var head = svg[..group];
+        head = Regex.Replace(head, @"(?<= width="")[^""]*", (box.Width + 2 * margin).ToString("0.##", CultureInfo.InvariantCulture));
+        head = Regex.Replace(head, @"(?<= height="")[^""]*", (box.Height + 2 * margin).ToString("0.##", CultureInfo.InvariantCulture));
+        var open = FormattableString.Invariant($"<g transform=\"translate({margin - box.Left:0.##},{margin + box.Top:0.##})\">\n");
+        return head + open + Behind(diagram) + svg[(end + 1)..];
+    }
 
     /// <summary>Floor lines, which every pipe is drawn over.</summary>
     public static string Behind(RiserDiagram diagram)

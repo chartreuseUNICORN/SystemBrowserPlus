@@ -23,7 +23,8 @@ internal sealed class RiserLayout
     internal const double Step = 26;
     private const double Reach = 72;
     private const double Overshoot = 26;
-    private const double PipeGap = 16;
+    /// <summary>Between supply and return of one unit: a pump on one has to clear the other.</summary>
+    private const double PipeGap = 20;
 
     private readonly RiserSkeleton _skeleton;
     private readonly Func<string, Extent> _extent;
@@ -772,6 +773,8 @@ internal sealed class RiserLayout
                     var last = path.Conductors[^1];
                     _afterLoads.Add(() =>
                     {
+                        // Equipment of a loop that is drawn later is joined up directly at the end.
+                        if (!_layout.Positions.ContainsKey(path.End)) return;
                         var port = PortOf(last, path.End);
                         ConnectPoints(path, entry, [new Pt(riser, entry[^1].Y), new Pt(riser, port.Line), new Pt(port.At.X, port.Line), port.At]);
                     });

@@ -11,6 +11,7 @@ using SbPlus.Core.Inspection;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 using SbPlus.Core.Selection;
+using SbPlus.Core.Riser;
 using SbPlus.Core.Settings;
 using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
@@ -249,6 +250,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private ColorSchemeMode _selectedColorScheme = ColorSchemeMode.InheritFromRevit;
     [ObservableProperty] private LayoutDirection _selectedLayoutDirection = LayoutDirection.SugiyamaLeftToRight;
     [ObservableProperty] private bool _autoProcessLayout = true;
+    [ObservableProperty] private bool _riserLayout = true;
+    [ObservableProperty] private double _riserMinDrop = 3;
+    [ObservableProperty] private double _riserEqualLengthPercent = 10;
     [ObservableProperty] private bool _compactLayout;
     [ObservableProperty] private bool _useComponentSymbols = true;
     [ObservableProperty] private SnapMode _selectedSnapMode = SnapMode.ConnectionPoints;
@@ -578,7 +582,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         writer.Write();
         var svg = Encoding.UTF8.GetString(ms.ToArray());
 
-        var labels = new StringBuilder(SymbolSvg.Render(MsaglGraph!));
+        var riser = RiserDiagram.Of(MsaglGraph!);
+        if (riser is not null) svg = RiserSvg.InsertBehind(svg, riser);
+        var labels = new StringBuilder(riser is null ? "" : RiserSvg.InFront(riser));
+        labels.Append(SymbolSvg.Render(MsaglGraph!));
         foreach (var node in MsaglGraph!.Nodes)
         {
             if (SymbolPlacement.Of(node)?.Glyph is not null) continue;
@@ -701,6 +708,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 CategoryOverrides = overrides,
                 Layout = SelectedLayoutDirection,
                 AutoProcessLayout = AutoProcessLayout,
+                RiserLayout = RiserLayout,
+                RiserMinDrop = RiserMinDrop,
+                RiserEqualLengthPercent = RiserEqualLengthPercent,
                 CompactLayout = CompactLayout,
                 UseComponentSymbols = UseComponentSymbols,
                 Snap = SelectedSnapMode,
@@ -758,6 +768,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var ds = _userSettings.GetDiscipline(discipline);
         SelectedLayoutDirection = ds.Layout;
         AutoProcessLayout = ds.AutoProcessLayout;
+        RiserLayout = ds.RiserLayout;
+        RiserMinDrop = ds.RiserMinDrop;
+        RiserEqualLengthPercent = ds.RiserEqualLengthPercent;
         CompactLayout = ds.CompactLayout;
         UseComponentSymbols = ds.UseComponentSymbols;
         SelectedSnapMode = ds.Snap;
@@ -1046,6 +1059,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
                 var tempNode = node with { Metadata = updatedMeta };
                 var resolvedLabel = LabelResolver.Resolve(tempNode, config.Label);
+                if (dsSettings is not null && MsaglGraph is not null && RiserDiagram.Of(MsaglGraph) is not null)
+                    resolvedLabel = PipeData.Label(tempNode, resolvedLabel, dsSettings);
                 changedLabels[node.Id] = resolvedLabel;
                 if (MsaglGraph?.FindNode(node.Id) is { } drawn
                     && SymbolPlacement.Of(drawn)?.UpdateTexts(tempNode, markMissing: true) == true)
@@ -1160,7 +1175,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
 
         var ds = _userSettings?.GetDiscipline(_sourceGraph.Discipline);
-        _currentGraph = ds?.CompactLayout == true
+        // The riser drawing shows equipment, branches and valves; plain pipe and elbows are always folded.
+        var isRiser = LayoutSelector.Resolve(_sourceGraph, ds ?? new DisciplineSettings()) == LayoutDirection.Riser;
+        _currentGraph = isRiser || ds?.CompactLayout == true
             ? GraphCompactor.Compact(_sourceGraph)
             : _sourceGraph;
 
@@ -1207,7 +1224,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (node.Category is not null)
             sb.Append($" — {node.Category}");
 
-        foreach (var (key, value) in node.Metadata.Where(m => m.Key != SymbolResolver.TypeImageKey))
+        foreach (var (key, value) in node.Metadata
+                     .Where(m => m.Key != SymbolResolver.TypeImageKey && !PipeData.IsInternal(m.Key)))
         {
             if (value is not null)
                 sb.Append($"\n{key}: {value}");

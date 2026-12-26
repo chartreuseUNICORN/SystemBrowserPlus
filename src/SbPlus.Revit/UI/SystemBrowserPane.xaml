@@ -122,6 +122,25 @@
                                   IsChecked="{Binding AutoProcessLayout}"
                                   Margin="0,4,0,4"
                                   Foreground="{DynamicResource SbTextForeground}" />
+                        <CheckBox Content="Riser layout"
+                                  IsChecked="{Binding RiserLayout}"
+                                  IsEnabled="{Binding AutoProcessLayout}"
+                                  Margin="0,0,0,4"
+                                  Foreground="{DynamicResource SbTextForeground}"
+                                  ToolTip="Draw hydronic systems by floor, with the plant at the bottom left and supply and return risers side by side. Needs component symbols. Switch off for the process loop layout." />
+                        <StackPanel Margin="20,0,0,4"
+                                    IsEnabled="{Binding RiserLayout}">
+                            <TextBlock Text="Show drops at equipment over (ft)"
+                                       Foreground="{DynamicResource SbTextForeground}" />
+                            <TextBox Text="{Binding RiserMinDrop}"
+                                     Margin="0,0,0,4"
+                                     ToolTip="Vertical pipe at equipment is drawn when it is longer than this" />
+                            <TextBlock Text="Equal header lengths within (%)"
+                                       Foreground="{DynamicResource SbTextForeground}" />
+                            <TextBox Text="{Binding RiserEqualLengthPercent}"
+                                     Margin="0,0,0,4"
+                                     ToolTip="Header branches this close in length are drawn as an even split" />
+                        </StackPanel>
                         <CheckBox Content="Compact layout"
                                   IsChecked="{Binding CompactLayout}"
                                   Margin="0,0,0,12"

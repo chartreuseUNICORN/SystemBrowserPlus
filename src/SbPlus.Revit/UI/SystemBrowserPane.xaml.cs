@@ -8,6 +8,7 @@ using Autodesk.Revit.UI;
 using Microsoft.Msagl.Drawing;
 using Microsoft.Msagl.WpfGraphControl;
 using SbPlus.Core.Inspection;
+using SbPlus.Core.Riser;
 using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
 using SbPlus.Revit.UI.Controls;
@@ -26,6 +27,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     private bool _initialLoadDone;
     private Dictionary<string, Microsoft.Msagl.Drawing.Color>? _defaultFills;
     private readonly Dictionary<string, SymbolVisual> _symbolVisuals = [];
+    private RiserOverlay? _riserOverlay;
     private Dictionary<string, Microsoft.Msagl.Core.Geometry.Point>? _nodeCenters;
     private Dictionary<(string Source, string Target), (Microsoft.Msagl.Drawing.Color Color, double LineWidth)>? _defaultEdgeStyles;
 
@@ -115,6 +117,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             DebugLog.Write("Pane", $"Panel state before: size={panelSize}, children={childCount}");
 
             GraphPanel.Children.Clear();
+            _riserOverlay = null;
             _viewer = new GraphViewer();
             _viewer.BindToPanel(GraphPanel);
 
@@ -123,6 +126,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                 DebugLog.Write("Pane", "Setting _viewer.Graph...");
                 PrepareSymbols(_viewer, graph);
                 _viewer.Graph = graph;
+                if (RiserDiagram.Of(graph) is { } riser && GraphCanvas() is { } canvas)
+                    _riserOverlay = RiserOverlay.AddTo(canvas, riser);
                 _defaultFills = graph.Nodes.ToDictionary(
                     n => n.Id, n => n.Attr.FillColor);
                 // Indexer, not ToDictionary: parallel edges share an endpoint pair, and the
@@ -179,6 +184,13 @@ public partial class SystemBrowserPane : IDockablePaneProvider
 
         try
         {
+            if (RiserDiagram.Of(graph) is not null)
+            {
+                // Position carries meaning on a riser drawing, so the component goes back.
+                Redraw(graph);
+                return;
+            }
+
             SchematicLayoutEngine.Reroute(graph);
             _nodeCenters = graph.Nodes.ToDictionary(n => n.Id, n => n.GeometryNode.Center);
             foreach (var visual in _symbolVisuals.Values)
@@ -271,10 +283,25 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         // per-node overload repositions but never repaints label text (the TextBlock field is
         // internal to MSAGL). Rebuilding via the same path OnMsaglGraphUpdated already uses is
         // the only way to make updated LabelText visible; save/restore Transform to keep pan/zoom.
-        var transform = _viewer.Transform;
+        Redraw(graph);
+    }
+
+    /// <summary>Draws the graph again from its layout, keeping pan, zoom and highlighting.</summary>
+    private void Redraw(Graph graph)
+    {
+        // Highlight colours sit on the graph itself; left on, they would be taken for its own.
+        UpdateNodeHighlighting(null);
+        UpdateEdgeHighlighting(null);
+
+        var transform = _viewer!.Transform;
         OnMsaglGraphUpdated(graph);
         _viewer!.Transform = transform;
+
+        UpdateNodeHighlighting(_viewModel?.HighlightedNodeIds);
+        UpdateEdgeHighlighting(_viewModel?.HighlightedEdgeKeys);
     }
+
+    private Canvas? GraphCanvas() => GraphPanel.Children.OfType<Canvas>().FirstOrDefault();
 
     private void OnInspectModeChanged(bool isInspect)
     {
@@ -366,6 +393,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         }
 
         InvalidateViewerObjects(o => o is Microsoft.Msagl.Drawing.Edge);
+        _riserOverlay?.InvalidateVisual();
     }
 
     /// <summary>Repaints every already-rendered viewer object whose drawing object matches.</summary>
@@ -384,16 +412,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     {
         if (_viewer?.Graph is null) return null;
 
-        Canvas? graphCanvas = null;
-        for (int i = 0; i < GraphPanel.Children.Count; i++)
-        {
-            if (GraphPanel.Children[i] is Canvas c)
-            {
-                graphCanvas = c;
-                break;
-            }
-        }
-        if (graphCanvas is null) return null;
+        if (GraphCanvas() is not { } graphCanvas) return null;
 
         var savedTransform = graphCanvas.RenderTransform;
         graphCanvas.RenderTransform = System.Windows.Media.Transform.Identity;

@@ -181,9 +181,17 @@ internal sealed class RiserSkeleton
         var from = start;
         for (var i = 0; i < edges.Count; i++)
         {
+            // Part of a pipe with branches cut into it: it has no node, and lies at the junction.
+            var atJunction = edges[i].Metadata.ContainsKey(PipeData.Length)
+                ? new Piece(NodeKind.Segment, edges[i].Metadata)
+                : (Piece?)null;
+            var isFirst = _nodes[from].Kind == NodeKind.Junction;
+            if (isFirst && atJunction is { } first) yield return first;
+
             var folded = edges[i].InlineComponents.OrderBy(c => c.T);
             foreach (var c in edges[i].SourceId == from ? folded : folded.Reverse())
                 yield return new Piece(c.Kind, c.Metadata);
+            if (!isFirst && atJunction is { } last) yield return last;
             if (i < inner.Count)
             {
                 yield return new Piece(_nodes[inner[i]].Kind, _nodes[inner[i]].Metadata);

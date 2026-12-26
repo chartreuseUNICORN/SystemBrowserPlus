@@ -2,6 +2,7 @@ using Microsoft.Msagl.Core.Geometry;
 using Microsoft.Msagl.Core.Geometry.Curves;
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Layout;
+using SbPlus.Core.Model;
 using SbPlus.Core.Riser;
 using SbPlus.Core.Settings;
 using Xunit;
@@ -54,6 +55,78 @@ public class RiserLayoutTests
     /// <summary>Two lines on top of each other would show a connection the model does not have.</summary>
     [Theory, MemberData(nameof(Systems))]
     public void NoTwoLines_ShareAStretch(string system) => Assert.Null(FirstOverlap(Get(system).Draw()));
+
+    [Theory, MemberData(nameof(Systems))]
+    public void PipeSizes_StayClearOfComponents(string system)
+    {
+        var graph = Get(system).Draw();
+        Assert.NotEmpty(RiserDiagram.Of(graph)!.Texts);
+        foreach (var text in RiserDiagram.Of(graph)!.Texts)
+            Assert.All(graph.Nodes, n => Assert.False(n.GeometryNode.BoundingBox.Contains(text.Center), $"{text.Text} on {n.Id}"));
+    }
+
+    /// <summary>One checked system, a loose end and a separate piece: all of them happen in real models.</summary>
+    [Fact]
+    public void IncompleteSystems_StillDraw()
+    {
+        var graph = new Plant().Chiller("CH-1").Load("AHU-1", 1).Load("AHU-2", 2).Load("AHU-9", 2).Tee("s", "loose", "x", "y")
+            .Supply("CH-1 s AHU-1").Supply("s AHU-2").Supply("s loose").Supply("x y").Supply("y AHU-9").Draw();
+        Assert.Null(FirstOverlap(graph));
+        Assert.All(graph.Nodes, n => Assert.False(double.IsNaN(n.GeometryNode.Center.X + n.GeometryNode.Center.Y)));
+    }
+
+    /// <summary>Models are modelled wrongly too: whatever is connected to whatever, something is drawn.</summary>
+    [Fact]
+    public void AnyConnections_DrawWithoutFailing()
+    {
+        for (var seed = 0; seed < 400; seed++)
+        {
+            var random = new Random(seed);
+            var plant = new Plant().Chiller("CH-1").Load("L0", 1);
+            var ids = new List<string> { "CH-1", "L0" };
+            for (var i = 1; i < 3 + random.Next(16); i++)
+            {
+                var id = $"n{i}";
+                _ = random.Next(8) switch
+                {
+                    0 => plant.Chiller(id),
+                    1 => plant.Pump(id),
+                    2 => plant.Valve(id),
+                    3 or 4 => plant.Load(id, random.Next(1, 5), random.Next(3) == 0 ? NodeRole.HeatTransfer : NodeRole.Load),
+                    _ => plant.Tee(id),
+                };
+                ids.Add(id);
+            }
+
+            var lines = new HashSet<(int, int)>();
+            for (var i = 0; i < ids.Count * 3 / 2; i++)
+            {
+                int a = random.Next(ids.Count), b = random.Next(ids.Count);
+                if (a == b || !lines.Add((Math.Min(a, b), Math.Max(a, b)))) continue;
+                _ = random.Next(2) == 0 ? plant.Supply($"{ids[a]} {ids[b]}") : plant.Return($"{ids[a]} {ids[b]}");
+            }
+
+            if (lines.Count == 0) continue;
+            var problem = Record.Exception(() =>
+            {
+                var graph = plant.Draw();
+                Assert.All(graph.Nodes, n => Assert.True(double.IsFinite(n.GeometryNode.Center.X + n.GeometryNode.Center.Y)));
+                Assert.All(graph.Edges, e => Assert.NotNull(e.GeometryEdge.Curve));
+            });
+            Assert.True(problem is null, $"seed {seed}: {problem}");
+        }
+    }
+
+    [Fact]
+    public void LargeSystem_IsLaidOutQuickly()
+    {
+        var plant = new Plant().Chiller("CH-1").Tee("s0", "r0").Supply("CH-1 s0").Return("r0 CH-1");
+        for (var i = 1; i <= 200; i++)
+            plant.Load($"L{i}", 1 + i / 10).Tee($"s{i}", $"r{i}").Supply($"s{i - 1} s{i} L{i}").Return($"L{i} r{i} r{i - 1}");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        plant.Draw();
+        Assert.InRange(clock.Elapsed.TotalSeconds, 0, 10);
+    }
 
     private static string? FirstOverlap(Graph graph)
     {

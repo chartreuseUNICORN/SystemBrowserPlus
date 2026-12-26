@@ -33,6 +33,8 @@ public sealed class RiserDiagram
     /// <summary>Header branches count as equal in length within this fraction.</summary>
     public double EqualLengthTolerance { get; init; } = 0.1;
 
+    /// <summary>The whole drawing, floor names included.</summary>
+    public Rectangle Bounds { get; internal set; }
     public IReadOnlyList<FloorLine> Floors { get; internal set; } = [];
     public IReadOnlyList<LineText> Texts { get; internal set; } = [];
     public IReadOnlyList<Crossing> Crossings { get; internal set; } = [];

@@ -1,4 +1,5 @@
 using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
 
 namespace SbPlus.Core.Layout;
 
@@ -269,13 +270,16 @@ public static class GraphCompactor
 
             foreach (var (key, value) in edge.Metadata)
             {
-                if (key is CompactKey or ParallelRunsKey or EdgeFlow.Key)
+                if (key is CompactKey or ParallelRunsKey or EdgeFlow.Key or PipeData.Length or PipeData.Rise)
                 {
                     continue;
                 }
 
                 metadata[key] = value;
             }
+
+            PipeData.AddPiece(metadata, edge.Metadata.Where(m => m.Key is PipeData.Length or PipeData.Rise)
+                .ToDictionary(m => m.Key, m => m.Value));
 
             if (IsTrue(edge.Metadata)) closing = true;
         }

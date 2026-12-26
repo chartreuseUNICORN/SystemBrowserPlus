@@ -6,8 +6,8 @@ public sealed record DisciplineSettings
     public Dictionary<string, CategorySymbolConfig> CategoryOverrides { get; init; } = new();
 
     /// <summary>
-    /// When true and the graph is hydronic, the layout adapter picks
-    /// <see cref="LayoutDirection.ProcessLoop"/> automatically.
+    /// When true and the graph is hydronic, the layout adapter picks the riser drawing or
+    /// <see cref="LayoutDirection.ProcessLoop"/> automatically (see <see cref="RiserLayout"/>).
     /// </summary>
     public bool AutoProcessLayout { get; init; } = true;
 
@@ -23,6 +23,15 @@ public sealed record DisciplineSettings
     /// <see cref="LayoutDirection.ProcessLoop"/>.
     /// </summary>
     public bool RiserLayout { get; init; } = true;
+
+    /// <summary>Riser drawing: a vertical run at equipment is drawn once it is longer than this, in feet.</summary>
+    public double RiserMinDrop { get; init; } = 3;
+
+    /// <summary>
+    /// Riser drawing: header branches whose lengths differ by no more than this percentage are
+    /// drawn as an even split.
+    /// </summary>
+    public double RiserEqualLengthPercent { get; init; } = 10;
 
     /// <summary>
     /// When true, components are drawn as schematic symbols and lines are routed to their

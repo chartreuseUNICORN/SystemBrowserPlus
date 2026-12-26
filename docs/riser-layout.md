@@ -1,0 +1,53 @@
+# Riser layout
+
+How hydronic systems are drawn. Approved by the user from drawn examples.
+Code: `src/SbPlus.Core/Riser/`. Tests: `tests/SbPlus.Core.Tests/Riser/`.
+
+## Rules
+
+**Where things go**
+- The plant is at the bottom left: sources stacked, pumps stacked to their right. It stays there even when it is
+  really on the roof; its label then names its level.
+- Supply and return risers stand side by side, supply on the left. Loads go right from the risers, on their own level.
+- Several loads of one loop on a level get a row each. All rows are the same height.
+- A loop fed by another loop starts at the equipment that links them, on that equipment's real level, and grows to
+  the right on the same floor lines. Loops that need the same floors stand side by side.
+
+**Headers are drawn as installed**
+- Branches leave a header in the order they are connected, and pipe enters and leaves it at the end it does in the
+  model. So direct return and reverse return look different, and reverse return on a riser shows as a third pipe.
+- A header is drawn as an even split only when its branch lengths match within 10 % (`RiserEqualLengthPercent`).
+
+**Which turns are kept**
+- Kept: risers between floors, and vertical pipe at equipment longer than 3 ft (`RiserMinDrop`).
+- Straightened: sideways offsets, and jogs partway along mains and branches. Drops inside the plant are left out.
+
+**Lines and text**
+- Supply and return use their own Revit system colours, both solid. Dashed only ever means "no modelled pipe".
+- Where lines cross without joining, the vertical one is broken. A dot is a real joint.
+- Mains are heavy up to the last branch; a line to a single unit is light.
+- Labels: tag, then flow. Pipe size is printed once on the supply unless the return differs.
+
+## How it works
+
+1. The graph is always compacted first (`GraphCompactor`), whatever the "Compact layout" setting says.
+2. `RiserSkeleton` drops dead ends, joins edges into conductors, splits them into supply and return nets, and finds
+   the circuits and the equipment that links them.
+3. `RiserLayout` gives every load a row, places each circuit from left to right and routes its headers and risers.
+4. `RiserEngine` writes the result as MSAGL geometry and adds floor lines, crossings and sizes to `RiserDiagram`,
+   which travels as the drawing graph's `UserData`. `RiserOverlay` (pane) and `RiserSvg` (export) draw those.
+
+`LayoutSelector` picks it when the graph is hydronic, has a load and a source or pump, and "Auto process layout",
+"Riser layout" and "Draw components as symbols" are all on. Otherwise the process loop layout is used as before.
+
+## What it needs from the model
+
+Recorded by the piping extractor under the keys in `PipeData`: supply or return per edge; length, rise, height and
+size per pipe; level, connection height and flow per piece of equipment. Every one may be missing. Without
+levels all loads share one unnamed floor; without lengths no header counts as equal and no drop is drawn.
+
+## Limits
+
+- A dragged component goes back to its place, because position has a meaning here.
+- Systems that are neither classified as hydronic supply or return, nor named "supply" or "return", count as supply.
+- Pipework in linked models is not read.

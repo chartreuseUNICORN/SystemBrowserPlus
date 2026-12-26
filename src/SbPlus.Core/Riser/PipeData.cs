@@ -31,6 +31,21 @@ public static class PipeData
     /// <summary>Keys that only serve the layout, so tooltips leave them out.</summary>
     public static bool IsInternal(string key) => key is Z or Length or Rise or LevelElevation;
 
+    /// <summary>
+    /// Adds one stretch of pipe to the metadata of an edge that stands for several. Lengths and
+    /// rises add up; the rest keeps the first value.
+    /// </summary>
+    public static void AddPiece(Dictionary<string, object?> metadata, IReadOnlyDictionary<string, object?> piece)
+    {
+        foreach (var (key, value) in piece)
+        {
+            if (key is Length or Rise)
+                metadata[key] = (Number(metadata, key) ?? 0) + (Number(piece, key) ?? 0);
+            else
+                metadata.TryAdd(key, value);
+        }
+    }
+
     internal static double? Number(IReadOnlyDictionary<string, object?> metadata, string key) =>
         metadata.GetValueOrDefault(key) switch
         {

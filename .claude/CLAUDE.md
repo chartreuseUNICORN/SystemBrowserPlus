@@ -50,6 +50,9 @@ Per-discipline setting `DisciplineSettings.CompactLayout` (default off, settings
 **Phase 11 — Flow arrows** (complete, pending Revit integration test)
 Edge orientation is a layout concern and never means flow. Real direction lives in `SysEdge.Metadata["FlowReversed"]`, read and written only through `EdgeFlow` (absent = unknown, never assume forward). Sources: `FlowReader` (Revit connector directions), then `FlowInference` (continuity, never guesses). One arrowhead per run at the downstream end; no arrow when unknown. Live checklist: `docs\PROJECT-STATUS.md` item 8. 226 unit tests pass.
 
+**Riser layout** (complete, pending Revit integration test)
+Default drawing for hydronic systems, by floor: plant bottom left, supply and return risers side by side, headers in their installed order, fed loops growing right from the linking equipment. `src/SbPlus.Core/Riser/`; rules and design in `docs/riser-layout.md`, which wins over the general style guide. `LayoutDirection.Riser` is picked by `LayoutSelector` when `AutoProcessLayout`, `RiserLayout` and `UseComponentSymbols` are on; `RiserLayout = false` restores ProcessLoop. The view model always compacts the graph for it. Extractor facts use the keys in `PipeData`. Floor lines, crossings and sizes live in `RiserDiagram` (`graph.UserData`), drawn by `RiserOverlay` and `RiserSvg`. Live checklist: `docs\PROJECT-STATUS.md` item 23.
+
 ## Current Objectives (as of 2026-09-07)
 
 1. **Finish the Compact layout live checklist.** Live-confirmed render; remaining item-15 bullets (selection-sync, critical path, rvtharness COMPACT SUMMARY) still to confirm on `feat/compact-layout` (209 tests). See `docs\PROJECT-STATUS.md` item 15.

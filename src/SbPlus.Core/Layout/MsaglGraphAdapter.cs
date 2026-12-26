@@ -37,7 +37,12 @@ public static class MsaglGraphAdapter
 
         var effective = LayoutSelector.Resolve(systemGraph, ds);
         if (effective == LayoutDirection.Riser)
-            graph.UserData = new RiserDiagram { Graph = systemGraph };
+            graph.UserData = new RiserDiagram
+            {
+                Graph = systemGraph,
+                MinDrop = ds.RiserMinDrop,
+                EqualLengthTolerance = ds.RiserEqualLengthPercent / 100,
+            };
 
         foreach (var node in systemGraph.Nodes)
         {

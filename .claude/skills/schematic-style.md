@@ -4,6 +4,8 @@ description: "Visual language for schematics: line styles, symbols, labels, colo
 
 # Schematic Style Guide
 
+Hydronic systems are drawn as risers: `docs/riser-layout.md` holds the rules the user approved and wins over this page.
+
 ## Edge Styles
 
 | Style | Meaning |

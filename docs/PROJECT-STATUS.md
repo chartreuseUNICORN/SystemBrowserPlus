@@ -165,7 +165,10 @@ Add expected-graph JSON for CHWS 1, CHWR 4 and their merge to `tests\fixtures\` 
 `Extract_*.txt` GRAPH JSON sections; add a round-trip + `GraphMerger` test over them in
 `tests\SbPlus.Core.Tests\`. Follow `.claude\skills\test-fixtures.md`. Done when: fixtures exist and tests use them.
 
-### 11. P&ID-fidelity layout (next phase, design only for now)
+### 11. P&ID-fidelity layout
+**Built as the riser layout** (rules and design: `docs\riser-layout.md`; live check: item 23). It replaces the ladder
+rules below: the user chose risers by floor over left-to-right rails. Kept for the viewer findings.
+
 When Sugiyama+constraints is judged insufficient: Core computes node coordinates itself (bus + branches),
 sizes nodes from label metrics, sets `GeometryNode.BoundaryCurve`/`Center`, routes edges with
 `LayoutHelpers.RouteAndLabelEdges`, and the pane sets `GraphViewer.NeedToCalculateLayout = false` before
@@ -250,6 +253,16 @@ routing took about 2.5 s for 385 lines on a Linux test machine. Code: `src\SbPlu
 folder with `ExampleValve.json`; a rule using it draws it after Apply; an edited file shows after the next Apply; a
 broken file is named in red in the flyout; a symbol with `"typeImage": true` shows the family's type image (check
 the picture's quality and background); a `{Mark}` text slot follows a change of Mark in Revit. Done when: each bullet observed; failures become new items here.
+
+### 23. Riser layout live checklist (human, ~15 min)
+Built, compiled and unit-tested without Revit; not yet seen in the pane. On CHWS 1 + CHWR 4: plant bottom left, floors
+named and in order, supply riser left of return, headers in the order they are piped, equipment labels with flow in
+project units, sizes on supply lines, breaks where lines cross. Then: selecting a pipe in Revit highlights its line and
+the crossing pieces on it; dragging a component puts it back; critical path still colours runs; PNG, SVG and To Sheet
+include floor lines and sizes; settings "Riser layout", drop height and equal length apply and persist, and switching
+it off gives the process loop layout as before. Check two readings of the model in particular: `RBS_CALCULATED_SIZE`
+text, and the level of equipment hung from the floor above. Rules: `docs\riser-layout.md`. Done when: each bullet
+observed; failures become new items here.
 
 ## Recently completed
 

@@ -1,4 +1,5 @@
 using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
 using SbPlus.Revit.App;
 
 namespace SbPlus.Revit.Extraction;
@@ -19,6 +20,11 @@ internal sealed class TraversalState
     /// <summary>(split element, neighbour) → the junction of the split element that neighbour joins.</summary>
     private readonly Dictionary<(long ElementId, long NeighborId), string> _ports = [];
 
+    /// <summary>(split element, neighbour at its end) → facts about the piece of it in between.</summary>
+    private readonly Dictionary<(long ElementId, long NeighborId), Dictionary<string, object?>> _pieces = [];
+
+    private readonly Dictionary<string, long> _elementOf = new(StringComparer.Ordinal);
+
     private readonly IReadOnlyDictionary<long, NodeRole>? _roles;
     private readonly string _logTag;
 
@@ -28,6 +34,9 @@ internal sealed class TraversalState
         _roles = roles;
         _logTag = logTag;
     }
+
+    /// <summary>Stamped on every edge as <see cref="PipeData.Side"/> when the system has one.</summary>
+    public string? Side { get; init; }
 
     public int ClosingEdgeCount { get; private set; }
 
@@ -48,6 +57,7 @@ internal sealed class TraversalState
         else
             _builder.AddNode(nodeId, elementId, kind, name, category, metadata);
 
+        _elementOf[nodeId] = elementId;
         if (!_nodeIndex.ContainsKey(elementId))
             _nodeIndex[elementId] = nodeId;
     }
@@ -61,12 +71,20 @@ internal sealed class TraversalState
     public string? FindPort(long elementId, long neighborElementId) =>
         _ports.GetValueOrDefault((elementId, neighborElementId));
 
+    /// <summary>
+    /// Records the end piece of a split pipe. A split pipe has no node of its own, so its length
+    /// and size go on the edges between its junctions and neighbours.
+    /// </summary>
+    public void RegisterPiece(long elementId, long neighborElementId, Dictionary<string, object?> facts) =>
+        _pieces[(elementId, neighborElementId)] = facts;
+
     /// <summary>Adds a tree edge unless the same undirected pair is already present.</summary>
-    public void AddEdge(string sourceNodeId, string targetNodeId, EdgeKind kind, FlowSense flow = FlowSense.Unknown)
+    public void AddEdge(string sourceNodeId, string targetNodeId, EdgeKind kind, FlowSense flow = FlowSense.Unknown,
+        Dictionary<string, object?>? piece = null)
     {
         if (!_edges.TryAdd(sourceNodeId, targetNodeId))
             return;
-        var metadata = new Dictionary<string, object?>();
+        var metadata = PipeMetadata(sourceNodeId, targetNodeId, piece);
         EdgeFlow.Write(metadata, flow);
         _builder.AddEdge(sourceNodeId, targetNodeId, kind, null, metadata);
     }
@@ -87,10 +105,25 @@ internal sealed class TraversalState
         if (!_edges.TryAdd(sourceNodeId, targetNodeId))
             return;
 
-        var metadata = new Dictionary<string, object?> { ["Closing"] = true };
+        var metadata = PipeMetadata(sourceNodeId, targetNodeId, null);
+        metadata["Closing"] = true;
         EdgeFlow.Write(metadata, flow);
         _builder.AddEdge(sourceNodeId, targetNodeId, EdgeKind.Modeled, null, metadata);
         ClosingEdgeCount++;
         DebugLog.Write(_logTag, $"Closing edge: {sourceNodeId} <-> {targetNodeId}");
+    }
+
+    private Dictionary<string, object?> PipeMetadata(string sourceNodeId, string targetNodeId, Dictionary<string, object?>? piece)
+    {
+        var metadata = new Dictionary<string, object?>();
+        if (Side is not null) metadata[PipeData.Side] = Side;
+        if (piece is not null) PipeData.AddPiece(metadata, piece);
+        else if (_elementOf.TryGetValue(sourceNodeId, out var source) && _elementOf.TryGetValue(targetNodeId, out var target))
+        {
+            if (_pieces.TryGetValue((source, target), out var atSource)) PipeData.AddPiece(metadata, atSource);
+            if (_pieces.TryGetValue((target, source), out var atTarget)) PipeData.AddPiece(metadata, atTarget);
+        }
+
+        return metadata;
     }
 }

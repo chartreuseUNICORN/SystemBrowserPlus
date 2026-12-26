@@ -9,6 +9,7 @@ namespace SbPlus.Revit.Extraction;
 public sealed class PipingExtractor : ISystemExtractor
 {
     private TraversalState _state = null!;
+    private long _systemId;
 
     public SystemGraph Extract(MEPSystem system, Document doc, IReadOnlyDictionary<long, NodeRole>? roles = null)
     {
@@ -17,7 +18,11 @@ public sealed class PipingExtractor : ISystemExtractor
         if (system is PipingSystem pipingSystem)
             builder.AddClassification(pipingSystem.SystemType.ToString());
 
-        _state = new TraversalState(builder, roles, "PipingExtractor");
+        _systemId = system.Id.Value;
+        _state = new TraversalState(builder, roles, "PipingExtractor")
+        {
+            Side = system is PipingSystem piping ? PipeFacts.SideOf(piping) : null,
+        };
 
         var allElements = CollectAllSystemElements(system);
         DebugLog.Write("PipingExtractor", $"System '{system.Name}' (Id:{system.Id.Value}): {allElements.Count} elements");
@@ -134,13 +139,22 @@ public sealed class PipingExtractor : ISystemExtractor
                 _state.RegisterPort(elemId, tapped.Id.Value, junctionIds[i]);
         }
 
+        Dictionary<string, object?>? Piece(double from, double to) =>
+            element is MEPCurve pipe ? PipeFacts.OfPipe(pipe, to - from) : null;
+
         var downNeighbor = TapParameterizer.FindConnectedNeighbor(tapResult.DownstreamEnd, elemId);
         if (downNeighbor != null)
+        {
             _state.RegisterPort(elemId, downNeighbor.Id.Value, junctionIds[^1]);
+            if (Piece(taps[^1].T, 1) is { } piece) _state.RegisterPiece(elemId, downNeighbor.Id.Value, piece);
+        }
 
         var upNeighbor = TapParameterizer.FindConnectedNeighbor(tapResult.UpstreamEnd, elemId);
         if (upNeighbor != null)
+        {
             _state.RegisterPort(elemId, upNeighbor.Id.Value, junctionIds[0]);
+            if (Piece(0, taps[0].T) is { } piece) _state.RegisterPiece(elemId, upNeighbor.Id.Value, piece);
+        }
 
         var arrival = Math.Max(0, Array.IndexOf(junctionIds, _state.FindPort(elemId, parentElementId)));
         _state.AddEdge(parentNodeId, junctionIds[arrival], EdgeKind.Modeled, arrivalFlow);
@@ -149,10 +163,11 @@ public sealed class PipingExtractor : ISystemExtractor
         // them, so their flow is left to FlowInference.
         for (int i = 1; i < junctionIds.Length; i++)
         {
+            var piece = Piece(taps[i - 1].T, taps[i].T);
             if (i <= arrival)
-                _state.AddEdge(junctionIds[i], junctionIds[i - 1], EdgeKind.Modeled);
+                _state.AddEdge(junctionIds[i], junctionIds[i - 1], EdgeKind.Modeled, piece: piece);
             else
-                _state.AddEdge(junctionIds[i - 1], junctionIds[i], EdgeKind.Modeled);
+                _state.AddEdge(junctionIds[i - 1], junctionIds[i], EdgeKind.Modeled, piece: piece);
         }
 
         for (int i = 0; i < taps.Count; i++)
@@ -532,7 +547,7 @@ public sealed class PipingExtractor : ISystemExtractor
         return type?.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK)?.AsString();
     }
 
-    private static Dictionary<string, object?>? BuildMetadata(Element element, NodeKind kind)
+    private Dictionary<string, object?>? BuildMetadata(Element element, NodeKind kind)
     {
         Dictionary<string, object?>? meta = null;
 
@@ -553,6 +568,16 @@ public sealed class PipingExtractor : ISystemExtractor
                 meta ??= new();
                 meta["TypeMark"] = typeMark;
             }
+        }
+
+        if (element is MEPCurve pipe)
+        {
+            meta ??= new();
+            foreach (var (key, value) in PipeFacts.OfPipe(pipe)) meta[key] = value;
+        }
+        else if (kind == NodeKind.Equipment && element is FamilyInstance equipment)
+        {
+            PipeFacts.AddEquipment(meta ??= new(), equipment, _systemId);
         }
 
         return ComponentMetadata.AddTo(meta, element);
