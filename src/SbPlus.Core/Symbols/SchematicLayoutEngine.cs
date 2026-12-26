@@ -211,6 +211,8 @@ public static class SchematicLayoutEngine
             if (placement is not null && glyph is not null)
             {
                 placement.QuarterTurns = turns;
+                if (SymbolLibrary.TakeoffForms(glyph) is var (upper, lower))
+                    placement.Glyph = SlopesDown(node, lines, incident, placement) ? lower : upper;
                 placement.LabelSide = FreeSide(ends, horizontal);
                 node.GeometryNode.BoundaryCurve =
                     CurveFactory.CreateRectangle(placement.DrawnWidth, placement.DrawnHeight, center);
@@ -242,6 +244,30 @@ public static class SchematicLayoutEngine
     /// <summary>Id of the connector this end of the line joins, when the model says.</summary>
     private static int? ConnectorAt(Edge edge, bool atSource) =>
         edge.UserData is SysEdge line ? (atSource ? line.SourceEnd : line.TargetEnd)?.ConnectorId : null;
+
+    /// <summary>
+    /// Whether a takeoff's sloped side must be the lower one of the unturned symbol. The slope eases
+    /// the air round the corner, so it lies towards where the main's air comes from, or towards
+    /// where it goes when the branch feeds the main. False when the model does not say.
+    /// </summary>
+    private static bool SlopesDown(
+        Node takeoff, List<LineEnd> lines, List<(Edge Edge, bool AtSource)> incident, SymbolPlacement placement)
+    {
+        var onMain = lines.FindIndex(l => l.Wide == true);
+        if (onMain < 0 || lines[onMain].FlowsIn is not { } mainFeedsBranch) return false;
+
+        var (branch, atSource) = incident[onMain];
+        var tap = atSource ? branch.TargetNode : branch.SourceNode;
+        var other = tap.OutEdges.Select(e => (Edge: e, AtSource: true)).Concat(tap.InEdges.Select(e => (Edge: e, AtSource: false)))
+            .Where(e => e.Edge != branch && FlowsInto(e.Edge, e.AtSource) == mainFeedsBranch)
+            .Select(e => e.AtSource ? e.Edge.TargetNode : e.Edge.SourceNode)
+            .FirstOrDefault(n => n != takeoff);
+        if (other is null) return false;
+
+        var along = other.GeometryNode.Center - tap.GeometryNode.Center;
+        var (x, y) = placement.Rotated(0, 1);
+        return x * along.X - y * along.Y > 1e-6;
+    }
 
     private static Side FreeSide(Attachment[] ends, bool horizontal)
     {

@@ -261,6 +261,49 @@ public class SchematicLayoutEngineTests
         Assert.True(x * neighbour.X - y * neighbour.Y > 0);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Takeoff_SlopesTowardsTheAirOfTheMain(bool returnAir)
+    {
+        SysNode Duct(string id) => Node(id, NodeKind.Segment, "Ducts", "Duct");
+        var tap = Node("tap", NodeKind.Junction, "Ducts", "Duct") with
+        {
+            Metadata = new Dictionary<string, object?> { ["TapIndex"] = 0 },
+        };
+        var takeoff = Node("f", NodeKind.InlineComponent, "Duct Fittings", "F") with
+        {
+            Metadata = new Dictionary<string, object?>
+            {
+                [SymbolResolver.PartTypeKey] = "TapAdjustable", [SymbolResolver.WideConnectorKey] = 1,
+            },
+        };
+        var system = new SystemGraph
+        {
+            SystemTypeName = "S", Discipline = Discipline.Duct, RootNodeId = "a",
+            Nodes = [Duct("a"), tap, Duct("b"), takeoff, Duct("c")],
+            Edges =
+            [
+                Edge("a", "tap", returnAir), Edge("tap", "b", returnAir),
+                Edge("tap", "f", returnAir) with { TargetEnd = new EdgeEndpoint { ConnectorId = 1 } },
+                Edge("f", "c", returnAir) with { SourceEnd = new EdgeEndpoint { ConnectorId = 2 } },
+            ],
+        };
+        var graph = Draw(system, TopDown);
+        // The main runs left to right with the branch below it.
+        void Place(string id, double x, double y) => graph.FindNode(id).GeometryNode.Center = new Point(x, y);
+        Place("a", 0, 0); Place("tap", 100, 0); Place("b", 200, 0); Place("f", 100, -100); Place("c", 100, -200);
+        SchematicLayoutEngine.Reroute(graph);
+
+        var placement = SymbolPlacement.Of(graph.FindNode("f"))!;
+        // The boot's far corner is the one at the end of the slope.
+        var tip = placement.Glyph!.Paths[0].Data.Split(' ');
+        var (x, y) = placement.Rotated(double.Parse(tip[1]), double.Parse(tip[2]));
+        Assert.True(y < 0, "the wide end faces the main");
+        // Air reaches a supply branch, and leaves a return branch, on the side of the air handler.
+        Assert.True(x < 0, "the slope lies towards the air handler");
+    }
+
     [Fact]
     public void SymbolsOff_LeavesTheGraphUntouched()
     {

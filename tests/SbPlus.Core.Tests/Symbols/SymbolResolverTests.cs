@@ -77,6 +77,18 @@ public class SymbolResolverTests
         Assert.Equal(expected, SymbolResolver.BuiltIn(node));
     }
 
+    [Theory]
+    [InlineData("Volume Damper", SymbolKind.Damper)]
+    [InlineData("Volume Control Damper", SymbolKind.Damper)]
+    [InlineData("Motorized Control Damper", SymbolKind.MotorizedDamper)]
+    [InlineData("Back Draft Damper", SymbolKind.BackdraftDamper)]
+    [InlineData("Fire Damper - Rectangular", SymbolKind.FireDamper)]
+    [InlineData("Smoke Damper", SymbolKind.SmokeDamper)]
+    [InlineData("Combination Fire Smoke Damper", SymbolKind.FireSmokeDamper)]
+    [InlineData("Smoke Detector - Duct", SymbolKind.Accessory)]
+    public void DuctAccessories_FollowTheFamilyName(string family, SymbolKind expected) =>
+        Assert.Equal(expected, SymbolResolver.BuiltIn(Node(NodeKind.Apparatus, "Duct Accessories", family)));
+
     [Fact]
     public void TapJunction_IsADot_EvenThoughItsCategoryIsPipes()
     {

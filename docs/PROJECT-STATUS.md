@@ -257,8 +257,9 @@ component re-snaps its lines when the mouse is released; selecting an element in
 click and critical path still work on symbols; PNG, SVG and To Sheet include them; settings flyout "Component
 Symbols" (on/off, snap mode, run-in, rules) applies and persists. Watch the pause on graphs near 400 lines:
 routing took about 2.5 s for 385 lines on a Linux test machine. Code: `src\SbPlus.Core\Symbols\`,
-`src\SbPlus.Revit\UI\Controls\SymbolVisual.cs`. On SA 1: end caps are flat plates, takeoffs are boots with
-the wide end on the main, transitions narrow towards the smaller duct, terminal units show "VAV". Then the user's own symbols (`docs\symbol-files.md`): "Open" creates the
+`src\SbPlus.Revit\UI\Controls\SymbolVisual.cs`. On SA 1: end caps are brackets, takeoffs are boots with
+the wide end on the main and the slope on the air side, transitions narrow towards the smaller duct, terminal units show
+"TU", supply diffusers are crossed squares (needs no shape set for Air Terminals). Then the user's own symbols (`docs\symbol-files.md`): "Open" creates the
 folder with `ExampleValve.json`; a rule using it draws it after Apply; an edited file shows after the next Apply; a
 broken file is named in red in the flyout; a symbol with `"typeImage": true` shows the family's type image (check
 the picture's quality and background); a `{Mark}` text slot follows a change of Mark in Revit. Done when: each bullet observed; failures become new items here.
