@@ -146,7 +146,7 @@ public static class SymbolLibrary
     /// An elbow whose neighbours lie straight ahead of each other. A schematic straightens the
     /// real run, so drawing the bend there would only add a jog; the end ticks still mark it.
     /// </summary>
-    private static readonly SymbolGlyph StraightElbow =
+    internal static readonly SymbolGlyph StraightElbow =
         Line(16, 10, Inline(8), "M -8 0 L 8 0 M -5 -4 L -5 4 M 5 -4 L 5 4");
 
     private static readonly SymbolGlyph StraightDuctElbow =
