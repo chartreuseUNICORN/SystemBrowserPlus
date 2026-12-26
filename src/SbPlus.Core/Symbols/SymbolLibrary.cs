@@ -102,9 +102,10 @@ public static class SymbolLibrary
             "M -18 -24 L -18 24 M 2 -24 L 2 24 M -18 24 L 2 -24",
             "M 14 0 A 13 13 0 1 1 40 0 A 13 13 0 1 1 14 0 Z",
             "M 20.5 -11.3 L 39 -5 M 20.5 11.3 L 39 5"),
-        [SymbolKind.VavBox] = Equipment(44, 28, "VAV", "M -18 10 L -10 -10"),
+        [SymbolKind.VavBox] = Equipment(32, 32, "TU"),
 
-        // Duct fittings leave out the flange ticks, which are a piping convention.
+        // Duct fittings follow the single-line drawing of Revit's own families, where elbows and
+        // unions are bare lines. A line across a duct would read as a damper.
         [SymbolKind.DuctElbow] = Line(16, 16,
             [new(-8, 0, Side.Left), new(0, 8, Side.Bottom)], "M -8 0 L -4 0 A 4 4 0 0 1 0 4 L 0 8"),
         [SymbolKind.DuctTee] = Line(16, 16,
@@ -112,29 +113,24 @@ public static class SymbolLibrary
         [SymbolKind.DuctCross] = Line(16, 16,
             [new(-8, 0, Side.Left), new(8, 0, Side.Right), new(0, 8, Side.Bottom), new(0, -8, Side.Top)],
             "M -8 0 L 8 0 M 0 -8 L 0 8"),
-        [SymbolKind.DuctUnion] = Line(16, 10, Inline(8), "M -8 0 L 8 0 M 0 -5 L 0 5"),
+        [SymbolKind.DuctUnion] = Line(16, 10, Inline(8), "M -8 0 L 8 0"),
         [SymbolKind.DuctCap] = new SymbolGlyph
         {
             Width = 8, Height = 14, IsLine = true, HideDefaultLabel = true,
-            Paths = [new("M -4 0 L 2 0"), new("M 2 -7 L 4 -7 L 4 7 L 2 7 Z", GlyphFill.Solid)],
+            Paths = [new("M -4 0 L -1 0 M 4 -7 L -1 -7 L -1 7 L 4 7")],
             Ports = [new(-4, 0, Side.Left)],
         },
-        [SymbolKind.Takeoff] = new SymbolGlyph
-        {
-            Width = 14, Height = 14, IsLine = true, HideDefaultLabel = true,
-            Paths = [new("M -7 -7 L -1 -3 L -1 3 L -7 7 Z", GlyphFill.Body), new("M -1 0 L 7 0")],
-            Ports = Tapered(7),
-        },
-        [SymbolKind.Damper] = Valve(18,
-            new GlyphPath("M -12 -9 L 12 -9 L 12 9 L -12 9 Z", GlyphFill.Body),
-            new GlyphPath("M -8 -5 L -8 5 L 8 -5 L 8 5 Z")),
-        [SymbolKind.FireDamper] = Valve(18,
-            new GlyphPath("M -12 -9 L 12 -9 L 12 9 L -12 9 Z", GlyphFill.Body),
-            new GlyphPath("M -2.5 -9 L 2.5 -9 L 2.5 9 L -2.5 9 Z", GlyphFill.Solid)),
-        [SymbolKind.SupplyDiffuser] = Terminal(new GlyphPath("M -10 0 L 10 -11 L 10 11 Z", GlyphFill.Body)),
-        [SymbolKind.ReturnGrille] = Terminal(
-            new GlyphPath("M -10 0 L 10 -11 L 10 11 Z", GlyphFill.Body),
-            new GlyphPath("M 0 -5.5 L 0 5.5 M 5 -8.2 L 5 8.2")),
+        // SMACNA CAD Standard DS036: a 45 degree entry on one side, here the upper one.
+        [SymbolKind.Takeoff] = TakeoffBoot("M -7 -10 L -1 -4 L -1 4 L -7 4 Z"),
+        // A piece of duct with the blade across it, as in SMACNA CAD Standard DS032 to DS048.
+        [SymbolKind.Damper] = InDuct(OpenBlade, ["M 0 -6 L 0 -8 L 7 -10"], text: new GlyphText("VD", -7, -12, 7)),
+        [SymbolKind.MotorizedDamper] = InDuct(OpenBlade, ["M -5 -16 L 5 -16 L 5 -6 L -5 -6 Z"], text: new GlyphText("M", 0, -11, 8)),
+        [SymbolKind.BackdraftDamper] = InDuct(OpenBlade, [], text: new GlyphText("BDD", 0, -14, 7), height: 42),
+        [SymbolKind.FireDamper] = InDuct(Blade, [], solid: "M -4 -12 L 4 -12 L 0 -6 Z"),
+        [SymbolKind.SmokeDamper] = InDuct(Blade, ["M -4 -12 L 4 -12 L 0 -6 Z"]),
+        [SymbolKind.FireSmokeDamper] = InDuct(Blade, ["M -4 -11 L 4 -11 L 0 -6 Z"], solid: "M -4 -16 L 4 -16 L 0 -11 Z"),
+        [SymbolKind.SupplyDiffuser] = Terminal("M -10 -10 L 10 10 M -10 10 L 10 -10"),
+        [SymbolKind.ReturnGrille] = Terminal("M -10 -10 L 10 10"),
         [SymbolKind.Sprinkler] = new SymbolGlyph
         {
             Width = 16, Height = 16, Ports = [new(-8, 0, Side.Left)],
@@ -150,7 +146,9 @@ public static class SymbolLibrary
         Line(16, 10, Inline(8), "M -8 0 L 8 0 M -5 -4 L -5 4 M 5 -4 L 5 4");
 
     private static readonly SymbolGlyph StraightDuctElbow =
-        Line(16, 10, Inline(8), "M -8 0 L 8 0 M -3 4 L 3 -4");
+        Line(16, 10, Inline(8), "M -8 0 L 8 0");
+
+    private static readonly SymbolGlyph MirroredTakeoff = TakeoffBoot("M -7 10 L -1 4 L -1 -4 L -7 -4 Z");
 
     /// <summary>
     /// The bent and straight drawings of a built-in elbow, given either one; null for any other
@@ -163,6 +161,16 @@ public static class SymbolLibrary
         if (glyph == pipe || glyph == StraightElbow) return (pipe, StraightElbow);
         if (glyph == duct || glyph == StraightDuctElbow) return (duct, StraightDuctElbow);
         return null;
+    }
+
+    /// <summary>
+    /// The built-in takeoff with its slope on the upper or on the lower side, given either one;
+    /// null for any other glyph.
+    /// </summary>
+    internal static (SymbolGlyph Upper, SymbolGlyph Lower)? TakeoffForms(SymbolGlyph? glyph)
+    {
+        var upper = Glyphs[SymbolKind.Takeoff];
+        return glyph is not null && (glyph == upper || glyph == MirroredTakeoff) ? (upper, MirroredTakeoff) : null;
     }
 
     /// <summary>The glyph for a kind, or null for <see cref="SymbolKind.Plain"/>.</summary>
@@ -196,8 +204,33 @@ public static class SymbolLibrary
         Paths = [new(Circle(12), GlyphFill.Body)],
     };
 
-    private static SymbolGlyph Terminal(params GlyphPath[] paths) =>
-        new() { Width = 20, Height = 22, Ports = [new(-10, 0, Side.Left)], Paths = paths };
+    /// <summary>A ceiling outlet seen from below, as in SMACNA CAD Standard DS082 and DS087.</summary>
+    private static SymbolGlyph Terminal(string diagonals) => new()
+    {
+        Width = 20, Height = 20, Ports = [new(-10, 0, Side.Left)],
+        Paths = [new("M -10 -10 L 10 -10 L 10 10 L -10 10 Z", GlyphFill.Body), new(diagonals)],
+    };
+
+    private const string Blade = "M 0 -6 L 0 6";
+    private const string OpenBlade = "M 0 -6 L 0 -3 M 0 -1.5 L 0 1.5 M 0 3 L 0 6";
+
+    /// <summary>A short piece of duct with a blade across it and marks above it.</summary>
+    private static SymbolGlyph InDuct(string blade, string[] marks, string? solid = null, GlyphText? text = null, double height = 32) => new()
+    {
+        Width = 24, Height = height, Ports = ValvePorts, Texts = text is { } t ? [t] : [],
+        Paths =
+        [
+            new("M -12 -6 L 12 -6 L 12 6 L -12 6 Z", GlyphFill.Body), new(blade),
+            .. marks.Select(m => new GlyphPath(m)),
+            .. solid is null ? Array.Empty<GlyphPath>() : [new GlyphPath(solid, GlyphFill.Solid)],
+        ],
+    };
+
+    private static SymbolGlyph TakeoffBoot(string boot) => new()
+    {
+        Width = 14, Height = 20, IsLine = true, HideDefaultLabel = true, Ports = Tapered(7),
+        Paths = [new(boot, GlyphFill.Body), new("M -1 0 L 7 0")],
+    };
 
     private static SymbolGlyph Equipment(double w, double h, string? text, params string[] details)
     {
