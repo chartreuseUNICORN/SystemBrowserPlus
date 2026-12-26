@@ -2,13 +2,14 @@ using System.Globalization;
 using Microsoft.Msagl.Core.Geometry.Curves;
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
 using SbPlus.Core.Settings;
 
 namespace SbPlus.Core.Layout;
 
 public static class MsaglGraphAdapter
 {
-    private static readonly Color CriticalPathColor = new(220, 50, 50);
+    internal static readonly Color CriticalPathColor = new(220, 50, 50);
 
     // The WPF viewer clamps any node whose text-derived size falls below GraphAttr's
     // default MinNodeWidth/MinNodeHeight (13.5 x 9), and Shape.Diamond doubles that
@@ -34,11 +35,17 @@ public static class MsaglGraphAdapter
 
         var ds = settings ?? DefaultSettingsFor(systemGraph.Discipline);
 
+        var effective = LayoutSelector.Resolve(systemGraph, ds);
+        if (effective == LayoutDirection.Riser)
+            graph.UserData = new RiserDiagram { Graph = systemGraph };
+
         foreach (var node in systemGraph.Nodes)
         {
             var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, ds, node.Role);
             var msaglNode = graph.AddNode(node.Id);
             msaglNode.LabelText = LabelResolver.Resolve(node, config.Label);
+            if (effective == LayoutDirection.Riser)
+                msaglNode.LabelText = PipeData.Label(node, msaglNode.LabelText, ds);
             ApplyNodeStyle(msaglNode, config);
 
             if (cpElements?.Contains(node.ElementId) == true)
@@ -79,8 +86,6 @@ public static class MsaglGraphAdapter
 
             msaglEdge.UserData = edge;
         }
-
-        var effective = LayoutSelector.Resolve(systemGraph, ds);
 
         if (effective == LayoutDirection.ProcessLoop)
         {

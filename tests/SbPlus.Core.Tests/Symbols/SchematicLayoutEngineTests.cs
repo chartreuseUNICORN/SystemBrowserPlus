@@ -109,7 +109,7 @@ public class SchematicLayoutEngineTests
     [MemberData(nameof(Layouts))]
     public void Lines_AreOrthogonal_StartAndEndOnTheComponent_AndCrossNoComponent(bool processLoop, SnapMode snap)
     {
-        var graph = Draw(Loop(), new DisciplineSettings { AutoProcessLayout = processLoop, Snap = snap });
+        var graph = Draw(Loop(), new DisciplineSettings { AutoProcessLayout = processLoop, RiserLayout = false, Snap = snap });
 
         foreach (var edge in graph.Edges)
         {
@@ -146,7 +146,7 @@ public class SchematicLayoutEngineTests
     [Fact]
     public void Lines_MeetFixedSymbolsAtTheirConnectionPoints_OnePerLine()
     {
-        var graph = Draw(Loop(), new DisciplineSettings());
+        var graph = Draw(Loop(), new DisciplineSettings { RiserLayout = false });
 
         foreach (var node in graph.Nodes.Where(n => SymbolPlacement.Of(n)!.Glyph!.Ports.Count > 0))
         {
@@ -201,7 +201,7 @@ public class SchematicLayoutEngineTests
     [Fact]
     public void Reroute_AfterAMove_FollowsTheComponent_AndMovesNothingElse()
     {
-        var graph = Draw(Loop(), new DisciplineSettings());
+        var graph = Draw(Loop(), new DisciplineSettings { RiserLayout = false });
         var others = graph.Nodes.Where(n => n.Id != "v1").ToDictionary(n => n.Id, n => n.GeometryNode.Center);
         var target = graph.FindNode("v1").GeometryNode.Center + new Point(0, 200);
         graph.FindNode("v1").GeometryNode.Center = target;

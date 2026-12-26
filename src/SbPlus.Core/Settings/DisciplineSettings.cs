@@ -19,6 +19,12 @@ public sealed record DisciplineSettings
     public bool CompactLayout { get; init; } = false;
 
     /// <summary>
+    /// When true, automatic hydronic layout draws a riser diagram; when false it uses
+    /// <see cref="LayoutDirection.ProcessLoop"/>.
+    /// </summary>
+    public bool RiserLayout { get; init; } = true;
+
+    /// <summary>
     /// When true, components are drawn as schematic symbols and lines are routed to their
     /// connection points; when false the graph keeps the plain labelled nodes.
     /// </summary>

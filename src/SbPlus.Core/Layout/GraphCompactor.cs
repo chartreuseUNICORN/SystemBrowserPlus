@@ -317,6 +317,7 @@ public static class GraphCompactor
                 ElementId = ordered[i].ElementId,
                 Kind = ordered[i].Kind,
                 Name = ordered[i].Name,
+                Metadata = ordered[i].Metadata,
                 T = (i + 1.0) / (ordered.Count + 1),
             });
         }

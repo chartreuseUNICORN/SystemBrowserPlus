@@ -7,4 +7,5 @@ public sealed record InlineComponent
     public required NodeKind Kind { get; init; }
     public string? Name { get; init; }
     public required double T { get; init; }  // ∈ [0, 1]
+    public IReadOnlyDictionary<string, object?> Metadata { get; init; } = new Dictionary<string, object?>();
 }

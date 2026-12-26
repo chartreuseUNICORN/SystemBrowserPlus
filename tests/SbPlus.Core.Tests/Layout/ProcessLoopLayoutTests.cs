@@ -206,7 +206,7 @@ public class ProcessLoopLayoutTests
     [Fact]
     public void HydronicLoop_PutsSourcesPumpsAndLoadsInSeparateColumns()
     {
-        var msagl = MsaglGraphAdapter.ToDrawingGraph(BuildLoop(), new DisciplineSettings());
+        var msagl = MsaglGraphAdapter.ToDrawingGraph(BuildLoop(), new DisciplineSettings { RiserLayout = false });
 
         var settings = Assert.IsType<SugiyamaLayoutSettings>(msagl.LayoutAlgorithmSettings);
         Assert.Equal(EdgeRoutingMode.Rectilinear, settings.EdgeRoutingSettings.EdgeRoutingMode);
@@ -248,7 +248,7 @@ public class ProcessLoopLayoutTests
     public void NoRolesAtAll_StillLaysOutWithoutConstraints()
     {
         var msagl = MsaglGraphAdapter.ToDrawingGraph(
-            BuildLoop(withRoles: false), new DisciplineSettings());
+            BuildLoop(withRoles: false), new DisciplineSettings { RiserLayout = false });
 
         var settings = Assert.IsType<SugiyamaLayoutSettings>(msagl.LayoutAlgorithmSettings);
         Assert.False(settings.Transformation.IsIdentity);
@@ -267,7 +267,7 @@ public class ProcessLoopLayoutTests
         var graph = BuildLoop(withSources: false);
         Assert.DoesNotContain(graph.Nodes, n => n.Role == NodeRole.HeatTransfer);
 
-        var msagl = MsaglGraphAdapter.ToDrawingGraph(graph, new DisciplineSettings());
+        var msagl = MsaglGraphAdapter.ToDrawingGraph(graph, new DisciplineSettings { RiserLayout = false });
 
         Dictionary<string, Point>? pos = null;
         Assert.Null(Record.Exception(() => pos = Run(msagl)));
@@ -301,7 +301,7 @@ public class ProcessLoopLayoutTests
         var graph = builder.Build();
         Assert.DoesNotContain(graph.Nodes, n => n.Role == NodeRole.HeatTransfer);
 
-        var msagl = MsaglGraphAdapter.ToDrawingGraph(graph, new DisciplineSettings());
+        var msagl = MsaglGraphAdapter.ToDrawingGraph(graph, new DisciplineSettings { RiserLayout = false });
 
         var pos = Run(msagl);
 
@@ -321,7 +321,7 @@ public class ProcessLoopLayoutTests
     [Fact]
     public void PrimaryAndSecondaryPumps_RenderAsTwoOrderedColumns()
     {
-        var msagl = MsaglGraphAdapter.ToDrawingGraph(BuildPrimarySecondary(), new DisciplineSettings());
+        var msagl = MsaglGraphAdapter.ToDrawingGraph(BuildPrimarySecondary(), new DisciplineSettings { RiserLayout = false });
 
         var pos = Run(msagl);
 
@@ -356,7 +356,7 @@ public class ProcessLoopLayoutTests
     [Fact]
     public void VariablePrimaryFlowWithEndBypass_RendersPumpsInOneColumnWithLoadsLast()
     {
-        var msagl = MsaglGraphAdapter.ToDrawingGraph(BuildVpf(), new DisciplineSettings());
+        var msagl = MsaglGraphAdapter.ToDrawingGraph(BuildVpf(), new DisciplineSettings { RiserLayout = false });
 
         var pos = Run(msagl);
 

@@ -8,6 +8,7 @@ using Microsoft.Msagl.Miscellaneous;
 using Microsoft.Msagl.Routing.Rectilinear;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
 using Edge = Microsoft.Msagl.Drawing.Edge;
 using Node = Microsoft.Msagl.Drawing.Node;
 
@@ -45,6 +46,12 @@ public static class SchematicLayoutEngine
         foreach (var node in graph.Nodes)
             node.GeometryNode.BoundaryCurve = LayoutBoundary(graph, node, measure, horizontal);
 
+        if (RiserDiagram.Of(graph) is { } riser)
+        {
+            RiserEngine.Layout(graph, riser, measure);
+            return;
+        }
+
         PlaceNodes(graph);
         StraightenRuns(graph, horizontal);
         Reroute(graph);
@@ -52,11 +59,13 @@ public static class SchematicLayoutEngine
 
     /// <summary>
     /// Re-snaps every line to the current node positions, keeping the nodes where they are.
-    /// Called after the user has dragged a component.
+    /// Called after the user has dragged a component. Riser diagrams have fixed rows and tracks, so
+    /// the pane lays those out again instead.
     /// </summary>
     public static void Reroute(Graph graph)
     {
         ArgumentNullException.ThrowIfNull(graph);
+        if (RiserDiagram.Of(graph) is not null) return;
 
         var horizontal = IsHorizontalFlow(graph);
         var ends = AttachLines(graph, horizontal);
@@ -410,7 +419,7 @@ public static class SchematicLayoutEngine
         return result;
     }
 
-    private static void SetCurve(Edge edge, List<Point> points)
+    internal static void SetCurve(Edge edge, List<Point> points)
     {
         var geometry = edge.GeometryEdge.EdgeGeometry;
         if (points.Count < 2)
@@ -454,7 +463,7 @@ public static class SchematicLayoutEngine
         return new Rectangle(center - half, center + half);
     }
 
-    private static void UpdateBounds(Graph graph)
+    internal static void UpdateBounds(Graph graph)
     {
         var geometry = graph.GeometryGraph;
         geometry.UpdateBoundingBox();

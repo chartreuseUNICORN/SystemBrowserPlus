@@ -1,0 +1,65 @@
+using SbPlus.Core.Model;
+using SbPlus.Core.Settings;
+
+namespace SbPlus.Core.Riser;
+
+/// <summary>
+/// Metadata the extractor records for the riser layout. Lengths and heights are in feet,
+/// Revit's internal unit; sizes and flows are already formatted in the project's units.
+/// </summary>
+public static class PipeData
+{
+    /// <summary>On an edge: <see cref="Supply"/> or <see cref="Return"/>.</summary>
+    public const string Side = "Side";
+    public const string Supply = "Supply";
+    public const string Return = "Return";
+
+    /// <summary>On equipment: name and elevation of its reference level.</summary>
+    public const string Level = "Level";
+    public const string LevelElevation = "LevelElevation";
+
+    /// <summary>On pipes and equipment: elevation of the centre or of the connectors.</summary>
+    public const string Z = "Z";
+    /// <summary>On pipes: centreline length.</summary>
+    public const string Length = "Length";
+    /// <summary>On pipes: difference in height between the two ends, never negative.</summary>
+    public const string Rise = "Rise";
+    public const string Size = "Size";
+    /// <summary>On equipment: flow, as text.</summary>
+    public const string Flow = "Flow";
+
+    /// <summary>Keys that only serve the layout, so tooltips leave them out.</summary>
+    public static bool IsInternal(string key) => key is Z or Length or Rise or LevelElevation;
+
+    internal static double? Number(IReadOnlyDictionary<string, object?> metadata, string key) =>
+        metadata.GetValueOrDefault(key) switch
+        {
+            double d => d,
+            int i => i,
+            long l => l,
+            _ => null,
+        };
+
+    internal static string? Text(IReadOnlyDictionary<string, object?> metadata, string key) =>
+        metadata.GetValueOrDefault(key) as string is { Length: > 0 } s ? s : null;
+
+    /// <summary>
+    /// The label of a component on a riser drawing: its tag, then its flow. Equipment in the plant
+    /// also names its level, because the plant is drawn at the bottom wherever it really is.
+    /// </summary>
+    /// <param name="label">The label from the normal rules, kept when the user wrote its pattern.</param>
+    public static string Label(SysNode node, string label, DisciplineSettings settings)
+    {
+        var isCustom = node.Category is not null
+            && settings.CategoryOverrides.TryGetValue(node.Category, out var own) && own.LabelFormat is not null;
+        if (isCustom) return label;
+
+        var tag = Text(node.Metadata, "Mark");
+        if (node.Role == NodeRole.None) return node.Kind == NodeKind.Apparatus ? tag ?? " " : label;
+
+        label = tag ?? node.Name ?? label;
+        if (Text(node.Metadata, Flow) is { } flow) label += "\n" + flow;
+        if (node.Role == NodeRole.HeatTransfer && Text(node.Metadata, Level) is { } level) label += "\n" + level;
+        return label;
+    }
+}

@@ -1,4 +1,5 @@
 using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
 using SbPlus.Core.Settings;
 
 namespace SbPlus.Core.Layout;
@@ -27,18 +28,29 @@ public static class LayoutSelector
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(settings);
 
-        if (!settings.AutoProcessLayout)
-            return settings.Layout;
+        // The riser drawing places symbols itself, so it needs them switched on.
+        var canDrawRiser = settings.UseComponentSymbols && IsHydronic(graph) && RiserDiagram.Suits(graph);
 
-        if (graph.Discipline != Discipline.Piping)
-            return settings.Layout;
+        if (!settings.AutoProcessLayout || !IsHydronic(graph))
+        {
+            return settings.Layout == LayoutDirection.Riser && !canDrawRiser
+                ? LayoutDirection.SugiyamaLeftToRight
+                : settings.Layout;
+        }
+
+        return settings.RiserLayout && canDrawRiser ? LayoutDirection.Riser : LayoutDirection.ProcessLoop;
+    }
+
+    private static bool IsHydronic(SystemGraph graph)
+    {
+        if (graph.Discipline != Discipline.Piping) return false;
 
         foreach (var classification in graph.Classifications)
         {
             if (classification is not null && HydronicClassifications.Contains(classification))
-                return LayoutDirection.ProcessLoop;
+                return true;
         }
 
-        return settings.Layout;
+        return false;
     }
 }
