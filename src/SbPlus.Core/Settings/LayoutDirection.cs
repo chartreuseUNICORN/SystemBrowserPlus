@@ -23,4 +23,10 @@ public enum LayoutDirection
     /// <see cref="SbPlus.Core.Layout.Constructive.PlumbingRiserLayout"/>.
     /// </summary>
     PlumbingRiser,
+
+    /// <summary>
+    /// Straight duct stays in line and branches turn off square. Chosen automatically for duct
+    /// graphs, and never offered as a choice; see <see cref="SbPlus.Core.Layout.Constructive.DuctTreeLayout"/>.
+    /// </summary>
+    DuctTree,
 }

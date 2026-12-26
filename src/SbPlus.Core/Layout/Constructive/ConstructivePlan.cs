@@ -25,6 +25,12 @@ public sealed class ConstructivePlan
     /// <summary>Whether symbols face left and right rather than up and down.</summary>
     public required bool Horizontal { get; init; }
 
+    /// <summary>
+    /// Whether some components face the other way than <see cref="Horizontal"/>, so each needs room
+    /// for its label on every side.
+    /// </summary>
+    public bool RunsTurn { get; init; }
+
     /// <summary>The floor lines to draw behind the pipes. Empty until the graph has been laid out.</summary>
     public IReadOnlyList<FloorLine> Floors { get; private set; } = [];
 

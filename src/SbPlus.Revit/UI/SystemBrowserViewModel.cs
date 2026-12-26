@@ -251,6 +251,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private LayoutDirection _selectedLayoutDirection = LayoutDirection.SugiyamaLeftToRight;
     [ObservableProperty] private bool _autoProcessLayout = true;
     [ObservableProperty] private bool _riserLayout = true;
+    [ObservableProperty] private bool _straightDucts = true;
     [ObservableProperty] private double _riserMinDrop = 3;
     [ObservableProperty] private double _riserEqualLengthPercent = 10;
     [ObservableProperty] private bool _compactLayout;
@@ -265,9 +266,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     public IReadOnlyList<ColorSchemeMode> ColorSchemeModes { get; } = Enum.GetValues<ColorSchemeMode>().ToList();
     public IReadOnlyList<SnapMode> SnapModes { get; } = Enum.GetValues<SnapMode>().ToList();
-    /// <summary>The plumbing riser is left out: it is only ever chosen automatically.</summary>
+    /// <summary>The plumbing riser and the duct layout are left out: they are only ever chosen automatically.</summary>
     public IReadOnlyList<LayoutDirection> LayoutDirections { get; } =
-        Enum.GetValues<LayoutDirection>().Where(d => d != LayoutDirection.PlumbingRiser).ToList();
+        Enum.GetValues<LayoutDirection>().Where(d => d is not (LayoutDirection.PlumbingRiser or LayoutDirection.DuctTree)).ToList();
 
     private readonly SystemSelectionSet _selection = new([]);
     private DispatcherTimer? _selectionDebounceTimer;
@@ -710,6 +711,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 Layout = SelectedLayoutDirection,
                 AutoProcessLayout = AutoProcessLayout,
                 RiserLayout = RiserLayout,
+                StraightDucts = StraightDucts,
                 RiserMinDrop = RiserMinDrop,
                 RiserEqualLengthPercent = RiserEqualLengthPercent,
                 CompactLayout = CompactLayout,
@@ -770,6 +772,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         SelectedLayoutDirection = ds.Layout;
         AutoProcessLayout = ds.AutoProcessLayout;
         RiserLayout = ds.RiserLayout;
+        StraightDucts = ds.StraightDucts;
         RiserMinDrop = ds.RiserMinDrop;
         RiserEqualLengthPercent = ds.RiserEqualLengthPercent;
         CompactLayout = ds.CompactLayout;

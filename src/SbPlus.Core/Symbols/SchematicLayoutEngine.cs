@@ -104,6 +104,15 @@ public static class SchematicLayoutEngine
         {
             placement.LabelWidth = placement.ShowLabel ? labelWidth : 0;
             placement.LabelHeight = placement.ShowLabel ? labelHeight : 0;
+            if (ConstructivePlan.Of(graph) is { RunsTurn: true })
+            {
+                var size = glyph.Rotates ? Math.Max(glyph.Width, glyph.Height) : 0;
+                var beside = placement.LabelWidth > 0 ? 2 * (placement.LabelWidth + SymbolPlacement.LabelGap) : 0;
+                var above = placement.LabelWidth > 0 ? 2 * (placement.LabelHeight + SymbolPlacement.LabelGap) : 0;
+                return CurveFactory.CreateRectangle(
+                    Math.Max(glyph.Width, size) + beside, Math.Max(glyph.Height, size) + above, new Point());
+            }
+
             var turned = glyph.Rotates && !horizontal;
             var (w, h) = turned ? (glyph.Height, glyph.Width) : (glyph.Width, glyph.Height);
             if (placement.LabelWidth > 0)

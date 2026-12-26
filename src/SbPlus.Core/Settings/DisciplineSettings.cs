@@ -26,6 +26,12 @@ public sealed record DisciplineSettings
     /// </summary>
     public bool RiserLayout { get; init; } = true;
 
+    /// <summary>
+    /// When true, duct systems are drawn with the straight duct in line and branches turning off it;
+    /// when false they use <see cref="Layout"/> alone. Needs <see cref="UseComponentSymbols"/>.
+    /// </summary>
+    public bool StraightDucts { get; init; } = true;
+
     /// <summary>Riser drawing: a vertical run at equipment is drawn once it is longer than this, in feet.</summary>
     public double RiserMinDrop { get; init; } = 3;
 

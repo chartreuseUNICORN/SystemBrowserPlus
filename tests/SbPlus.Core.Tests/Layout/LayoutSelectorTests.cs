@@ -57,7 +57,7 @@ public class LayoutSelectorTests
     [Fact]
     public void NonPipingDisciplineWithHydronicStrings_UsesSettingsLayout()
     {
-        var settings = new DisciplineSettings { Layout = LayoutDirection.SugiyamaLeftToRight };
+        var settings = new DisciplineSettings { Layout = LayoutDirection.SugiyamaLeftToRight, StraightDucts = false };
 
         var result = LayoutSelector.Resolve(Graph(Discipline.Duct, "SupplyHydronic"), settings);
 
@@ -146,6 +146,6 @@ public class LayoutSelectorTests
 
         Assert.NotEqual(LayoutDirection.PlumbingRiser, LayoutSelector.Resolve(graph, settings));
         Assert.Equal(LayoutDirection.SugiyamaLeftToRight,
-            LayoutSelector.Resolve(graph, settings with { AutoProcessLayout = false }));
+            LayoutSelector.Resolve(graph, settings with { AutoProcessLayout = false, StraightDucts = false }));
     }
 }

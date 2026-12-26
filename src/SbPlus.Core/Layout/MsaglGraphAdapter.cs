@@ -48,6 +48,16 @@ public static class MsaglGraphAdapter
             // Everything but the risers themselves runs along its floor.
             graph.UserData = new ConstructivePlan { Graph = systemGraph, Placer = new PlumbingRiserLayout(), Horizontal = true };
 
+        else if (effective == LayoutDirection.DuctTree)
+        {
+            // The same way round as the ordinary layout draws these two settings.
+            var horizontal = ds.Layout == LayoutDirection.SugiyamaTopToBottom;
+            graph.UserData = new ConstructivePlan
+            {
+                Graph = systemGraph, Placer = new DuctTreeLayout(horizontal), Horizontal = horizontal, RunsTurn = true,
+            };
+        }
+
         foreach (var node in systemGraph.Nodes)
         {
             var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, ds, node.Role);

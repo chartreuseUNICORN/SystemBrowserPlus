@@ -20,10 +20,13 @@ public static class RiserSvg
     public static string InsertBehind(string svg, RiserDiagram diagram) =>
         InsertBehind(svg, diagram.Floors, diagram.Bounds);
 
-    /// <summary>The same for any drawing: without floor lines the SVG stays as it is.</summary>
+    /// <summary>
+    /// The same for any drawing placed by rules; without floor lines it only widens the page for the
+    /// labels. Other drawings stay as they are.
+    /// </summary>
     public static string InsertBehind(string svg, Graph graph) =>
         RiserDiagram.Of(graph) is { } diagram ? InsertBehind(svg, diagram)
-        : ConstructivePlan.Of(graph) is { Floors.Count: > 0 } plan ? InsertBehind(svg, plan.Floors, plan.Bounds)
+        : ConstructivePlan.Of(graph) is { } plan ? InsertBehind(svg, plan.Floors, plan.Bounds)
         : svg;
 
     private static string InsertBehind(string svg, IReadOnlyList<FloorLine> floors, Rectangle box)

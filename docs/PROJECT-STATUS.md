@@ -294,6 +294,13 @@ the layout direction list does not offer it. Try it with and without compact lay
 drawing with long labels. CHWS 1 + CHWR 4 is drawn as before. Rules: `docs\design\plumbing-riser-layout.md`. Done when:
 each bullet observed; failures become new items here.
 
+### 24. Duct layout live checklist (human, ~5 min)
+Rules checked against connector data read live from SA 1; the drawing itself has not been seen in the pane. On SA 1:
+the trunk runs straight to its end cap with the VAV branches square off it, each branch runs straight to its own end
+cap with diffusers off the side, and left and right match a plan view. Repeat with Compact layout on and off, with a
+return or exhaust system, and with a duct that has a real tee fitting. "Keep straight duct in line" off gives the old
+drawing. Rules: `docs\design\duct-layout.md`. Done when: each bullet observed; failures become new items here.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

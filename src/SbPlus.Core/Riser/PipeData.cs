@@ -1,3 +1,4 @@
+using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Model;
 using SbPlus.Core.Settings;
 
@@ -31,7 +32,8 @@ public static class PipeData
     public const string Flow = "Flow";
 
     /// <summary>Keys that only serve the layout, so tooltips leave them out.</summary>
-    public static bool IsInternal(string key) => key is Z or Length or Rise or LevelElevation or LevelSource;
+    public static bool IsInternal(string key) => key is Z or Length or Rise or LevelElevation or LevelSource
+        or DuctTreeLayout.TapConnectorKey;
 
     /// <summary>
     /// Adds one stretch of pipe to the metadata of an edge that stands for several. Lengths and

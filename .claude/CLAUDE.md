@@ -53,6 +53,9 @@ Edge orientation is a layout concern and never means flow. Real direction lives 
 **Riser layout** (complete, pending Revit integration test)
 Default drawing for hydronic systems, by floor: plant bottom left, supply and return risers side by side, headers in their installed order, fed loops growing right from the linking equipment. `src/SbPlus.Core/Riser/`; rules and design in `docs/riser-layout.md`, which wins over the general style guide. `LayoutDirection.Riser` is picked by `LayoutSelector` when `AutoProcessLayout`, `RiserLayout` and `UseComponentSymbols` are on; `RiserLayout = false` restores ProcessLoop. The view model always compacts the graph for it. Extractor facts use the keys in `PipeData`. Floor lines, crossings and sizes live in `RiserDiagram` (`graph.UserData`), drawn by `RiserOverlay` and `RiserSvg`. Live checklist: `docs\PROJECT-STATUS.md` item 23.
 
+**Duct layout** (complete, pending Revit integration test)
+Duct systems keep the straight duct in line at every junction and turn branches off square, to their side in plan. `DuctTree` decides straight or branch, `DuctTreeLayout` places; rules in `docs/design/duct-layout.md`. Revit gives a tap connector the direction of its duct, so a branch is known by the tap's connector id (`TapConnectorKey`), never by direction. `DisciplineSettings.StraightDucts = false` restores the ordinary layout. Live checklist: `docs\PROJECT-STATUS.md` item 24.
+
 ## Current Objectives (as of 2026-09-07)
 
 1. **Finish the Compact layout live checklist.** Live-confirmed render; remaining item-15 bullets (selection-sync, critical path, rvtharness COMPACT SUMMARY) still to confirm on `feat/compact-layout` (209 tests). See `docs\PROJECT-STATUS.md` item 15.
