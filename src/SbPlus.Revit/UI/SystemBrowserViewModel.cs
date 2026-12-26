@@ -444,6 +444,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             && (change.AddedMepElements
                 || change.ChangedIds.Any(_displayedIds.Contains)
                 || (_sourceGraph is not null && _sourceGraph.SystemIds.Any(change.ChangedIds.Contains))
+                // Riser drawings show the names and heights of the levels.
+                || (_sourceGraph is not null && _sourceGraph.Levels.Any(l => change.ChangedIds.Contains(l.ElementId)))
                 || (_elementIdMap is not null
                     && change.ChangedIds.Concat(change.DeletedIds)
                         .Any(id => _elementIdMap.TryGetGraphIds(id, out _))));

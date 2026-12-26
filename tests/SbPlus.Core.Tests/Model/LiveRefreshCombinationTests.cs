@@ -103,4 +103,17 @@ public class LiveRefreshCombinationTests
         Assert.True(SystemGraphComparer.DrawsTheSame(Numbered("1"), Numbered("1")));
         Assert.False(SystemGraphComparer.DrawsTheSame(Numbered("1"), Numbered("3")));
     }
+
+    [Fact]
+    public void OtherClassification_Differs() =>
+        Assert.False(SystemGraphComparer.DrawsTheSame(Pipe("Gate Valve", "Sanitary"), Pipe("Gate Valve", "OtherPipe")));
+
+    [Fact]
+    public void ReversedFeeder_Differs_ButAPipeStoredTheOtherWayDoesNot()
+    {
+        static SystemGraph Flip(SystemGraph g) => g with { Edges = g.Edges.Select(e => e.Reversed()).ToList() };
+
+        Assert.False(SystemGraphComparer.DrawsTheSame(Elec(100), Flip(Elec(100))));
+        Assert.True(SystemGraphComparer.DrawsTheSame(Pipe("Gate Valve"), Flip(Pipe("Gate Valve"))));
+    }
 }

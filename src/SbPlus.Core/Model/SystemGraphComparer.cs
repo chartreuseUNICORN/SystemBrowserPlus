@@ -12,10 +12,10 @@ public static class SystemGraphComparer
 
     /// <summary>
     /// True when both graphs hold the same nodes, connections, flow directions and critical path, in any order.
-    /// Edge direction, the "Closing" flag and other <c>Metadata</c> are ignored: they depend on Revit's
-    /// enumeration order or are refreshed separately (labels), so they are no reason to redraw.
-    /// The exceptions are what a symbol is chosen from, the circuit of an edge and the level of a node, which decide
-    /// the drawing.
+    /// The way an edge is stored, the "Closing" flag and other <c>Metadata</c> are ignored: they depend on
+    /// Revit's enumeration order or are refreshed separately (labels), so they are no reason to redraw.
+    /// The exceptions are what a symbol is chosen from, the circuit of an edge and the level of a node, which
+    /// decide the drawing. Electrical edges always run from the board to what it feeds, so there the way counts.
     /// </summary>
     public static bool DrawsTheSame(SystemGraph a, SystemGraph b)
     {
@@ -25,6 +25,7 @@ public static class SystemGraphComparer
         return a.Discipline == b.Discipline
             && a.Nodes.Count == b.Nodes.Count
             && a.Edges.Count == b.Edges.Count
+            && a.Classifications.ToHashSet().SetEquals(b.Classifications)
             && a.Levels.Select(LevelKey).ToHashSet().SetEquals(b.Levels.Select(LevelKey))
             && a.SystemIds.ToHashSet().SetEquals(b.SystemIds)
             && a.Nodes.Select(NodeKey).ToHashSet().SetEquals(b.Nodes.Select(NodeKey))
@@ -47,7 +48,7 @@ public static class SystemGraphComparer
         var counts = new Dictionary<(string, string, EdgeKind, string, FlowSense, string, string), int>();
         foreach (var e in graph.Edges)
         {
-            var swap = string.CompareOrdinal(e.SourceId, e.TargetId) > 0;
+            var swap = graph.Discipline != Discipline.Electrical && string.CompareOrdinal(e.SourceId, e.TargetId) > 0;
             var key = (swap ? e.TargetId : e.SourceId, swap ? e.SourceId : e.TargetId, e.Kind, e.ColorHex ?? "",
                 swap ? EdgeFlow.Invert(EdgeFlow.Get(e)) : EdgeFlow.Get(e),
                 Text(e.Metadata, OneLineView.CircuitIdKey) ?? "", Text(e.Metadata, CircuitNumberKey) ?? "");
