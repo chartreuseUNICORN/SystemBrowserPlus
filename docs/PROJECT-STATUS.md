@@ -140,12 +140,18 @@ after the picker rewrite. Task: delete them (and `EnumerateElectricalPanels` if 
 inline it), rebuild, grep for references in `tests\` and `src\`. Done when: build clean and `grep` finds no
 callers.
 
-### 8. Flow-direction rendering on return edges
-Both supply and return graphs orient edges away from the heat-transfer source (so Sugiyama sees no directed
-cycles); return flow therefore runs against edge direction. Task: (a) `TraversalState`/`PipingExtractor` stamp
-`Metadata["FlowReversed"]=true` on edges of `ReturnHydronic` systems; (b) `MsaglGraphAdapter` sets
-`edge.Attr.ArrowheadAtSource/ArrowheadAtTarget` accordingly (MSAGL `EdgeAttr`); (c) test in
-`MsaglGraphAdapterTests`. Done when: arrowheads on CHWR 4 edges point toward the chillers.
+### 8. Flow arrows: live check
+Implemented for piping and duct. Edges still point away from the root for layout; the real direction is stored
+in `SysEdge.Metadata["FlowReversed"]` (`EdgeFlow`: true = target to source, false = known forward, absent =
+unknown). `FlowReader` reads it from the connector directions on both sides of each connection,
+`FlowInference` fills gaps by continuity through pipes, fittings, tees and valves, and `GraphCompactor` carries
+it onto compact edges. `MsaglGraphAdapter` draws one arrowhead per run at the downstream end and none where
+the direction is unknown. Electrical arrows are unchanged.
+Task: on CHWS 1 + CHWR 4 confirm that return arrows point toward the chillers and supply arrows away from them,
+through the pumps to the AHU, with Compact layout on and off; then one supply and one return duct system. Read
+the `Flow (full)` / `Flow (compact)` lines in `Extract_summary_*.txt` for the unknown count. Also check a tapped
+pipe or duct that is reached through a tap: its junction links were corrected as part of this work
+(`TraversalState.RegisterPort`). Done when: each bullet observed.
 
 ### 9. Duct loops and roles — live check
 `DuctExtractor` shares `TraversalState` (closing edges) and ignores roles by design. Task: run
@@ -232,6 +238,17 @@ compaction is on, because no `Segment`/`InlineComponent` nodes of those categori
 into edges. Task: either surface a UI hint that per-category node overrides don't apply while compact, or
 extend the override resolver to apply matching overrides to compact edge styling instead. Done when: decided
 and, if implemented, covered by a test.
+
+### 18. Edge endpoints and system tags: live check
+Piping and duct edges record the connector at each end (`SysEdge.SourceEnd`/`TargetEnd`: connector id, flow
+direction, world and family-local origin and normal) and their system (`SystemId`, `SystemClassification`).
+`SysEdge.Reversed()` swaps ids and ends and inverts `FlowReversed` together; use it for every flip. An end stays
+null when it is not known, including a closing edge that lands on a tapped run anywhere but the junction's own
+tap. `ElectricalExtractor` records no ends yet; `RevitSystemService.ExtractSystems` fills missing system tags only.
+**Not yet run in Revit.** Task: run `tools\rvtharness-snippets\connector-endpoint-probe.cs`, then
+`reload-run extract-system` and `extract-duct`, and read `=== ENDPOINTS ===`. Questions to answer:
+`docs\recon\connector-endpoints-2026-09-08.md`. Done when: the note's "Observed" column is filled in and edge
+counts are unchanged.
 
 ### 20. Component symbols live checklist (human, ~10 min)
 Built and unit-tested without Revit; the pane itself has not been seen running. On CHWS 1 + CHWR 4, then a duct

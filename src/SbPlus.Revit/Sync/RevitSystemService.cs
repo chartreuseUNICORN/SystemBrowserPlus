@@ -199,8 +199,17 @@ public static class RevitSystemService
                 ? GetMepSystemTypeName(system, doc)
                 : graph.SystemTypeName;
             var colorHex = GetLineColorHex(doc, systemId);
+            // Extraction tags an edge from the connector it walked, which can name a different
+            // system where two systems share an element. Only the gaps are filled here, with the
+            // system actually being extracted.
+            var classification = SystemClassificationOf(element);
             var coloredEdges = graph.Edges
-                .Select(e => e with { ColorHex = e.ColorHex ?? colorHex })
+                .Select(e => e with
+                {
+                    ColorHex = e.ColorHex ?? colorHex,
+                    SystemId = e.SystemId ?? systemId,
+                    SystemClassification = e.SystemClassification ?? classification,
+                })
                 .ToList();
 
             DebugLog.Write("Service", $"ExtractSystems: systemId={systemId}, type={typeName}, color={colorHex ?? "(null)"} → {graph.Nodes.Count} nodes, {graph.Edges.Count} edges");
@@ -227,6 +236,29 @@ public static class RevitSystemService
         var merged = GraphMerger.Merge(graphs) with { SystemTypeName = mergedTypeName };
         DebugLog.Write("Service", $"ExtractSystems: merged {graphs.Count} graphs → {merged.Nodes.Count} nodes, {merged.Edges.Count} edges, {merged.SystemIds.Count} systems, type='{mergedTypeName}'");
         return merged;
+    }
+
+    /// <summary>
+    /// Revit's system-type name for <paramref name="element"/> — the same strings
+    /// <see cref="SystemGraph.Classifications"/> holds. Null for anything that is not an
+    /// MEP system, or when the read throws.
+    /// </summary>
+    private static string? SystemClassificationOf(Element? element)
+    {
+        try
+        {
+            return element switch
+            {
+                PipingSystem piping => piping.SystemType.ToString(),
+                MechanicalSystem mechanical => mechanical.SystemType.ToString(),
+                ElectricalSystem electrical => electrical.SystemType.ToString(),
+                _ => null,
+            };
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>Extracts and merges the circuit graphs of several electrical panels.</summary>
