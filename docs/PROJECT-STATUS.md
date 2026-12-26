@@ -288,14 +288,16 @@ panel schedules:
 Next: draw the board as main, bus and one way per circuit, on top of the component-symbol work.
 
 ### 18. Two-way editing: insert, then move/swap/remove inline components
-Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Decided 2026-12-26: moving, swapping and removing
-components follows insertion. Core mapping is in `src\SbPlus.Core\Editing\`: `RunResolver` (schematic edge → ordered
-physical run, parallel runs kept apart) and `RunPlacement` (drop point → pipe and offset, sliding to where the component
-fits). Junctions of tapped pipes now carry `TapT` and `TapConnectorId`. A drop changes the model at once, as one undo step.
-Live refresh is in: `ModelChangeWatcher` (`DocumentChanged`) → debounced re-extraction → redraw only if
-`SystemGraphComparer` finds a difference, keeping pan and zoom. Live check pending: add, delete, undo and re-route a
-pipe on CHWS 1 with the pane open, then hidden and reopened. Next: a rolled-back trial insertion on CHWS 1 in live Revit, then the Sync-layer handler that measures the run and edits the model.
-Done when: a valve dropped on a run appears in the model at that fraction of its length and the schematic redraws.
+Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Moving, swapping and removing components follows insertion.
+A drop changes the model at once, as one undo step. In place: live refresh (`ModelChangeWatcher`), drop mapping
+(`src\SbPlus.Core\Editing\`), the pipe edit (`RunMeasurer`, `InlineInserter` in `src\SbPlus.Revit\Sync\`) and the
+palette (`SystemBrowserPane.Insert.cs`). Piping only; duct is next.
+**The edit has not been run in Revit.** A manual trial on 2026-12-26 found that after `BreakCurve` the new half has no
+`MEPSystem`, even once connected, and that `ConnectTo` does not trim. `InlineInserter.EnsureSystem` checks membership
+after commit, then tries reconnecting, then reassigning the system type, and rolls everything back if neither works; the
+debug log says which one did. Task: drop a butterfly valve on CHWS 1 and check trim, system, one-step undo and redraw,
+then repeat on a vertical pipe, the tapped pipe (HWS 4, 1340810), a parallel run and a run that is too short.
+Done when: each case behaves as the design says.
 
 ### 24. Building levels live check (human, ~10 min)
 Extraction records the document's levels on the graph and a level on every piping and duct node; it compiles, but

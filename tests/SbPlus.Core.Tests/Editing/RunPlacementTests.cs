@@ -8,9 +8,9 @@ public class RunPlacementTests
     // 3 m pipe, 0.2 m elbow, 8.8 m pipe: 12 m in all.
     private static readonly RunPiece[] Run =
     [
-        new("p1", 3.0, true),
-        new("elbow", 0.2, false),
-        new("p2", 8.8, true),
+        new(1, 3.0, true),
+        new(2, 0.2, false),
+        new(3, 8.8, true),
     ];
 
     [Fact]
@@ -81,7 +81,7 @@ public class RunPlacementTests
     [Fact]
     public void ExactFit_IsAccepted()
     {
-        var result = RunPlacement.Locate([new("p", 0.3, true)], 0.0, 0.1, 0.1);
+        var result = RunPlacement.Locate([new(0, 0.3, true)], 0.0, 0.1, 0.1);
 
         Assert.Equal(PlacementOutcome.Placed, result.Outcome);
         Assert.Equal(0.15, result.OffsetInPiece, 9);
@@ -91,11 +91,16 @@ public class RunPlacementTests
     public void OnlyFittings_OrNothing_HasNoStraightPiece()
     {
         Assert.Equal(PlacementOutcome.NoStraightPiece,
-            RunPlacement.Locate([new("elbow", 5, false)], 1, 0.1, 0.1).Outcome);
+            RunPlacement.Locate([new(0, 5, false)], 1, 0.1, 0.1).Outcome);
         Assert.Equal(PlacementOutcome.NoStraightPiece, RunPlacement.Locate([], 0, 0.1, 0.1).Outcome);
     }
 
     [Fact]
-    public void Middle_OfAPiece() =>
-        Assert.Equal(7.6, RunPlacement.DistanceAtMiddle(Run, 2), 9);
+    public void DistanceAt_FollowsTheKindOfDrop()
+    {
+        Assert.Equal(6.0, RunPlacement.DistanceAt(Run, new DropPoint.Fraction(0.5)), 9);
+        Assert.Equal(0.0, RunPlacement.DistanceAt(Run, new DropPoint.AfterNode(0)), 9);
+        Assert.Equal(3.2, RunPlacement.DistanceAt(Run, new DropPoint.AfterNode(2)), 9);
+        Assert.Equal(7.6, RunPlacement.DistanceAt(Run, new DropPoint.MiddleOfNode(3)), 9);
+    }
 }

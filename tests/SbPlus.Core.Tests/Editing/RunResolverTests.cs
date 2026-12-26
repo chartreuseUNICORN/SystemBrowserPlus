@@ -102,7 +102,7 @@ public class RunResolverTests
 
     /// <summary>"A-s1" is a modeled edge, "A~s1" a logical one. Names starting with s are segments,
     /// f fittings, J junctions, anything else equipment.</summary>
-    private static SystemGraph Graph(string edges)
+    internal static SystemGraph Graph(string edges)
     {
         var parsed = edges.Split(' ').Select(e =>
         {

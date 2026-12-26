@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Msagl.Drawing;
 using Nice3point.Revit.Toolkit.External;
 using SbPlus.Core.Electrical;
+using SbPlus.Core.Editing;
 using SbPlus.Core.Inspection;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
@@ -229,6 +230,26 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             var doc = app.ActiveUIDocument?.Document;
             return doc is null ? null : RevitSystemService.ExtractCriticalPath(doc, systemIds);
         });
+
+    private readonly AsyncRequestExternalEvent<List<InsertableType>> _listInsertableEvent =
+        new(app => app.ActiveUIDocument is { } uidoc ? InlineInserter.ListTypes(uidoc.Document) : []);
+
+    private readonly AsyncRequestExternalEvent<InsertRequest, InsertResult> _insertEvent =
+        new((app, request) => app.ActiveUIDocument is { } uidoc
+            ? InlineInserter.Insert(uidoc, request)
+            : new InsertResult(false, "No active document."));
+
+    private List<InsertableType> _insertableTypes = [];
+    private bool _insertInFlight;
+
+    /// <summary>An insert's outcome, put back after the redraw it causes has written its own status.</summary>
+    private string? _statusAfterRefresh;
+    private bool _runPreviewInFlight;
+
+    /// <summary>Whether the palette of components to drop on a run is open.</summary>
+    [ObservableProperty] private bool _isInsertOpen;
+    [ObservableProperty] private string _insertFilter = "";
+    [ObservableProperty] private List<InsertableType> _listedInsertableTypes = [];
 
     [ObservableProperty] private ObservableCollection<SystemSelectionItemViewModel> _selectionItems = [];
     [ObservableProperty] private string _selectionSummary = "No systems selected";
@@ -990,6 +1011,114 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    private async Task ToggleInsertAsync()
+    {
+        if (IsInsertOpen)
+        {
+            IsInsertOpen = false;
+            return;
+        }
+
+        if (_sourceGraph?.Discipline != Discipline.Piping)
+        {
+            OnPropertyChanged(nameof(IsInsertOpen)); // un-press the toggle
+            StatusMessage = "Show a piping system first. Components can only be inserted into pipe for now.";
+            return;
+        }
+
+        try
+        {
+            _insertableTypes = await _listInsertableEvent.RaiseAsync();
+            FilterInsertableTypes();
+            IsInsertOpen = true;
+            StatusMessage = _insertableTypes.Count > 0
+                ? "Drag a component onto a pipe run"
+                : "No pipe accessories or inline equipment are loaded in this model";
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("Insert", $"Listing types failed: {ex}");
+            StatusMessage = $"Could not list components: {ex.Message}";
+        }
+    }
+
+    partial void OnInsertFilterChanged(string value) => FilterInsertableTypes();
+
+    private void FilterInsertableTypes() =>
+        ListedInsertableTypes = _insertableTypes
+            .Where(t => t.Display.Contains(InsertFilter.Trim(), StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+    /// <summary>The runs a drop on a drawn line can mean; see <see cref="DropResolver.OnEdge"/>.</summary>
+    public IReadOnlyList<DropCandidate> ResolveDropOnEdge(string drawnFromId, string drawnToId, double fraction) =>
+        _sourceGraph is null || _currentGraph is null
+            ? []
+            : DropResolver.OnEdge(_sourceGraph, _currentGraph, drawnFromId, drawnToId, fraction);
+
+    public DropCandidate? ResolveDropOnNode(string nodeId) =>
+        _sourceGraph is null ? null : DropResolver.OnNode(_sourceGraph, nodeId);
+
+    /// <summary>Selects a run in Revit, so the user can tell parallel runs apart before choosing.</summary>
+    public async Task PreviewRunAsync(ConductorRun run)
+    {
+        // The selection event holds one request at a time; skipping a hover is harmless.
+        if (_runPreviewInFlight) return;
+        _runPreviewInFlight = true;
+        try
+        {
+            var ids = StopsOf(run)?.Skip(1).SkipLast(1).Select(s => s.ElementId).Distinct().ToList();
+            if (ids is { Count: > 0 })
+                await _setSelectionEvent.RaiseAsync(ids);
+        }
+        finally
+        {
+            _runPreviewInFlight = false;
+        }
+    }
+
+    public async Task InsertAsync(InsertableType type, DropCandidate drop)
+    {
+        if (_insertInFlight) return;
+        if (StopsOf(drop.Run) is not { } stops) return;
+
+        _insertInFlight = true;
+        StatusMessage = $"Inserting {type.Display}…";
+        try
+        {
+            // The redraw follows from Revit's own change event, as for any other edit.
+            var result = await _insertEvent.RaiseAsync(new InsertRequest(stops, drop.At, type.TypeId));
+            DebugLog.Write("Insert", $"{type.Display}: inserted={result.Inserted}, stale={result.IsStale}, {result.Message}");
+            if (result.IsStale)
+                await ExtractAndDisplaySelectedAsync();
+            else if (result.Inserted)
+                _statusAfterRefresh = result.Message;
+            StatusMessage = result.Message;
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("Insert", $"ERROR: {ex}");
+            StatusMessage = $"Insert error: {ex.Message}";
+        }
+        finally
+        {
+            _insertInFlight = false;
+        }
+    }
+
+    private List<RunStop>? StopsOf(ConductorRun run)
+    {
+        if (_sourceGraph is null) return null;
+        var nodes = _sourceGraph.Nodes.ToDictionary(n => n.Id);
+        if (run.NodeIds.Any(id => !nodes.ContainsKey(id))) return null;
+
+        return run.NodeIds
+            .Select(id => new RunStop(
+                nodes[id].ElementId,
+                nodes[id].Metadata.GetValueOrDefault("TapConnectorId") as int?))
+            .ToList();
+    }
+
     public async Task RequestInspectDataAsync(string? nodeId)
     {
         if (!IsInspectMode || _isLoadingInspect) return;
@@ -1271,6 +1400,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             try
             {
                 DisplayGraph(graph, label);
+                if (quiet && _statusAfterRefresh is not null)
+                    StatusMessage = _statusAfterRefresh;
+                _statusAfterRefresh = null;
             }
             finally
             {

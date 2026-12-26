@@ -3,9 +3,10 @@ namespace SbPlus.Core.Editing;
 /// <summary>
 /// A measured stretch of a run. <see cref="Length"/> is real model length in any one unit used
 /// throughout the run. Only a straight, rigid pipe or duct can be split; fittings and flex carry
-/// length but cannot take a component. A tapped pipe contributes one piece per stretch between taps.
+/// length but cannot take a component. <see cref="NodeIndex"/> is the entry of
+/// <see cref="ConductorRun.NodeIds"/> the piece belongs to. A tapped pipe contributes one piece per stretch between taps.
 /// </summary>
-public sealed record RunPiece(string Id, double Length, bool CanSplit);
+public sealed record RunPiece(int NodeIndex, double Length, bool CanSplit);
 
 public enum PlacementOutcome
 {
@@ -48,9 +49,18 @@ public static class RunPlacement
     public static double DistanceAtFraction(IReadOnlyList<RunPiece> pieces, double fraction) =>
         Math.Clamp(fraction, 0.0, 1.0) * pieces.Sum(p => p.Length);
 
-    /// <summary>Distance along the run to the middle of one piece.</summary>
-    public static double DistanceAtMiddle(IReadOnlyList<RunPiece> pieces, int pieceIndex) =>
-        pieces.Take(pieceIndex).Sum(p => p.Length) + pieces[pieceIndex].Length / 2;
+    /// <summary>
+    /// Distance along the run for a drop point. A piece's <see cref="RunPiece.NodeIndex"/> links it
+    /// to the run; anchors and zero-length joints may have no piece of their own.
+    /// </summary>
+    public static double DistanceAt(IReadOnlyList<RunPiece> pieces, DropPoint point) => point switch
+    {
+        DropPoint.Fraction f => DistanceAtFraction(pieces, f.Value),
+        DropPoint.AfterNode a => pieces.Where(p => p.NodeIndex <= a.Index).Sum(p => p.Length),
+        DropPoint.MiddleOfNode m => pieces.Where(p => p.NodeIndex < m.Index).Sum(p => p.Length)
+            + pieces.Where(p => p.NodeIndex == m.Index).Sum(p => p.Length) / 2,
+        _ => throw new ArgumentOutOfRangeException(nameof(point)),
+    };
 
     /// <summary>
     /// Finds the closest spot to <paramref name="distance"/> where a component of
