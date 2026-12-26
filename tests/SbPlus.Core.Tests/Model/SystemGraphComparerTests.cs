@@ -59,6 +59,18 @@ public class SystemGraphComparerTests
         Assert.False(SystemGraphComparer.DrawsTheSame(one, other));
     }
 
+    [Fact]
+    public void FlowDirection_Matters_ButNotTheEdgeOrientation()
+    {
+        SysNode[] nodes = [Node("A", 1), Node("B", 2)];
+        var forward = Graph(nodes, [EdgeFlow.With(Edge("A", "B"), FlowSense.Forward)]);
+
+        Assert.True(SystemGraphComparer.DrawsTheSame(
+            forward, Graph(nodes, [EdgeFlow.With(Edge("B", "A"), FlowSense.Reverse)])));
+        Assert.False(SystemGraphComparer.DrawsTheSame(
+            forward, Graph(nodes, [EdgeFlow.With(Edge("A", "B"), FlowSense.Reverse)])));
+    }
+
     private static SysNode Node(string id, long elementId) =>
         new() { Id = id, ElementId = elementId, Kind = NodeKind.Equipment };
 

@@ -1,12 +1,21 @@
+using SbPlus.Core.Electrical;
+using SbPlus.Core.Riser;
+using SbPlus.Core.Symbols;
+
 namespace SbPlus.Core.Model;
 
 /// <summary>Decides whether a re-extracted graph would draw differently from the one on screen.</summary>
 public static class SystemGraphComparer
 {
+    /// <summary>Written by the electrical extractor; one-lines are ordered by it.</summary>
+    private const string CircuitNumberKey = "CircuitNumber";
+
     /// <summary>
-    /// True when both graphs hold the same nodes, connections and critical path, in any order.
-    /// Edge direction, <c>Metadata</c> and the "Closing" flag are ignored: they depend on Revit's
+    /// True when both graphs hold the same nodes, connections, flow directions and critical path, in any order.
+    /// Edge direction, the "Closing" flag and other <c>Metadata</c> are ignored: they depend on Revit's
     /// enumeration order or are refreshed separately (labels), so they are no reason to redraw.
+    /// The exceptions are what a symbol is chosen from, the circuit of an edge and the level of a node, which decide
+    /// the drawing.
     /// </summary>
     public static bool DrawsTheSame(SystemGraph a, SystemGraph b)
     {
@@ -16,22 +25,32 @@ public static class SystemGraphComparer
         return a.Discipline == b.Discipline
             && a.Nodes.Count == b.Nodes.Count
             && a.Edges.Count == b.Edges.Count
+            && a.Levels.Select(LevelKey).ToHashSet().SetEquals(b.Levels.Select(LevelKey))
             && a.SystemIds.ToHashSet().SetEquals(b.SystemIds)
             && a.Nodes.Select(NodeKey).ToHashSet().SetEquals(b.Nodes.Select(NodeKey))
             && CountEdges(a).OrderBy(e => e.Key).SequenceEqual(CountEdges(b).OrderBy(e => e.Key))
             && SameCriticalPath(a.CriticalPath, b.CriticalPath);
     }
 
-    private static (string, long, NodeKind, string?, string?, NodeRole) NodeKey(SysNode n) =>
-        (n.Id, n.ElementId, n.Kind, n.Name, n.Category, n.Role);
+    private static (string, long, NodeKind, string?, string?, NodeRole, string?, string?, string?, string?, string?) NodeKey(SysNode n) =>
+        (n.Id, n.ElementId, n.Kind, n.Name, n.Category, n.Role, Text(n.Metadata, SymbolResolver.FamilyKey),
+            Text(n.Metadata, SymbolResolver.PartTypeKey), Text(n.Metadata, SymbolResolver.TypeImageKey),
+            Text(n.Metadata, PipeData.Level), Text(n.Metadata, PipeData.LevelElevation));
 
-    private static Dictionary<(string, string, EdgeKind, string), int> CountEdges(SystemGraph graph)
+    private static (string, double) LevelKey(LevelInfo level) => (level.Name, level.Elevation);
+
+    private static string? Text(IReadOnlyDictionary<string, object?> metadata, string key) =>
+        metadata.TryGetValue(key, out var value) ? value?.ToString() : null;
+
+    private static Dictionary<(string, string, EdgeKind, string, FlowSense, string, string), int> CountEdges(SystemGraph graph)
     {
-        var counts = new Dictionary<(string, string, EdgeKind, string), int>();
+        var counts = new Dictionary<(string, string, EdgeKind, string, FlowSense, string, string), int>();
         foreach (var e in graph.Edges)
         {
             var swap = string.CompareOrdinal(e.SourceId, e.TargetId) > 0;
-            var key = (swap ? e.TargetId : e.SourceId, swap ? e.SourceId : e.TargetId, e.Kind, e.ColorHex ?? "");
+            var key = (swap ? e.TargetId : e.SourceId, swap ? e.SourceId : e.TargetId, e.Kind, e.ColorHex ?? "",
+                swap ? EdgeFlow.Invert(EdgeFlow.Get(e)) : EdgeFlow.Get(e),
+                Text(e.Metadata, OneLineView.CircuitIdKey) ?? "", Text(e.Metadata, CircuitNumberKey) ?? "");
             counts[key] = counts.GetValueOrDefault(key) + 1;
         }
 
