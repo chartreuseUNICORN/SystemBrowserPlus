@@ -134,6 +134,7 @@ public static class GraphCompactor
             Edges = emitted,
             CriticalPath = graph.CriticalPath,
             Classifications = graph.Classifications,
+            Levels = graph.Levels,
         };
     }
 

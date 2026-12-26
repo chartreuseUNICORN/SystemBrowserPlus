@@ -40,7 +40,7 @@ internal static class PipeFacts
     }
 
     /// <summary>Adds level, connection height and flow of a piece of equipment.</summary>
-    public static void AddEquipment(Dictionary<string, object?> metadata, FamilyInstance equipment, long systemId)
+    public static void AddEquipment(Dictionary<string, object?> metadata, FamilyInstance equipment, long systemId, LevelResolver levels)
     {
         var heights = new List<double>();
         double flow = 0;
@@ -56,11 +56,7 @@ internal static class PipeFacts
         double? z = heights.Count > 0 ? heights.Average() : (equipment.Location as LocationPoint)?.Point.Z;
         if (z is not null) metadata[PipeData.Z] = z;
 
-        if (LevelOf(equipment, z) is { } level)
-        {
-            metadata[PipeData.Level] = level.Name;
-            metadata[PipeData.LevelElevation] = level.ProjectElevation;
-        }
+        levels.AddEquipmentLevel(metadata, equipment, z);
 
         if (flow > 0)
             metadata[PipeData.Flow] = UnitFormatUtils.Format(equipment.Document.GetUnits(), SpecTypeId.Flow, flow, false);
@@ -77,25 +73,5 @@ internal static class PipeFacts
             // Not every connector carries a flow.
             return 0;
         }
-    }
-
-    private static Level? LevelOf(FamilyInstance equipment, double? z)
-    {
-        var doc = equipment.Document;
-        foreach (var id in new[]
-                 {
-                     equipment.LevelId,
-                     equipment.get_Parameter(BuiltInParameter.INSTANCE_SCHEDULE_ONLY_LEVEL_PARAM)?.AsElementId(),
-                     equipment.get_Parameter(BuiltInParameter.FAMILY_LEVEL_PARAM)?.AsElementId(),
-                 })
-        {
-            if (id is not null && doc.GetElement(id) is Level level) return level;
-        }
-
-        // Equipment placed on a face or a work plane has no level: take the floor it stands above.
-        if (z is null) return null;
-        using var collector = new FilteredElementCollector(doc);
-        return collector.OfClass(typeof(Level)).Cast<Level>()
-            .Where(l => l.ProjectElevation <= z + 0.1).MaxBy(l => l.ProjectElevation);
     }
 }

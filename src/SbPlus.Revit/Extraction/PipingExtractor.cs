@@ -6,7 +6,7 @@ using SbPlus.Revit.App;
 
 namespace SbPlus.Revit.Extraction;
 
-public sealed class PipingExtractor : ISystemExtractor
+public sealed class PipingExtractor(LevelResolver levels) : ISystemExtractor
 {
     private TraversalState _state = null!;
     private long _systemId;
@@ -131,11 +131,11 @@ public sealed class PipingExtractor : ISystemExtractor
             junctionIds[i] = $"elem_{elemId}_j{i}";
             _state.AddNode(junctionIds[i], elemId, NodeKind.Junction,
                 GetElementName(element), element.Category?.Name,
-                new Dictionary<string, object?>
+                levels.AddLevelMetadata(new Dictionary<string, object?>
                 {
                     ["TapIndex"] = i,
                     ["TapCount"] = taps.Count,
-                });
+                }, element));
 
             tapEnds[i] = ConnectorEndpointReader.Read(taps[i].TapConnector);
             _state.RegisterTap(junctionIds[i], tapEnds[i]?.ConnectorId);
@@ -592,8 +592,11 @@ public sealed class PipingExtractor : ISystemExtractor
         }
         else if (kind == NodeKind.Equipment && element is FamilyInstance equipment)
         {
-            PipeFacts.AddEquipment(meta ??= new(), equipment, _systemId);
+            PipeFacts.AddEquipment(meta ??= new(), equipment, _systemId, levels);
         }
+
+        // Equipment got its level above, by the rules of the hydronic riser drawing.
+        if (kind != NodeKind.Equipment) meta = levels.AddLevelMetadata(meta, element);
 
         return ComponentMetadata.AddTo(meta, element);
     }

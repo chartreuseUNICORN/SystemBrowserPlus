@@ -275,6 +275,15 @@ it off gives the process loop layout as before. Check two readings of the model 
 text, and the level of equipment hung from the floor above. Rules: `docs\riser-layout.md`. Done when: each bullet
 observed; failures become new items here.
 
+### 24. Building levels live check (human, ~10 min)
+Extraction records the document's levels on the graph and a level on every piping and duct node; it compiles, but
+nobody has run it in Revit. Run `rvtharness query --file tools\rvtharness-snippets\level-probe.cs` and fill in the
+"Observed" column of `docs\recon\levels-2026-09-09.md`; run `rvtharness reload-run extract-system` and read
+`=== LEVELS ===` in `Extract_*.txt`: few nodes without a level, few from `Geometry`, lowest and highest node on the
+right floor. Then check that the riser drawing of CHWS 1 + CHWR 4 has every unit on the same floor as before.
+Electrical nodes have no level yet, only the graph does. Done when: each bullet observed; failures become new items
+here.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

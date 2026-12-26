@@ -50,10 +50,11 @@ public class ExtractSystemCommand : IExternalCommand
 
         string? lastPerSystemPath = null;
         var extracted = 0;
+        var levels = new LevelResolver(doc);
 
         foreach (var system in systems)
         {
-            var graph = RevitSystemService.ExtractSystem(doc, system.Id.Value, roles);
+            var graph = RevitSystemService.ExtractSystem(doc, system.Id.Value, roles, levels);
             if (graph == null)
             {
                 summary.AppendLine($"--- {system.Name} (Id:{system.Id.Value}): extraction returned null");
@@ -158,6 +159,8 @@ public class ExtractSystemCommand : IExternalCommand
         AppendCompactSummary(combined, graph);
         combined.AppendLine();
         GraphEndpointSummary.Append(combined, graph);
+        combined.AppendLine();
+        GraphLevelSummary.Append(combined, graph);
         combined.AppendLine();
         combined.AppendLine("=== GRAPH JSON ===");
         combined.AppendLine(json);

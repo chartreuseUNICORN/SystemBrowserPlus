@@ -14,9 +14,11 @@ public static class PipeData
     public const string Supply = "Supply";
     public const string Return = "Return";
 
-    /// <summary>On equipment: name and elevation of its reference level.</summary>
+    /// <summary>On any node: name and project elevation of the level it belongs to.</summary>
     public const string Level = "Level";
     public const string LevelElevation = "LevelElevation";
+    /// <summary>On any node: how its level was found, one of <see cref="LevelSources"/>. For diagnostics.</summary>
+    public const string LevelSource = "LevelSource";
 
     /// <summary>On pipes and equipment: elevation of the centre or of the connectors.</summary>
     public const string Z = "Z";
@@ -29,7 +31,7 @@ public static class PipeData
     public const string Flow = "Flow";
 
     /// <summary>Keys that only serve the layout, so tooltips leave them out.</summary>
-    public static bool IsInternal(string key) => key is Z or Length or Rise or LevelElevation;
+    public static bool IsInternal(string key) => key is Z or Length or Rise or LevelElevation or LevelSource;
 
     /// <summary>
     /// Adds one stretch of pipe to the metadata of an edge that stands for several. Lengths and
@@ -59,6 +61,16 @@ public static class PipeData
         metadata.GetValueOrDefault(key) as string is { Length: > 0 } s ? s : null;
 
     /// <summary>
+    /// The floor a hydronic riser drawing puts a node on, or null. Every node may carry a level,
+    /// but that drawing's rules are written for piped equipment only. The extractor marks it with
+    /// <see cref="Z"/>, which equipment merged in from a duct system does not have.
+    /// </summary>
+    internal static (string Name, double Elevation)? EquipmentFloor(SysNode node) =>
+        node.Kind == NodeKind.Equipment && node.Metadata.ContainsKey(Z) && Text(node.Metadata, Level) is { } name
+            ? (name, Number(node.Metadata, LevelElevation) ?? 0)
+            : null;
+
+    /// <summary>
     /// The label of a component on a riser drawing: its tag, then its flow. Equipment in the plant
     /// also names its level, because the plant is drawn at the bottom wherever it really is.
     /// </summary>
@@ -74,7 +86,7 @@ public static class PipeData
 
         label = tag ?? node.Name ?? label;
         if (Text(node.Metadata, Flow) is { } flow) label += "\n" + flow;
-        if (node.Role == NodeRole.HeatTransfer && Text(node.Metadata, Level) is { } level) label += "\n" + level;
+        if (node.Role == NodeRole.HeatTransfer && EquipmentFloor(node) is { } floor) label += "\n" + floor.Name;
         return label;
     }
 }

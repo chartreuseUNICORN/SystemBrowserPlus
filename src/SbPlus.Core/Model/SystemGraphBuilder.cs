@@ -11,6 +11,7 @@ public sealed class SystemGraphBuilder
     private readonly List<SysNode> _nodes = [];
     private readonly List<EdgeBuilder> _edges = [];
     private readonly List<string> _classifications = [];
+    private readonly Dictionary<long, LevelInfo> _levels = [];
     private readonly Dictionary<string, NodeRole> _nodeRoles = [];
 
     private sealed class EdgeBuilder
@@ -58,6 +59,18 @@ public sealed class SystemGraphBuilder
             _classifications.Add(classification);
         }
 
+        return this;
+    }
+
+    /// <summary>
+    /// Records a building level of the source document. Levels are keyed by
+    /// <see cref="LevelInfo.ElementId"/> (adding the same level twice keeps the first) and
+    /// <see cref="Build"/> emits them ascending by <see cref="LevelInfo.Elevation"/> regardless
+    /// of the order they arrive in.
+    /// </summary>
+    public SystemGraphBuilder AddLevel(LevelInfo level)
+    {
+        _levels.TryAdd(level.ElementId, level);
         return this;
     }
 
@@ -244,6 +257,10 @@ public sealed class SystemGraphBuilder
                 .ToList(),
             Edges = edges,
             Classifications = _classifications.ToList(),
+            Levels = _levels.Values
+                .OrderBy(l => l.Elevation)
+                .ThenBy(l => l.ElementId)
+                .ToList(),
         };
     }
 }

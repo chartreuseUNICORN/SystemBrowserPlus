@@ -64,12 +64,14 @@ public static class RevitSystemService
         DebugLog.Write("Service", $"ExtractSystemType: colorHex={colorHex ?? "(null)"}");
 
         var roles = ClassifyRoles(doc, matchingIds);
+        // The levels belong to the document, so one resolver serves the whole run.
+        var levels = new LevelResolver(doc);
 
         var graphs = new List<SystemGraph>();
         foreach (var systemId in matchingIds)
         {
             DebugLog.Write("Service", $"ExtractSystemType: extracting systemId={systemId}");
-            var graph = ExtractSystem(doc, systemId, roles);
+            var graph = ExtractSystem(doc, systemId, roles, levels);
             if (graph is null)
             {
                 DebugLog.Write("Service", $"ExtractSystemType: systemId={systemId} returned null");
@@ -89,7 +91,8 @@ public static class RevitSystemService
             return null;
         }
 
-        var merged = GraphMerger.Merge(graphs);
+        // Merging builds a fresh graph that knows nothing about levels.
+        var merged = GraphMerger.Merge(graphs) with { Levels = levels.Levels };
         DebugLog.Write("Service", $"ExtractSystemType: merged → {merged.Nodes.Count} nodes, {merged.Edges.Count} edges, {merged.SystemIds.Count} systems");
         return merged;
     }
@@ -127,7 +130,10 @@ public static class RevitSystemService
         return roles.Count == 0 ? null : roles;
     }
 
-    public static SystemGraph? ExtractSystem(Document doc, long systemId, IReadOnlyDictionary<long, NodeRole>? roles = null)
+    /// <summary>Extracts one system, with the levels of the document on the graph.</summary>
+    /// <param name="levels">Shared by callers that extract several systems; null reads the levels again.</param>
+    public static SystemGraph? ExtractSystem(
+        Document doc, long systemId, IReadOnlyDictionary<long, NodeRole>? roles = null, LevelResolver? levels = null)
     {
         var element = doc.GetElement(new ElementId(systemId));
         if (element is not MEPSystem system)
@@ -138,10 +144,11 @@ public static class RevitSystemService
 
         DebugLog.Write("Service", $"ExtractSystem: systemId={systemId}, type={system.GetType().Name}, name={system.Name}");
 
+        levels ??= new LevelResolver(doc);
         ISystemExtractor? extractor = system switch
         {
-            PipingSystem => new PipingExtractor(),
-            MechanicalSystem => new DuctExtractor(),
+            PipingSystem => new PipingExtractor(levels),
+            MechanicalSystem => new DuctExtractor(levels),
             ElectricalSystem => new ElectricalExtractor(),
             _ => null,
         };
@@ -154,7 +161,7 @@ public static class RevitSystemService
 
         var graph = extractor.Extract(system, doc, roles);
         DebugLog.Write("Service", $"ExtractSystem: {extractor.GetType().Name} returned {(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
-        return graph;
+        return graph is null ? null : graph with { Levels = levels.Levels };
     }
 
     /// <summary>
@@ -176,6 +183,7 @@ public static class RevitSystemService
         if (mepIds.Count == 0) return null;
 
         var roles = ClassifyRoles(doc, mepIds);
+        var levels = new LevelResolver(doc);
 
         var graphs = new List<SystemGraph>();
         var typeNames = new List<string>();
@@ -188,7 +196,7 @@ public static class RevitSystemService
             var element = doc.GetElement(new ElementId(systemId));
             var systemRoles = element is PipingSystem ? roles : null;
 
-            var graph = ExtractSystem(doc, systemId, systemRoles);
+            var graph = ExtractSystem(doc, systemId, systemRoles, levels);
             if (graph is null)
             {
                 DebugLog.Write("Service", $"ExtractSystems: systemId={systemId} returned null");
@@ -233,7 +241,7 @@ public static class RevitSystemService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(t => t, StringComparer.OrdinalIgnoreCase));
 
-        var merged = GraphMerger.Merge(graphs) with { SystemTypeName = mergedTypeName };
+        var merged = GraphMerger.Merge(graphs) with { SystemTypeName = mergedTypeName, Levels = levels.Levels };
         DebugLog.Write("Service", $"ExtractSystems: merged {graphs.Count} graphs → {merged.Nodes.Count} nodes, {merged.Edges.Count} edges, {merged.SystemIds.Count} systems, type='{mergedTypeName}'");
         return merged;
     }
@@ -265,9 +273,10 @@ public static class RevitSystemService
     public static SystemGraph? ExtractElectricalPanels(Document doc, IReadOnlyList<long> panelIds)
     {
         var graphs = new List<SystemGraph>();
+        var levels = new LevelResolver(doc);
         foreach (var panelId in panelIds)
         {
-            var graph = ExtractElectricalPanel(doc, panelId);
+            var graph = ExtractElectricalPanel(doc, panelId, levels);
             if (graph is not null && graph.Nodes.Count > 0)
                 graphs.Add(graph);
         }
@@ -278,7 +287,7 @@ public static class RevitSystemService
         {
             0 => null,
             1 => graphs[0],
-            _ => GraphMerger.Merge(graphs),
+            _ => GraphMerger.Merge(graphs) with { Levels = levels.Levels },
         };
     }
 
@@ -340,7 +349,7 @@ public static class RevitSystemService
         return result;
     }
 
-    public static SystemGraph? ExtractElectricalPanel(Document doc, long panelElementId)
+    public static SystemGraph? ExtractElectricalPanel(Document doc, long panelElementId, LevelResolver? levels = null)
     {
         ElectricalSystem? circuit = null;
         foreach (var es in new FilteredElementCollector(doc)
@@ -363,7 +372,7 @@ public static class RevitSystemService
         var extractor = new ElectricalExtractor();
         var graph = extractor.Extract(circuit, doc);
         DebugLog.Write("Service", $"ExtractElectricalPanel: panel={panelElementId} → {graph.Nodes.Count} nodes, {graph.Edges.Count} edges");
-        return graph;
+        return graph with { Levels = (levels ?? new LevelResolver(doc)).Levels };
     }
 
     public static SystemGraph? ExtractAllElectricalPanels(Document doc, string systemTypeName)
@@ -398,11 +407,12 @@ public static class RevitSystemService
         }
 
         var graphs = new List<SystemGraph>();
+        var levels = new LevelResolver(doc);
 
         var topLevel = panelIds.Where(id => !childIds.Contains(id)).ToList();
         foreach (var panelId in topLevel)
         {
-            var graph = ExtractElectricalPanel(doc, panelId);
+            var graph = ExtractElectricalPanel(doc, panelId, levels);
             if (graph is not null)
                 graphs.Add(graph);
         }
@@ -412,7 +422,7 @@ public static class RevitSystemService
         {
             var graph = extractor.Extract(circuit, doc);
             if (graph is not null && graph.Nodes.Count > 0)
-                graphs.Add(graph);
+                graphs.Add(graph with { Levels = levels.Levels });
         }
 
         DebugLog.Write("Service", $"ExtractAllElectricalPanels: type={systemTypeName}, panels={panelIds.Count}, topLevel={topLevel.Count}, panelless={panellessCircuits.Count}, graphs={graphs.Count}");
@@ -421,7 +431,7 @@ public static class RevitSystemService
         {
             0 => null,
             1 => graphs[0],
-            _ => GraphMerger.Merge(graphs),
+            _ => GraphMerger.Merge(graphs) with { Levels = levels.Levels },
         };
     }
 

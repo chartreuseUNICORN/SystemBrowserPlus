@@ -106,12 +106,7 @@ internal sealed class RiserLayout
     {
         var circuits = _skeleton.Circuits;
         foreach (var id in circuits.SelectMany(c => c.Loads))
-        {
-            var metadata = _skeleton.Node(id).Metadata;
-            _levels[id] = PipeData.Text(metadata, PipeData.Level) is { } name
-                ? (name, PipeData.Number(metadata, PipeData.LevelElevation) ?? 0)
-                : (NoLevel, double.MinValue);
-        }
+            _levels[id] = PipeData.EquipmentFloor(_skeleton.Node(id)) ?? (NoLevel, double.MinValue);
 
         var levels = _levels.Values.Distinct()
             .OrderByDescending(l => l.Elevation).ThenBy(l => l.Name, StringComparer.Ordinal).ToList();

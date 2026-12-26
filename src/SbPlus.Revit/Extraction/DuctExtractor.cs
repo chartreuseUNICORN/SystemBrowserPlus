@@ -6,7 +6,7 @@ using SbPlus.Revit.App;
 
 namespace SbPlus.Revit.Extraction;
 
-public sealed class DuctExtractor : ISystemExtractor
+public sealed class DuctExtractor(LevelResolver levels) : ISystemExtractor
 {
     private TraversalState _state = null!;
 
@@ -129,11 +129,11 @@ public sealed class DuctExtractor : ISystemExtractor
             junctionIds[i] = $"elem_{elemId}_j{i}";
             _state.AddNode(junctionIds[i], elemId, NodeKind.Junction,
                 GetElementName(element), element.Category?.Name,
-                new Dictionary<string, object?>
+                levels.AddLevelMetadata(new Dictionary<string, object?>
                 {
                     ["TapIndex"] = i,
                     ["TapCount"] = taps.Count,
-                });
+                }, element));
 
             tapEnds[i] = ConnectorEndpointReader.Read(taps[i].TapConnector);
             _state.RegisterTap(junctionIds[i], tapEnds[i]?.ConnectorId);
@@ -547,7 +547,7 @@ public sealed class DuctExtractor : ISystemExtractor
         return type?.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_MARK)?.AsString();
     }
 
-    private static Dictionary<string, object?>? BuildMetadata(Element element, NodeKind kind)
+    private Dictionary<string, object?>? BuildMetadata(Element element, NodeKind kind)
     {
         Dictionary<string, object?>? meta = null;
 
@@ -570,6 +570,6 @@ public sealed class DuctExtractor : ISystemExtractor
             }
         }
 
-        return ComponentMetadata.AddTo(meta, element);
+        return ComponentMetadata.AddTo(levels.AddLevelMetadata(meta, element), element);
     }
 }

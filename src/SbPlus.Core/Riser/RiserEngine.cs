@@ -163,7 +163,7 @@ internal static class RiserEngine
         if (positions.Count == system.Nodes.Count) return;
 
         var rows = system.Nodes.Where(n => positions.ContainsKey(n.Id) && layout.IsLoad(n.Id))
-            .GroupBy(n => PipeData.Text(n.Metadata, PipeData.Level) ?? "")
+            .GroupBy(n => PipeData.EquipmentFloor(n)?.Name ?? "")
             .ToDictionary(g => g.Key, g => positions[g.First().Id].Y);
         var stubs = skeleton.Stubs.Select(s => s.Node).ToHashSet(StringComparer.Ordinal);
         var loose = system.Nodes.Where(n => !positions.ContainsKey(n.Id) && !stubs.Contains(n.Id))
@@ -175,7 +175,7 @@ internal static class RiserEngine
         var used = new Dictionary<double, int>();
         foreach (var node in loose[true])
         {
-            var y = rows.GetValueOrDefault(PipeData.Text(node.Metadata, PipeData.Level) ?? "", bottom);
+            var y = rows.GetValueOrDefault(PipeData.EquipmentFloor(node)?.Name ?? "", bottom);
             var column = used[y] = used.GetValueOrDefault(y) + 1;
             positions[node.Id] = new Pt(layout.Right + unitWidth * column, y);
             right = Math.Max(right, layout.Right + unitWidth * (column + 0.5));

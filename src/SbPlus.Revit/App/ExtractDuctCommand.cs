@@ -59,6 +59,8 @@ public class ExtractDuctCommand : IExternalCommand
         combined.AppendLine();
         GraphEndpointSummary.Append(combined, graph);
         combined.AppendLine();
+        GraphLevelSummary.Append(combined, graph);
+        combined.AppendLine();
         combined.AppendLine("=== GRAPH JSON ===");
         combined.AppendLine(json);
 
