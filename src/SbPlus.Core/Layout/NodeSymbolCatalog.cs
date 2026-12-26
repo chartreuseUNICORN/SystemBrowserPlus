@@ -69,6 +69,13 @@ public static class NodeSymbolCatalog
                 FallbackFormat = "[Name]",
             },
         },
+        // Spares, spaces and grouped loads: text standing in for something with no single element.
+        [NodeKind.CircuitSummary] = new NodeSymbolConfig
+        {
+            Shape = SymbolShape.Box,
+            OutlineColor = SymbolColor.Gray,
+            Label = new LabelDef { Format = "[Name]" },
+        },
         [NodeKind.Interface] = new NodeSymbolConfig
         {
             Shape = SymbolShape.DoubleCircle,

@@ -1,14 +1,16 @@
 using System.Globalization;
 using Microsoft.Msagl.Core.Geometry.Curves;
 using Microsoft.Msagl.Drawing;
+using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
 using SbPlus.Core.Settings;
 
 namespace SbPlus.Core.Layout;
 
 public static class MsaglGraphAdapter
 {
-    private static readonly Color CriticalPathColor = new(220, 50, 50);
+    internal static readonly Color CriticalPathColor = new(220, 50, 50);
 
     // The WPF viewer clamps any node whose text-derived size falls below GraphAttr's
     // default MinNodeWidth/MinNodeHeight (13.5 x 9), and Shape.Diamond doubles that
@@ -34,11 +36,25 @@ public static class MsaglGraphAdapter
 
         var ds = settings ?? DefaultSettingsFor(systemGraph.Discipline);
 
+        var effective = LayoutSelector.Resolve(systemGraph, ds);
+        if (effective == LayoutDirection.Riser)
+            graph.UserData = new RiserDiagram
+            {
+                Graph = systemGraph,
+                MinDrop = ds.RiserMinDrop,
+                EqualLengthTolerance = ds.RiserEqualLengthPercent / 100,
+            };
+        else if (effective == LayoutDirection.PlumbingRiser)
+            // Everything but the risers themselves runs along its floor.
+            graph.UserData = new ConstructivePlan { Graph = systemGraph, Placer = new PlumbingRiserLayout(), Horizontal = true };
+
         foreach (var node in systemGraph.Nodes)
         {
             var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, ds, node.Role);
             var msaglNode = graph.AddNode(node.Id);
             msaglNode.LabelText = LabelResolver.Resolve(node, config.Label);
+            if (effective == LayoutDirection.Riser)
+                msaglNode.LabelText = PipeData.Label(node, msaglNode.LabelText, ds);
             ApplyNodeStyle(msaglNode, config);
 
             if (cpElements?.Contains(node.ElementId) == true)
@@ -48,9 +64,18 @@ public static class MsaglGraphAdapter
             }
         }
 
+        var passThroughNodes = systemGraph.Discipline == Discipline.Electrical
+            ? null
+            : FindPassThroughNodes(systemGraph);
+
         foreach (var edge in edges)
         {
             var msaglEdge = graph.AddEdge(edge.SourceId, edge.TargetId);
+            if (passThroughNodes is not null)
+            {
+                ApplyFlowArrow(msaglEdge, edge, passThroughNodes);
+            }
+
             if (edge.Kind == EdgeKind.Logical)
             {
                 msaglEdge.Attr.AddStyle(Style.Dashed);
@@ -67,9 +92,9 @@ public static class MsaglGraphAdapter
                 msaglEdge.Attr.Color = CriticalPathColor;
                 msaglEdge.Attr.LineWidth = 3;
             }
-        }
 
-        var effective = LayoutSelector.Resolve(systemGraph, ds);
+            msaglEdge.UserData = edge;
+        }
 
         if (effective == LayoutDirection.ProcessLoop)
         {
@@ -87,6 +112,42 @@ public static class MsaglGraphAdapter
         graph.LayoutAlgorithmSettings = sugiyamaSettings;
 
         return graph;
+    }
+
+    /// <summary>
+    /// Puts the arrowhead at the end the fluid actually flows to. MSAGL draws a head at every
+    /// edge's target unless told otherwise, and edges point away from the root rather than along
+    /// the flow, so both ends are always set explicitly; unknown flow gets no arrow at all.
+    /// Edges flowing into plain pipe or a two-port fitting get none either, which leaves one
+    /// arrow per run whether or not the graph is compacted.
+    /// </summary>
+    private static void ApplyFlowArrow(Edge msaglEdge, SysEdge edge, HashSet<string> passThroughNodes)
+    {
+        var flow = EdgeFlow.Get(edge);
+        msaglEdge.Attr.ArrowheadAtTarget =
+            flow == FlowSense.Forward && !passThroughNodes.Contains(edge.TargetId)
+                ? ArrowStyle.Normal
+                : ArrowStyle.None;
+        msaglEdge.Attr.ArrowheadAtSource =
+            flow == FlowSense.Reverse && !passThroughNodes.Contains(edge.SourceId)
+                ? ArrowStyle.Normal
+                : ArrowStyle.None;
+    }
+
+    private static HashSet<string> FindPassThroughNodes(SystemGraph graph)
+    {
+        var degree = new Dictionary<string, int>();
+        foreach (var edge in graph.Edges)
+        {
+            degree[edge.SourceId] = degree.GetValueOrDefault(edge.SourceId) + 1;
+            degree[edge.TargetId] = degree.GetValueOrDefault(edge.TargetId) + 1;
+        }
+
+        return graph.Nodes
+            .Where(n => n.Kind is NodeKind.Segment or NodeKind.InlineComponent
+                && degree.GetValueOrDefault(n.Id) == 2)
+            .Select(n => n.Id)
+            .ToHashSet();
     }
 
     private static DisciplineSettings DefaultSettingsFor(Discipline discipline) =>
@@ -131,7 +192,8 @@ public static class MsaglGraphAdapter
         _ => Shape.Box,
     };
 
-    private static IReadOnlyList<SysEdge> OrientEdgesFromRoot(SystemGraph graph)
+    /// <summary>Points every edge away from the root. Internal for tests.</summary>
+    internal static IReadOnlyList<SysEdge> OrientEdgesFromRoot(SystemGraph graph)
     {
         if (graph.Edges.Count == 0 || graph.Nodes.Count == 0)
             return graph.Edges;
@@ -177,7 +239,8 @@ public static class MsaglGraphAdapter
             var edge = graph.Edges[i];
             if (edgeDirection.TryGetValue(i, out var dir))
             {
-                result.Add(edge with { SourceId = dir.from, TargetId = dir.to });
+                // Reversed() carries the endpoints and the flow direction across with the ids.
+                result.Add(dir.from == edge.SourceId ? edge : edge.Reversed());
             }
             else
             {

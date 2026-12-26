@@ -11,6 +11,7 @@ public sealed class SystemGraphBuilder
     private readonly List<SysNode> _nodes = [];
     private readonly List<EdgeBuilder> _edges = [];
     private readonly List<string> _classifications = [];
+    private readonly Dictionary<long, LevelInfo> _levels = [];
     private readonly Dictionary<string, NodeRole> _nodeRoles = [];
 
     private sealed class EdgeBuilder
@@ -19,6 +20,10 @@ public sealed class SystemGraphBuilder
         public required string TargetId { get; init; }
         public required EdgeKind Kind { get; init; }
         public string? ColorHex { get; init; }
+        public EdgeEndpoint? SourceEnd { get; set; }
+        public EdgeEndpoint? TargetEnd { get; set; }
+        public long? SystemId { get; init; }
+        public string? SystemClassification { get; init; }
         public List<InlineComponent> InlineComponents { get; } = [];
         public Dictionary<string, object?>? Metadata { get; init; }
     }
@@ -54,6 +59,18 @@ public sealed class SystemGraphBuilder
             _classifications.Add(classification);
         }
 
+        return this;
+    }
+
+    /// <summary>
+    /// Records a building level of the source document. Levels are keyed by
+    /// <see cref="LevelInfo.ElementId"/> (adding the same level twice keeps the first) and
+    /// <see cref="Build"/> emits them ascending by <see cref="LevelInfo.Elevation"/> regardless
+    /// of the order they arrive in.
+    /// </summary>
+    public SystemGraphBuilder AddLevel(LevelInfo level)
+    {
+        _levels.TryAdd(level.ElementId, level);
         return this;
     }
 
@@ -102,8 +119,16 @@ public sealed class SystemGraphBuilder
         return SetNodeRole(id, role);
     }
 
+    /// <summary>
+    /// Adds an edge and returns its index, which <see cref="AddInlineComponent"/> and
+    /// <see cref="SetEdgeEnds"/> address it by. <paramref name="sourceEnd"/> describes the
+    /// connector on <paramref name="sourceId"/>'s element and <paramref name="targetEnd"/>
+    /// the one on <paramref name="targetId"/>'s; leave either null when it is not known.
+    /// </summary>
     public int AddEdge(string sourceId, string targetId, EdgeKind kind,
-        string? colorHex = null, Dictionary<string, object?>? metadata = null)
+        string? colorHex = null, Dictionary<string, object?>? metadata = null,
+        EdgeEndpoint? sourceEnd = null, EdgeEndpoint? targetEnd = null,
+        long? systemId = null, string? systemClassification = null)
     {
         _edges.Add(new EdgeBuilder
         {
@@ -112,8 +137,23 @@ public sealed class SystemGraphBuilder
             Kind = kind,
             ColorHex = colorHex,
             Metadata = metadata,
+            SourceEnd = sourceEnd,
+            TargetEnd = targetEnd,
+            SystemId = systemId,
+            SystemClassification = systemClassification,
         });
         return _edges.Count - 1;
+    }
+
+    /// <summary>
+    /// Overwrites the endpoints of an already-added edge, for callers that only learn the
+    /// far-side connector after the edge exists. Passing null clears that end.
+    /// </summary>
+    public SystemGraphBuilder SetEdgeEnds(int edgeIndex, EdgeEndpoint? sourceEnd, EdgeEndpoint? targetEnd)
+    {
+        _edges[edgeIndex].SourceEnd = sourceEnd;
+        _edges[edgeIndex].TargetEnd = targetEnd;
+        return this;
     }
 
     public SystemGraphBuilder AddInlineComponent(
@@ -195,6 +235,10 @@ public sealed class SystemGraphBuilder
                 TargetId = e.TargetId,
                 Kind = e.Kind,
                 ColorHex = e.ColorHex,
+                SourceEnd = e.SourceEnd,
+                TargetEnd = e.TargetEnd,
+                SystemId = e.SystemId,
+                SystemClassification = e.SystemClassification,
                 InlineComponents = e.InlineComponents.ToList(),
                 Metadata = e.Metadata is not null
                     ? new Dictionary<string, object?>(e.Metadata)
@@ -213,6 +257,10 @@ public sealed class SystemGraphBuilder
                 .ToList(),
             Edges = edges,
             Classifications = _classifications.ToList(),
+            Levels = _levels.Values
+                .OrderBy(l => l.Elevation)
+                .ThenBy(l => l.ElementId)
+                .ToList(),
         };
     }
 }

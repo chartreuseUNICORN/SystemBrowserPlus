@@ -140,12 +140,18 @@ after the picker rewrite. Task: delete them (and `EnumerateElectricalPanels` if 
 inline it), rebuild, grep for references in `tests\` and `src\`. Done when: build clean and `grep` finds no
 callers.
 
-### 8. Flow-direction rendering on return edges
-Both supply and return graphs orient edges away from the heat-transfer source (so Sugiyama sees no directed
-cycles); return flow therefore runs against edge direction. Task: (a) `TraversalState`/`PipingExtractor` stamp
-`Metadata["FlowReversed"]=true` on edges of `ReturnHydronic` systems; (b) `MsaglGraphAdapter` sets
-`edge.Attr.ArrowheadAtSource/ArrowheadAtTarget` accordingly (MSAGL `EdgeAttr`); (c) test in
-`MsaglGraphAdapterTests`. Done when: arrowheads on CHWR 4 edges point toward the chillers.
+### 8. Flow arrows: live check
+Implemented for piping and duct. Edges still point away from the root for layout; the real direction is stored
+in `SysEdge.Metadata["FlowReversed"]` (`EdgeFlow`: true = target to source, false = known forward, absent =
+unknown). `FlowReader` reads it from the connector directions on both sides of each connection,
+`FlowInference` fills gaps by continuity through pipes, fittings, tees and valves, and `GraphCompactor` carries
+it onto compact edges. `MsaglGraphAdapter` draws one arrowhead per run at the downstream end and none where
+the direction is unknown. Electrical arrows are unchanged.
+Task: on CHWS 1 + CHWR 4 confirm that return arrows point toward the chillers and supply arrows away from them,
+through the pumps to the AHU, with Compact layout on and off; then one supply and one return duct system. Read
+the `Flow (full)` / `Flow (compact)` lines in `Extract_summary_*.txt` for the unknown count. Also check a tapped
+pipe or duct that is reached through a tap: its junction links were corrected as part of this work
+(`TraversalState.RegisterPort`). Done when: each bullet observed.
 
 ### 9. Duct loops and roles — live check
 `DuctExtractor` shares `TraversalState` (closing edges) and ignores roles by design. Task: run
@@ -159,7 +165,10 @@ Add expected-graph JSON for CHWS 1, CHWR 4 and their merge to `tests\fixtures\` 
 `Extract_*.txt` GRAPH JSON sections; add a round-trip + `GraphMerger` test over them in
 `tests\SbPlus.Core.Tests\`. Follow `.claude\skills\test-fixtures.md`. Done when: fixtures exist and tests use them.
 
-### 11. P&ID-fidelity layout (next phase, design only for now)
+### 11. P&ID-fidelity layout
+**Built as the riser layout** (rules and design: `docs\riser-layout.md`; live check: item 23). It replaces the ladder
+rules below: the user chose risers by floor over left-to-right rails. Kept for the viewer findings.
+
 When Sugiyama+constraints is judged insufficient: Core computes node coordinates itself (bus + branches),
 sizes nodes from label metrics, sets `GeometryNode.BoundaryCurve`/`Center`, routes edges with
 `LayoutHelpers.RouteAndLabelEdges`, and the pane sets `GraphViewer.NeedToCalculateLayout = false` before
@@ -233,6 +242,51 @@ into edges. Task: either surface a UI hint that per-category node overrides don'
 extend the override resolver to apply matching overrides to compact edge styling instead. Done when: decided
 and, if implemented, covered by a test.
 
+### 18. Edge endpoints and system tags: live check
+Piping and duct edges record the connector at each end (`SysEdge.SourceEnd`/`TargetEnd`: connector id, flow
+direction, world and family-local origin and normal) and their system (`SystemId`, `SystemClassification`).
+`SysEdge.Reversed()` swaps ids and ends and inverts `FlowReversed` together; use it for every flip. An end stays
+null when it is not known, including a closing edge that lands on a tapped run anywhere but the junction's own
+tap. `ElectricalExtractor` records no ends yet; `RevitSystemService.ExtractSystems` fills missing system tags only.
+**Not yet run in Revit.** Task: run `tools\rvtharness-snippets\connector-endpoint-probe.cs`, then
+`reload-run extract-system` and `extract-duct`, and read `=== ENDPOINTS ===`. Questions to answer:
+`docs\recon\connector-endpoints-2026-09-08.md`. Done when: the note's "Observed" column is filled in and edge
+counts are unchanged.
+
+### 20. Component symbols live checklist (human, ~10 min)
+Built and unit-tested without Revit; the pane itself has not been seen running. On CHWS 1 + CHWR 4, then a duct
+system: valves, fittings, pumps and equipment draw as symbols; lines end on their connection points; dragging a
+component re-snaps its lines when the mouse is released; selecting an element in Revit tints its symbol; hover,
+click and critical path still work on symbols; PNG, SVG and To Sheet include them; settings flyout "Component
+Symbols" (on/off, snap mode, run-in, rules) applies and persists. Watch the pause on graphs near 400 lines:
+routing took about 2.5 s for 385 lines on a Linux test machine. Code: `src\SbPlus.Core\Symbols\`,
+`src\SbPlus.Revit\UI\Controls\SymbolVisual.cs`. Then the user's own symbols (`docs\symbol-files.md`): "Open" creates the
+folder with `ExampleValve.json`; a rule using it draws it after Apply; an edited file shows after the next Apply; a
+broken file is named in red in the flyout; a symbol with `"typeImage": true` shows the family's type image (check
+the picture's quality and background); a `{Mark}` text slot follows a change of Mark in Revit. Done when: each bullet observed; failures become new items here.
+
+### 23. Riser layout live checklist (human, ~15 min)
+Built, compiled and unit-tested without Revit; not yet seen in the pane. On CHWS 1 + CHWR 4: plant bottom left, floors
+named and in order, supply riser left of return, headers in the order they are piped, equipment labels with flow in
+project units, sizes on supply lines, breaks where lines cross. Then: selecting a pipe in Revit highlights its line and
+the crossing pieces on it; dragging a component puts it back; critical path still colours runs; PNG, SVG and To Sheet
+include floor lines and sizes; settings "Riser layout", drop height and equal length apply and persist, and switching
+it off gives the process loop layout as before. Check two readings of the model in particular: `RBS_CALCULATED_SIZE`
+text, and the level of equipment hung from the floor above. Rules: `docs\riser-layout.md`. Done when: each bullet
+observed; failures become new items here.
+
+### Electrical one-line: live check of the data and settings (human, ~10 min)
+Loads now connect straight to their panel, a panel or transfer switch fed by two boards keeps both feeds, and
+circuit rating/frame/poles, spares, spaces and main breaker ratings are read (`ElectricalGraphAssembler`,
+`OneLineView`, `OneLineSettings`, `ElectricalExtractor`). Not yet run in Revit. To confirm on a model with
+panel schedules:
+- Hovering a feeder shows Rating, Frame and Poles; hovering a panel shows MainBreakerRating. Blank values mean
+  the parameter is unset in the model or the wrong one is being read.
+- Spares and spaces from the panel schedule appear on their panel (assumes `BaseEquipment` is set on them).
+- A panel or transfer switch with two sources shows two incoming lines.
+- The flyout's Loads and Spares and Spaces choices apply and persist.
+Next: draw the board as main, bus and one way per circuit, on top of the component-symbol work.
+
 ### 18. Two-way editing: insert, then move/swap/remove inline components
 Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Decided 2026-12-26: moving, swapping and removing
 components follows insertion. Core mapping is in `src\SbPlus.Core\Editing\`: `RunResolver` (schematic edge → ordered
@@ -242,6 +296,25 @@ Live refresh is in: `ModelChangeWatcher` (`DocumentChanged`) → debounced re-ex
 `SystemGraphComparer` finds a difference, keeping pan and zoom. Live check pending: add, delete, undo and re-route a
 pipe on CHWS 1 with the pane open, then hidden and reopened. Next: a rolled-back trial insertion on CHWS 1 in live Revit, then the Sync-layer handler that measures the run and edits the model.
 Done when: a valve dropped on a run appears in the model at that fraction of its length and the schematic redraws.
+
+### 24. Building levels live check (human, ~10 min)
+Extraction records the document's levels on the graph and a level on every piping and duct node; it compiles, but
+nobody has run it in Revit. Run `rvtharness query --file tools\rvtharness-snippets\level-probe.cs` and fill in the
+"Observed" column of `docs\recon\levels-2026-09-09.md`; run `rvtharness reload-run extract-system` and read
+`=== LEVELS ===` in `Extract_*.txt`: few nodes without a level, few from `Geometry`, lowest and highest node on the
+right floor. Then check that the riser drawing of CHWS 1 + CHWR 4 has every unit on the same floor as before.
+Electrical nodes have no level yet, only the graph does. Done when: each bullet observed; failures become new items
+here.
+
+### 25. Plumbing riser live checklist (human, ~15 min)
+Domestic water, sanitary, vent and fire protection systems on two or more levels are drawn by floor. Built, compiled
+and unit-tested without Revit; not yet seen in the pane. On a domestic water and a sanitary system: components on the
+right floors, risers vertical, floor lines and names behind the pipes and clear of the components; dragging a component
+leaves it where it is dropped, its lines snap back on and the floor lines reach past it; PNG, SVG and To Sheet include
+the floor lines; settings "Riser layout" off gives the chosen layout direction, also with "Auto process layout" off;
+the layout direction list does not offer it. Try it with and without compact layout, and watch the width of a
+drawing with long labels. CHWS 1 + CHWR 4 is drawn as before. Rules: `docs\design\plumbing-riser-layout.md`. Done when:
+each bullet observed; failures become new items here.
 
 ## Recently completed
 

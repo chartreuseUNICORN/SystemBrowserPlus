@@ -1,0 +1,488 @@
+using Microsoft.Msagl.Core.Geometry;
+using Microsoft.Msagl.Core.Geometry.Curves;
+using Microsoft.Msagl.Core.Layout;
+using Microsoft.Msagl.Core.Routing;
+using Microsoft.Msagl.Drawing;
+using Microsoft.Msagl.Layout.Layered;
+using Microsoft.Msagl.Miscellaneous;
+using Microsoft.Msagl.Routing.Rectilinear;
+using SbPlus.Core.Layout;
+using SbPlus.Core.Layout.Constructive;
+using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
+using Edge = Microsoft.Msagl.Drawing.Edge;
+using Node = Microsoft.Msagl.Drawing.Node;
+
+namespace SbPlus.Core.Symbols;
+
+/// <summary>Width and height of a label, in diagram units.</summary>
+public delegate (double Width, double Height) MeasureLabel(string text, double fontSize);
+
+/// <summary>
+/// Lays out a graph prepared by <see cref="SymbolComposer"/>: MSAGL places the components, then
+/// symbols are turned to face their neighbours and every line is routed orthogonally from one
+/// connection point to the other with a straight run-in at both ends. The result is a complete
+/// geometry graph, so the viewer must be told not to compute its own layout.
+/// </summary>
+public static class SchematicLayoutEngine
+{
+    /// <summary>Clearance kept between a routed line and a component or label.</summary>
+    private const double ObstaclePadding = 3;
+
+    /// <summary>
+    /// Above this many lines, obstacle-avoiding routing gives way to simple three-leg routes
+    /// between the same connection points.
+    /// </summary>
+    internal const int ObstacleRoutingLimit = ProcessLoopLayout.RectilinearEdgeLimit;
+
+    /// <summary>Lays out nodes and routes lines.</summary>
+    public static void Layout(Graph graph, MeasureLabel measure)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        ArgumentNullException.ThrowIfNull(measure);
+
+        graph.CreateGeometryGraph();
+        var horizontal = IsHorizontalFlow(graph);
+
+        foreach (var node in graph.Nodes)
+            node.GeometryNode.BoundaryCurve = LayoutBoundary(graph, node, measure, horizontal);
+
+        if (RiserDiagram.Of(graph) is { } riser)
+        {
+            RiserEngine.Layout(graph, riser, measure);
+            return;
+        }
+
+        if (ConstructivePlan.Of(graph) is { } plan)
+        {
+            plan.PlaceNodes(graph, measure);
+        }
+        else
+        {
+            PlaceNodes(graph);
+            StraightenRuns(graph, horizontal);
+        }
+
+        Reroute(graph);
+    }
+
+    /// <summary>
+    /// Re-snaps every line to the current node positions, keeping the nodes where they are.
+    /// Called after the user has dragged a component. Riser diagrams have fixed rows and tracks, so
+    /// the pane lays those out again instead.
+    /// </summary>
+    public static void Reroute(Graph graph)
+    {
+        ArgumentNullException.ThrowIfNull(graph);
+        if (RiserDiagram.Of(graph) is not null) return;
+
+        var horizontal = IsHorizontalFlow(graph);
+        var ends = AttachLines(graph, horizontal);
+        RouteLines(graph, ends);
+        UpdateBounds(graph);
+    }
+
+    /// <summary>
+    /// The first Sugiyama layers stack along geometry Y; a quarter-turn transformation moves
+    /// them onto X (see <see cref="ProcessLoopLayout"/>). A constructive plan says it outright.
+    /// </summary>
+    private static bool IsHorizontalFlow(Graph graph) =>
+        ConstructivePlan.Of(graph)?.Horizontal
+        ?? (graph.LayoutAlgorithmSettings is SugiyamaLayoutSettings { Transformation: { } t }
+            && Math.Abs(t[0, 1]) > Math.Abs(t[0, 0]));
+
+    /// <summary>
+    /// The space a node needs during placement. For symbols it is centred on the symbol and
+    /// includes its label, so neither overlaps a neighbour whichever side the label ends up on.
+    /// </summary>
+    private static ICurve LayoutBoundary(Graph graph, Node node, MeasureLabel measure, bool horizontal)
+    {
+        var text = node.LabelText ?? "";
+        var (labelWidth, labelHeight) = string.IsNullOrWhiteSpace(text) ? (0, 0) : measure(text, node.Label.FontSize);
+
+        if (SymbolPlacement.Of(node) is { Glyph: { } glyph } placement)
+        {
+            placement.LabelWidth = placement.ShowLabel ? labelWidth : 0;
+            placement.LabelHeight = placement.ShowLabel ? labelHeight : 0;
+            var turned = glyph.Rotates && !horizontal;
+            var (w, h) = turned ? (glyph.Height, glyph.Width) : (glyph.Width, glyph.Height);
+            if (placement.LabelWidth > 0)
+            {
+                if (horizontal)
+                    (w, h) = (Math.Max(w, placement.LabelWidth), h + 2 * (placement.LabelHeight + SymbolPlacement.LabelGap));
+                else
+                    (w, h) = (w + 2 * (placement.LabelWidth + SymbolPlacement.LabelGap), Math.Max(h, placement.LabelHeight));
+            }
+
+            return CurveFactory.CreateRectangle(w, h, new Point());
+        }
+
+        return NodeBoundaryCurves.GetNodeBoundaryCurve(node,
+            Math.Max(graph.Attr.MinNodeWidth, labelWidth + 2 * node.Attr.LabelMargin),
+            Math.Max(graph.Attr.MinNodeHeight, labelHeight + 2 * node.Attr.LabelMargin));
+    }
+
+    private static void PlaceNodes(Graph graph)
+    {
+        var settings = graph.LayoutAlgorithmSettings;
+        var routing = settings.EdgeRoutingSettings.EdgeRoutingMode;
+
+        // Two facing run-ins must fit between neighbours.
+        if (settings is SugiyamaLayoutSettings sugiyama)
+        {
+            var longest = graph.Nodes.Select(n => SymbolPlacement.Of(n)?.RunIn ?? 0).DefaultIfEmpty(0).Max();
+            var needed = 2 * longest + 4 * ObstaclePadding;
+            sugiyama.LayerSeparation = Math.Max(sugiyama.LayerSeparation, needed);
+            sugiyama.NodeSeparation = Math.Max(sugiyama.NodeSeparation, Math.Min(needed, 60));
+        }
+
+        try
+        {
+            // Every line is routed again below, so the cheapest mode will do here.
+            settings.EdgeRoutingSettings.EdgeRoutingMode = EdgeRoutingMode.StraightLine;
+            LayoutHelpers.CalculateLayout(graph.GeometryGraph, settings, null);
+        }
+        finally
+        {
+            settings.EdgeRoutingSettings.EdgeRoutingMode = routing;
+        }
+    }
+
+    /// <summary>
+    /// Sugiyama leaves consecutive components a few units out of line, which would show as a
+    /// small jog between two connection points. Walking along the flow, each component that is
+    /// slightly off its nearest upstream neighbour is moved into line if there is room.
+    /// </summary>
+    private static void StraightenRuns(Graph graph, bool horizontal)
+    {
+        const double maxShift = 16;
+        double Along(Node n) => horizontal ? n.GeometryNode.Center.X : -n.GeometryNode.Center.Y;
+        double Across(Node n) => horizontal ? n.GeometryNode.Center.Y : n.GeometryNode.Center.X;
+        // Lines meet these at their centre line; equipment with several lines spreads them out.
+        static bool MeetsAtCentre(Node n) =>
+            SymbolPlacement.Of(n)?.Glyph?.Rotates == true || n.Edges.Count() == 1;
+
+        var nodes = graph.Nodes.OrderBy(Along).ThenBy(Across).ToList();
+        var done = new HashSet<Node>();
+        foreach (var node in nodes)
+        {
+            if (MeetsAtCentre(node))
+            {
+                var shift = node.Edges
+                    .Select(e => e.SourceNode == node ? e.TargetNode : e.SourceNode)
+                    .Where(n => done.Contains(n) && MeetsAtCentre(n))
+                    .Select(n => Across(n) - Across(node))
+                    .OrderBy(Math.Abs)
+                    .FirstOrDefault();
+                if (shift != 0 && Math.Abs(shift) <= maxShift)
+                {
+                    var move = horizontal ? new Point(0, shift) : new Point(shift, 0);
+                    var moved = node.GeometryNode.BoundingBox;
+                    moved.Center += move;
+                    if (!nodes.Any(n => n != node && n.GeometryNode.BoundingBox.Intersects(moved)))
+                        node.GeometryNode.Center += move;
+                }
+            }
+
+            done.Add(node);
+        }
+    }
+
+    private readonly record struct End(Point Port, Point Outward, double RunIn);
+
+    private static Dictionary<(Edge Edge, bool AtSource), End> AttachLines(Graph graph, bool horizontal)
+    {
+        var result = new Dictionary<(Edge, bool), End>();
+        foreach (var node in graph.Nodes)
+        {
+            var center = node.GeometryNode.Center;
+            var incident = node.OutEdges.Select(e => (Edge: e, AtSource: true))
+                .Concat(node.InEdges.Select(e => (Edge: e, AtSource: false)))
+                .ToList();
+
+            var lines = incident.Select(i =>
+            {
+                var other = (i.AtSource ? i.Edge.TargetNode : i.Edge.SourceNode).GeometryNode.Center;
+                return new LineEnd(other.X - center.X, center.Y - other.Y, FlowsInto(i.Edge, i.AtSource));
+            }).ToList();
+
+            var placement = SymbolPlacement.Of(node);
+            var glyph = placement?.Glyph;
+            var bend = SymbolLibrary.Get(SymbolKind.Elbow)!;
+            var straight = SymbolLibrary.StraightElbow;
+            // A user symbol that replaces the elbow is always drawn as given.
+            if (placement is not null && (glyph == bend || glyph == straight))
+            {
+                glyph = PortAssigner.Mismatch(bend, lines, horizontal) <= PortAssigner.Mismatch(straight, lines, horizontal)
+                    ? bend
+                    : straight;
+                placement.Glyph = glyph;
+            }
+
+            var box = node.GeometryNode.BoundingBox;
+            var (turns, ends) = PortAssigner.Assign(
+                glyph, box.Width, box.Height, placement?.Snap ?? default, lines, horizontal);
+
+            if (placement is not null && glyph is not null)
+            {
+                placement.QuarterTurns = turns;
+                placement.LabelSide = FreeSide(ends, horizontal);
+                node.GeometryNode.BoundaryCurve =
+                    CurveFactory.CreateRectangle(placement.DrawnWidth, placement.DrawnHeight, center);
+            }
+
+            for (var i = 0; i < incident.Count; i++)
+            {
+                var (ox, oy) = PortAssigner.Outward(ends[i].Side);
+                var outward = new Point(ox, -oy);
+                var port = new Point(center.X + ends[i].X, center.Y - ends[i].Y);
+                if (glyph is null)
+                    port = OntoOutline(node.GeometryNode.BoundaryCurve, port, outward);
+                result[incident[i]] = new End(port, outward, placement?.RunIn ?? 0);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Whether flow runs into this end of the line, from <c>SysEdge.Metadata["FlowReversed"]</c>
+    /// (true: target to source, false: source to target). Null when the model does not say.
+    /// </summary>
+    private static bool? FlowsInto(Edge edge, bool atSource) =>
+        (edge.UserData as SysEdge)?.Metadata.GetValueOrDefault("FlowReversed") is bool reversed
+            ? reversed == atSource
+            : null;
+
+    private static Side FreeSide(Attachment[] ends, bool horizontal)
+    {
+        Side[] preferred = horizontal
+            ? [Side.Bottom, Side.Top, Side.Right, Side.Left]
+            : [Side.Right, Side.Left, Side.Bottom, Side.Top];
+        foreach (var side in preferred)
+        {
+            if (!ends.Any(e => e.Side == side)) return side;
+        }
+
+        return preferred[0];
+    }
+
+    /// <summary>Slides a point on the bounding box inwards onto a curved or slanted outline.</summary>
+    private static Point OntoOutline(ICurve outline, Point port, Point outward)
+    {
+        var box = outline.BoundingBox;
+        var probe = new LineSegment(port + outward, port - outward * (box.Width + box.Height));
+        var hits = Curve.GetAllIntersections(probe, outline, true);
+        return hits.Count == 0 ? port : hits.MinBy(h => (h.IntersectionPoint - probe.Start).LengthSquared)!.IntersectionPoint;
+    }
+
+    private static void RouteLines(Graph graph, Dictionary<(Edge Edge, bool AtSource), End> ends)
+    {
+        var obstacles = new List<(Node Node, Rectangle Box)>();
+        foreach (var node in graph.Nodes)
+        {
+            obstacles.Add((node, node.GeometryNode.BoundingBox));
+            if (LabelBox(node) is { } label) obstacles.Add((node, label));
+        }
+
+        var edges = graph.Edges.ToList();
+        var starts = new Dictionary<(Edge, bool), Point>();
+        foreach (var (key, end) in ends)
+        {
+            var node = key.AtSource ? key.Edge.SourceNode : key.Edge.TargetNode;
+            starts[key] = end.Port + end.Outward * ClearRunIn(end, node, obstacles);
+        }
+
+        var middles = edges.Count <= ObstacleRoutingLimit
+            ? RouteAroundObstacles(edges, starts, obstacles.Select(o => o.Box))
+            : null;
+
+        var routes = new List<List<Point>>(edges.Count);
+        for (var i = 0; i < edges.Count; i++)
+        {
+            var edge = edges[i];
+            End from = ends[(edge, true)], to = ends[(edge, false)];
+            Point a = starts[(edge, true)], b = starts[(edge, false)];
+            var middle = middles?[i] ?? ThreeLegs(a, from.Outward, b, to.Outward);
+            routes.Add(Simplify([from.Port, a, .. middle, b, to.Port]));
+        }
+
+        if (middles is not null)
+        {
+            var runIns = edges.Select(e => (RunInOf(e, true), RunInOf(e, false))).ToList();
+            LineSeparator.Separate(routes, runIns, obstacles.Select(o => o.Box).ToList());
+        }
+
+        for (var i = 0; i < edges.Count; i++)
+            SetCurve(edges[i], routes[i]);
+
+        double RunInOf(Edge edge, bool atSource) => (starts[(edge, atSource)] - ends[(edge, atSource)].Port).Length;
+    }
+
+    /// <summary>Shortens a run-in that would otherwise poke into a neighbouring component.</summary>
+    private static double ClearRunIn(End end, Node owner, List<(Node Node, Rectangle Box)> obstacles)
+    {
+        // The router needs the free point outside the owner's own padding.
+        const double minimum = ObstaclePadding + 1;
+        var length = Math.Max(end.RunIn, minimum);
+        foreach (var (node, box) in obstacles)
+        {
+            if (node == owner) continue;
+            double near, side;
+            if (end.Outward.X != 0)
+            {
+                near = end.Outward.X > 0 ? box.Left - end.Port.X : end.Port.X - box.Right;
+                side = Math.Max(box.Bottom - end.Port.Y, end.Port.Y - box.Top);
+            }
+            else
+            {
+                near = end.Outward.Y > 0 ? box.Bottom - end.Port.Y : end.Port.Y - box.Top;
+                side = Math.Max(box.Left - end.Port.X, end.Port.X - box.Right);
+            }
+
+            // Half the gap, because the neighbour may have a run-in coming the other way.
+            if (near >= 0 && side < ObstaclePadding)
+                length = Math.Min(length, Math.Max(minimum, near / 2));
+        }
+
+        return length;
+    }
+
+    private static List<Point[]>? RouteAroundObstacles(
+        List<Edge> edges, Dictionary<(Edge, bool), Point> starts, IEnumerable<Rectangle> boxes)
+    {
+        if (edges.Count == 0) return [];
+
+        var shapes = boxes
+            .Select(b => new Microsoft.Msagl.Routing.Shape(CurveFactory.CreateRectangle(b.Width, b.Height, b.Center)))
+            .ToList();
+        var geometries = edges
+            .Select(e => new EdgeGeometry
+            {
+                SourcePort = new FloatingPort(null, starts[(e, true)]),
+                TargetPort = new FloatingPort(null, starts[(e, false)]),
+            })
+            .ToList();
+
+        try
+        {
+            // The sparse visibility graph is faster but asserts on free points (MSAGL 1.1.12).
+            var router = new RectilinearEdgeRouter(shapes, ObstaclePadding, 0, useSparseVisibilityGraph: false);
+            foreach (var geometry in geometries)
+                router.AddEdgeGeometryToRoute(geometry);
+            router.Run();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // MSAGL's router can fail on degenerate obstacle sets; the simple routes still
+            // start and end at the right connection points.
+            return null;
+        }
+
+        return geometries.Select(g => g.Curve is null ? [] : Corners(g.Curve)).ToList();
+    }
+
+    private static Point[] Corners(ICurve curve) => curve switch
+    {
+        Polyline polyline => polyline.ToArray(),
+        Curve c => [c.Start, .. c.Segments.Select(s => s.End)],
+        _ => [curve.Start, curve.End],
+    };
+
+    private static Point[] ThreeLegs(Point a, Point outA, Point b, Point outB)
+    {
+        bool aFlat = outA.X != 0, bFlat = outB.X != 0;
+        if (aFlat && bFlat)
+        {
+            var x = (a.X + b.X) / 2;
+            return [new Point(x, a.Y), new Point(x, b.Y)];
+        }
+
+        if (!aFlat && !bFlat)
+        {
+            var y = (a.Y + b.Y) / 2;
+            return [new Point(a.X, y), new Point(b.X, y)];
+        }
+
+        return [aFlat ? new Point(b.X, a.Y) : new Point(a.X, b.Y)];
+    }
+
+    /// <summary>Drops repeated points and points in the middle of a straight stretch.</summary>
+    private static List<Point> Simplify(IEnumerable<Point> points)
+    {
+        const double tolerance = 1e-3;
+        var result = new List<Point>();
+        foreach (var point in points)
+        {
+            if (result.Count > 0 && (point - result[^1]).Length < tolerance) continue;
+            if (result.Count > 1)
+            {
+                Point before = result[^1] - result[^2], after = point - result[^1];
+                var sameWay = before.X * after.X + before.Y * after.Y > 0;
+                if (sameWay && Math.Abs(before.X * after.Y - before.Y * after.X) < tolerance * before.Length * after.Length)
+                    result.RemoveAt(result.Count - 1);
+            }
+
+            result.Add(point);
+        }
+
+        return result;
+    }
+
+    internal static void SetCurve(Edge edge, List<Point> points)
+    {
+        var geometry = edge.GeometryEdge.EdgeGeometry;
+        if (points.Count < 2)
+        {
+            var at = points[0];
+            points = [at, at + new Point(0.01, 0)];
+        }
+
+        // An arrowhead's tip sits on the connection point and the line stops at its base.
+        if (geometry.SourceArrowhead is { } atSource)
+        {
+            atSource.TipPosition = points[0];
+            points[0] = Shorten(points[0], points[1], atSource.Length);
+        }
+
+        if (geometry.TargetArrowhead is { } atTarget)
+        {
+            atTarget.TipPosition = points[^1];
+            points[^1] = Shorten(points[^1], points[^2], atTarget.Length);
+        }
+
+        var curve = new Curve();
+        for (var i = 1; i < points.Count; i++)
+            curve.AddSegment(new LineSegment(points[i - 1], points[i]));
+        geometry.Curve = curve;
+    }
+
+    private static Point Shorten(Point tip, Point next, double length)
+    {
+        var leg = next - tip;
+        return tip + leg * Math.Min(length / leg.Length, 0.45);
+    }
+
+    /// <summary>The label's rectangle in geometry coordinates, or null when none is drawn.</summary>
+    private static Rectangle? LabelBox(Node node)
+    {
+        if (SymbolPlacement.Of(node) is not { Glyph: not null, LabelWidth: > 0 } placement) return null;
+        var (x, y) = placement.LabelOffset;
+        var center = node.GeometryNode.Center + new Point(x, -y);
+        var half = new Point(placement.LabelWidth / 2, placement.LabelHeight / 2);
+        return new Rectangle(center - half, center + half);
+    }
+
+    internal static void UpdateBounds(Graph graph)
+    {
+        var geometry = graph.GeometryGraph;
+        geometry.UpdateBoundingBox();
+        var box = geometry.BoundingBox;
+        foreach (var node in graph.Nodes)
+        {
+            if (LabelBox(node) is { } label) box.Add(label);
+        }
+
+        geometry.BoundingBox = ConstructivePlan.Of(graph)?.StretchFloors(box) ?? box;
+    }
+}

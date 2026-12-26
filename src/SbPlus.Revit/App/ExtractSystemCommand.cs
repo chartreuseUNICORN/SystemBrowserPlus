@@ -50,10 +50,11 @@ public class ExtractSystemCommand : IExternalCommand
 
         string? lastPerSystemPath = null;
         var extracted = 0;
+        var levels = new LevelResolver(doc);
 
         foreach (var system in systems)
         {
-            var graph = RevitSystemService.ExtractSystem(doc, system.Id.Value, roles);
+            var graph = RevitSystemService.ExtractSystem(doc, system.Id.Value, roles, levels);
             if (graph == null)
             {
                 summary.AppendLine($"--- {system.Name} (Id:{system.Id.Value}): extraction returned null");
@@ -157,6 +158,10 @@ public class ExtractSystemCommand : IExternalCommand
         combined.AppendLine($"Edges: {graph.Edges.Count} (Modeled: {graph.Edges.Count(e => e.Kind == SbPlus.Core.Model.EdgeKind.Modeled)}, Logical: {graph.Edges.Count(e => e.Kind == SbPlus.Core.Model.EdgeKind.Logical)})");
         AppendCompactSummary(combined, graph);
         combined.AppendLine();
+        GraphEndpointSummary.Append(combined, graph);
+        combined.AppendLine();
+        GraphLevelSummary.Append(combined, graph);
+        combined.AppendLine();
         combined.AppendLine("=== GRAPH JSON ===");
         combined.AppendLine(json);
 
@@ -182,6 +187,15 @@ public class ExtractSystemCommand : IExternalCommand
                 $"  InlineComponent: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.InlineComponent)}" +
                 $"  Panel: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Panel)}" +
                 $"  Interface: {compact.Nodes.Count(n => n.Kind == SbPlus.Core.Model.NodeKind.Interface)}");
+
+            foreach (var (label, g) in new[] { ("full", graph), ("compact", compact) })
+            {
+                var senses = g.Edges.Select(SbPlus.Core.Model.EdgeFlow.Get).ToList();
+                sb.AppendLine(
+                    $"Flow ({label}): forward {senses.Count(s => s == SbPlus.Core.Model.FlowSense.Forward)}" +
+                    $", reversed {senses.Count(s => s == SbPlus.Core.Model.FlowSense.Reverse)}" +
+                    $", unknown {senses.Count(s => s == SbPlus.Core.Model.FlowSense.Unknown)}");
+            }
 
             var compactEdges = compact.Edges.Count(e => e.Metadata.TryGetValue("Compact", out var v) && v is true);
             var parallelRunEdges = compact.Edges.Count(e => e.Metadata.ContainsKey("ParallelRuns"));

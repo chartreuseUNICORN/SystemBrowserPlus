@@ -10,4 +10,17 @@ public enum LayoutDirection
     /// heat-transfer equipment first, pumps next, rectilinear edges.
     /// </summary>
     ProcessLoop,
+
+    /// <summary>
+    /// Plant at the bottom, loads on their own floors, supply and return risers side by side.
+    /// Hydronic graphs only, and only with component symbols on; see <c>SbPlus.Core.Riser</c>.
+    /// </summary>
+    Riser,
+
+    /// <summary>
+    /// Every component on the row of its own level, risers as vertical columns. Chosen automatically
+    /// for plumbing, vent and fire protection graphs, and never offered as a choice; see
+    /// <see cref="SbPlus.Core.Layout.Constructive.PlumbingRiserLayout"/>.
+    /// </summary>
+    PlumbingRiser,
 }

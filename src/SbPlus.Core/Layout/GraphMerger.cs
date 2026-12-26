@@ -38,7 +38,9 @@ public static class GraphMerger
         var classifications = new List<string>();
         // Undirected: an edge is keyed on its endpoint pair regardless of direction,
         // so B->A is dropped when A->B was already added. Self-loops key on (A, A).
-        var edgeKeys = new HashSet<(string, string)>();
+        // Undirected key -> index into mergedEdges, so a later duplicate can still contribute
+        // the endpoint/system facts the kept edge is missing.
+        var edgeIndexByKey = new Dictionary<(string, string), int>();
         var mergedEdges = new List<SysEdge>();
 
         foreach (var graph in graphs)
@@ -72,8 +74,15 @@ public static class GraphMerger
 
             foreach (var edge in graph.Edges)
             {
-                if (edgeKeys.Add(UndirectedKey(edge.SourceId, edge.TargetId)))
+                var key = UndirectedKey(edge.SourceId, edge.TargetId);
+                if (!edgeIndexByKey.TryGetValue(key, out var index))
+                {
+                    edgeIndexByKey[key] = mergedEdges.Count;
                     mergedEdges.Add(edge);
+                    continue;
+                }
+
+                mergedEdges[index] = FillGaps(mergedEdges[index], edge);
             }
         }
 
@@ -90,6 +99,31 @@ public static class GraphMerger
             Edges = mergedEdges,
             CriticalPath = criticalPath,
             Classifications = classifications,
+        };
+    }
+
+    /// <summary>
+    /// Keeps <paramref name="kept"/> exactly as it is except where it says nothing: null
+    /// endpoints and system tags are taken from <paramref name="duplicate"/>. When the duplicate
+    /// is stored the other way round its endpoints are swapped first, so an endpoint always
+    /// stays with the node it describes.
+    /// </summary>
+    private static SysEdge FillGaps(SysEdge kept, SysEdge duplicate)
+    {
+        var aligned = kept.SourceId == duplicate.SourceId ? duplicate : duplicate.Reversed();
+
+        if (kept.SourceEnd is not null && kept.TargetEnd is not null
+            && kept.SystemId is not null && kept.SystemClassification is not null)
+        {
+            return kept;
+        }
+
+        return kept with
+        {
+            SourceEnd = kept.SourceEnd ?? aligned.SourceEnd,
+            TargetEnd = kept.TargetEnd ?? aligned.TargetEnd,
+            SystemId = kept.SystemId ?? aligned.SystemId,
+            SystemClassification = kept.SystemClassification ?? aligned.SystemClassification,
         };
     }
 
