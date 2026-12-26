@@ -1,0 +1,313 @@
+using Microsoft.Msagl.Core.Geometry;
+using Microsoft.Msagl.Core.Geometry.Curves;
+using Microsoft.Msagl.Drawing;
+using SbPlus.Core.Layout;
+using SbPlus.Core.Model;
+using SbPlus.Core.Symbols;
+using Edge = Microsoft.Msagl.Drawing.Edge;
+using Node = Microsoft.Msagl.Drawing.Node;
+
+namespace SbPlus.Core.Riser;
+
+/// <summary>
+/// Turns a <see cref="RiserLayout"/> into MSAGL geometry: node centres, line routes and weights,
+/// and the floor lines, pipe sizes and crossings the pane and the SVG export draw on top.
+/// </summary>
+internal static class RiserEngine
+{
+    private const double MainWidth = 3;
+    private const double BranchWidth = 1.2;
+    private const double CriticalWidth = 4;
+
+    public static void Layout(Graph graph, RiserDiagram diagram, MeasureLabel measure)
+    {
+        var skeleton = new RiserSkeleton(diagram.Graph);
+        var layout = new RiserLayout(skeleton, diagram, id => ExtentOf(graph.FindNode(id)));
+        layout.Run();
+        foreach (var node in graph.Nodes)
+        {
+            // Room for labels was only needed to place things; lines end on the symbol itself.
+            if (SymbolPlacement.Of(node) is { Glyph: not null } placement) SetBox(node, placement);
+        }
+
+        var positions = layout.Positions;
+        var lines = LinesByEnds(graph);
+        var pieces = new List<(Edge Edge, List<Pt> Route)>();
+        foreach (var (conductor, route) in layout.Routes)
+            pieces.AddRange(Cut(graph, conductor, route, positions, lines, layout.Mains.Contains(conductor)));
+
+        PlaceLoose(skeleton, diagram.Graph, layout, positions);
+        foreach (var (stub, parent, edge) in skeleton.Stubs)
+            pieces.AddRange(PlaceStub(graph, stub, parent, edge, positions, pieces, lines));
+
+        foreach (var id in layout.PumpsAboveReturn)
+        {
+            if (SymbolPlacement.Of(graph.FindNode(id)) is { } pump) pump.LabelSide = Side.Top;
+        }
+
+        foreach (var node in graph.Nodes)
+        {
+            var at = positions[node.Id];
+            node.GeometryNode.Center = new Point(at.X, -at.Y);
+        }
+
+        foreach (var (edge, route) in pieces)
+            SchematicLayoutEngine.SetCurve(edge, Trim(edge, route).Select(p => new Point(p.X, -p.Y)).ToList());
+        foreach (var edge in graph.Edges.Where(e => pieces.All(p => p.Edge != e)))
+            SchematicLayoutEngine.SetCurve(edge, [edge.SourceNode.GeometryNode.Center, edge.TargetNode.GeometryNode.Center]);
+
+        SchematicLayoutEngine.UpdateBounds(graph);
+        var box = graph.GeometryGraph.BoundingBox;
+        var nameWidth = layout.Floors.Select(f => measure(f.Name, RiserDiagram.FloorTextHeight).Width).DefaultIfEmpty(0).Max();
+        var left = Math.Min(box.Left, 0) - (layout.Floors.Count > 0 ? 10 : 0);
+        var right = Math.Max(box.Right, left + nameWidth) + 10;
+        diagram.Floors = layout.Floors.Select(f => new FloorLine(f.Name, left, right, -f.Y)).ToList();
+        diagram.Crossings = Crossings(pieces);
+        diagram.Texts = Sizes(skeleton, layout, measure)
+            .Where(t => graph.Nodes.All(n => !n.GeometryNode.BoundingBox.Intersects(Box(t, measure)))).ToList();
+
+        if (diagram.Floors.Count > 0)
+        {
+            box.Add(new Point(left, diagram.Floors.Min(f => f.Y) - 4));
+            box.Add(new Point(right, diagram.Floors.Max(f => f.Y) + 4));
+        }
+
+        graph.GeometryGraph.BoundingBox = box;
+        diagram.Bounds = box;
+    }
+
+    private static Extent ExtentOf(Node node)
+    {
+        if (SymbolPlacement.Of(node) is { Glyph: { } glyph } placement)
+        {
+            var label = placement.LabelWidth > 0;
+            return new Extent(glyph.Width, glyph.Height, placement.LabelWidth,
+                label ? placement.LabelHeight + SymbolPlacement.LabelGap : 0);
+        }
+
+        var box = node.GeometryNode.BoundingBox;
+        return new Extent(box.Width, box.Height, 0, 0);
+    }
+
+    private static Dictionary<(string, string), Queue<Edge>> LinesByEnds(Graph graph) =>
+        graph.Edges.GroupBy(e => Key(e.Source, e.Target)).ToDictionary(g => g.Key, g => new Queue<Edge>(g));
+
+    private static (string, string) Key(string a, string b) => string.CompareOrdinal(a, b) <= 0 ? (a, b) : (b, a);
+
+    /// <summary>Cuts a route at the valves and fittings on it and gives each piece to its line.</summary>
+    private static IEnumerable<(Edge, List<Pt>)> Cut(
+        Graph graph, Conductor conductor, List<Pt> route, Dictionary<string, Pt> positions,
+        Dictionary<(string, string), Queue<Edge>> lines, bool isMain)
+    {
+        var from = conductor.A;
+        var index = 0;
+        var start = route[0];
+        for (var i = 0; i < conductor.Edges.Count; i++)
+        {
+            var to = i < conductor.Inner.Count ? conductor.Inner[i] : conductor.B;
+            var piece = new List<Pt> { start };
+            if (i < conductor.Inner.Count)
+            {
+                var at = positions[to];
+                while (index < route.Count - 1 && !Lies(at, route[index], route[index + 1])) piece.Add(route[++index]);
+                piece.Add(at);
+                start = at;
+                Turn(graph.FindNode(to), route[index], route[index + 1], conductor.IsReturn, conductor.Edges[i], from);
+            }
+            else piece.AddRange(route.Skip(index + 1));
+
+            if (lines.TryGetValue(Key(from, to), out var queue) && queue.TryDequeue(out var edge))
+            {
+                // A critical path line stays the heaviest.
+                edge.Attr.LineWidth = edge.Attr.Color == MsaglGraphAdapter.CriticalPathColor
+                    ? CriticalWidth
+                    : isMain ? MainWidth : BranchWidth;
+                if (edge.Source != from) piece.Reverse();
+                yield return (edge, piece);
+            }
+
+            from = to;
+        }
+    }
+
+    private static bool Lies(Pt p, Pt a, Pt b) =>
+        p.X >= Math.Min(a.X, b.X) - 0.1 && p.X <= Math.Max(a.X, b.X) + 0.1
+        && p.Y >= Math.Min(a.Y, b.Y) - 0.1 && p.Y <= Math.Max(a.Y, b.Y) + 0.1;
+
+    /// <summary>Points an in-line symbol along its line, with the flow when that is known.</summary>
+    private static void Turn(Node node, Pt a, Pt b, bool isReturn, SysEdge line, string from)
+    {
+        if (SymbolPlacement.Of(node) is not { Glyph: { } glyph } placement || !glyph.Rotates) return;
+        if (glyph == SymbolLibrary.Get(SymbolKind.Elbow)) placement.Glyph = SymbolLibrary.StraightElbow;
+
+        var flow = EdgeFlow.Get(line);
+        var forward = flow == FlowSense.Unknown
+            ? !isReturn == (b.X > a.X || (b.X == a.X && b.Y < a.Y))
+            : (flow == FlowSense.Forward) == (line.SourceId == from);
+        if (!forward) (a, b) = (b, a);
+        placement.QuarterTurns = Math.Abs(b.X - a.X) >= Math.Abs(b.Y - a.Y) ? (b.X >= a.X ? 0 : 2) : b.Y > a.Y ? 1 : 3;
+        placement.LabelSide = placement.QuarterTurns % 2 != 0 ? Side.Right : isReturn ? Side.Bottom : Side.Top;
+        SetBox(node, placement);
+    }
+
+    private static void SetBox(Node node, SymbolPlacement placement) =>
+        node.GeometryNode.BoundaryCurve = CurveFactory.CreateRectangle(placement.DrawnWidth, placement.DrawnHeight, new Point());
+
+    /// <summary>
+    /// Gives everything the layout did not reach a place right of the drawing: equipment with no
+    /// pipe to other equipment goes on its own floor, bare pipework into columns after that.
+    /// </summary>
+    private static void PlaceLoose(RiserSkeleton skeleton, SystemGraph system, RiserLayout layout, Dictionary<string, Pt> positions)
+    {
+        const double unitWidth = 130, pipeWidth = 40;
+        if (positions.Count == system.Nodes.Count) return;
+
+        var rows = system.Nodes.Where(n => positions.ContainsKey(n.Id) && layout.IsLoad(n.Id))
+            .GroupBy(n => PipeData.EquipmentFloor(n)?.Name ?? "")
+            .ToDictionary(g => g.Key, g => positions[g.First().Id].Y);
+        var stubs = skeleton.Stubs.Select(s => s.Node).ToHashSet(StringComparer.Ordinal);
+        var loose = system.Nodes.Where(n => !positions.ContainsKey(n.Id) && !stubs.Contains(n.Id))
+            .ToLookup(n => skeleton.IsEquipment(n.Id) || skeleton.IsPump(n.Id));
+        var top = positions.Count == 0 ? 0 : positions.Values.Min(p => p.Y);
+        var bottom = positions.Count == 0 ? 0 : positions.Values.Max(p => p.Y);
+
+        var right = layout.Right + unitWidth / 2;
+        var used = new Dictionary<double, int>();
+        foreach (var node in loose[true])
+        {
+            var y = rows.GetValueOrDefault(PipeData.EquipmentFloor(node)?.Name ?? "", bottom);
+            var column = used[y] = used.GetValueOrDefault(y) + 1;
+            positions[node.Id] = new Pt(layout.Right + unitWidth * column, y);
+            right = Math.Max(right, layout.Right + unitWidth * (column + 0.5));
+        }
+
+        foreach (var node in loose[false])
+            positions[node.Id] = new Pt(right += pipeWidth, top);
+    }
+
+    private static IEnumerable<(Edge, List<Pt>)> PlaceStub(
+        Graph graph, string stub, string parent, SysEdge line, Dictionary<string, Pt> positions,
+        List<(Edge Edge, List<Pt> Route)> pieces, Dictionary<(string, string), Queue<Edge>> lines)
+    {
+        if (!positions.TryGetValue(parent, out var at)) yield break;
+
+        var used = new HashSet<(int, int)>();
+        foreach (var (edge, route) in pieces)
+        {
+            if (edge.Source == parent) used.Add(Heading(route[0], route[1]));
+            if (edge.Target == parent) used.Add(Heading(route[^1], route[^2]));
+        }
+
+        (int X, int Y)[] choices = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+        var (freeX, freeY) = choices.Where(d => !used.Contains(d)).DefaultIfEmpty((1, 0)).First();
+        // Measured from the outline, so a stub on equipment is not hidden under its symbol.
+        var box = graph.FindNode(parent).GeometryNode.BoundingBox;
+        var to = new Pt(at.X + freeX * (24 + box.Width / 2), at.Y + freeY * (24 + box.Height / 2));
+        positions[stub] = to;
+        Turn(graph.FindNode(stub), at, to, false, line, parent);
+        if (lines.TryGetValue(Key(stub, parent), out var queue) && queue.TryDequeue(out var drawn))
+        {
+            drawn.Attr.LineWidth = BranchWidth;
+            yield return (drawn, drawn.Source == parent ? [at, to] : [to, at]);
+        }
+
+        static (int, int) Heading(Pt a, Pt b) =>
+            (Math.Abs(b.X - a.X) < 0.01 ? 0 : Math.Sign(b.X - a.X), Math.Abs(b.Y - a.Y) < 0.01 ? 0 : Math.Sign(b.Y - a.Y));
+    }
+
+    /// <summary>Ends each line at the edge of the symbols it joins rather than at their centres.</summary>
+    private static List<Pt> Trim(Edge edge, List<Pt> route)
+    {
+        var result = route.ToList();
+        if (result.Count < 2) return [result[0], result[0]];
+        result[0] = Clip(edge.SourceNode, result[0], result[1]);
+        result[^1] = Clip(edge.TargetNode, result[^1], result[^2]);
+        return result;
+
+        static Pt Clip(Node node, Pt end, Pt next)
+        {
+            var center = node.GeometryNode.Center;
+            // Lines to equipment already end on its outline.
+            if (Math.Abs(center.X - end.X) > 0.1 || Math.Abs(-center.Y - end.Y) > 0.1) return end;
+            var box = node.GeometryNode.BoundingBox;
+            double dx = next.X - end.X, dy = next.Y - end.Y;
+            var length = Math.Abs(dx) + Math.Abs(dy);
+            if (length < 0.01) return end;
+            var cut = Math.Min(Math.Abs(dx) >= Math.Abs(dy) ? box.Width / 2 : box.Height / 2, length * 0.45);
+            return new Pt(end.X + dx / length * cut, end.Y + dy / length * cut);
+        }
+    }
+
+    private static List<Crossing> Crossings(List<(Edge Edge, List<Pt> Route)> pieces)
+    {
+        var level = new List<(Edge Edge, Pt A, Pt B)>();
+        var upright = new List<(Edge Edge, Pt A, Pt B)>();
+        foreach (var (edge, route) in pieces)
+        {
+            for (var i = 1; i < route.Count; i++)
+                (Math.Abs(route[i].Y - route[i - 1].Y) < 0.01 ? level : upright).Add((edge, route[i - 1], route[i]));
+        }
+
+        var result = new List<Crossing>();
+        foreach (var h in level)
+        {
+            foreach (var v in upright)
+            {
+                double x = v.A.X, y = h.A.Y;
+                if (h.Edge != v.Edge
+                    && x > Math.Min(h.A.X, h.B.X) + 1 && x < Math.Max(h.A.X, h.B.X) - 1
+                    && y > Math.Min(v.A.Y, v.B.Y) + 1 && y < Math.Max(v.A.Y, v.B.Y) - 1)
+                    result.Add(new Crossing(new Point(x, -y), h.Edge, v.Edge, true));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Pipe sizes, once per supply and return pair: on the supply, and on a return that differs.
+    /// </summary>
+    private static Rectangle Box(LineText text, MeasureLabel measure)
+    {
+        var (width, height) = measure(text.Text, RiserDiagram.SizeTextHeight);
+        return new Rectangle(text.Center - new Point(width / 2, height / 2), text.Center + new Point(width / 2, height / 2));
+    }
+
+    private static List<LineText> Sizes(RiserSkeleton skeleton, RiserLayout layout, MeasureLabel measure)
+    {
+        var supplySize = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var c in layout.Routes.Keys.Where(c => !c.IsReturn))
+            foreach (var id in new[] { c.A, c.B }.Where(skeleton.IsEquipment))
+                supplySize.TryAdd(id, c.Size);
+
+        var result = new List<LineText>();
+        foreach (var (conductor, route) in layout.Routes)
+        {
+            if (conductor.Size is not { } size) continue;
+            var load = new[] { conductor.A, conductor.B }.FirstOrDefault(id => layout.IsLoad(id));
+            if (conductor.IsReturn && (load is null || supplySize.GetValueOrDefault(load) is not { } paired || paired == size)) continue;
+            if (load is null && !layout.Mains.Contains(conductor)) continue;
+
+            var (width, height) = measure(size, RiserDiagram.SizeTextHeight);
+            var toLoad = load is not null && conductor.A == load ? Enumerable.Reverse(route).ToList() : route;
+            var last = toLoad.Count - 1;
+            // On a drop the size belongs on the level stretch before it.
+            if (last > 1 && toLoad[last].X == toLoad[last - 1].X) last--;
+            if (load is not null && Math.Abs(toLoad[last].X - toLoad[last - 1].X) > width + 8)
+            {
+                var y = toLoad[last].Y + (conductor.IsReturn ? 1 : -1) * (height / 2 + 2);
+                result.Add(new LineText(size, new Point(toLoad[last].X - width / 2 - 8, -y)));
+            }
+
+            if (!layout.Mains.Contains(conductor) || conductor.IsReturn) continue;
+            for (var i = 1; i < route.Count; i++)
+            {
+                if (Math.Abs(route[i].Y - route[i - 1].Y) < 2 * height || route[i].X != route[i - 1].X) continue;
+                result.Add(new LineText(size, new Point(route[i].X - width / 2 - 5, -(route[i].Y + route[i - 1].Y) / 2)));
+                break;
+            }
+        }
+
+        return result;
+    }
+}

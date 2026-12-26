@@ -6,8 +6,8 @@ public sealed record DisciplineSettings
     public Dictionary<string, CategorySymbolConfig> CategoryOverrides { get; init; } = new();
 
     /// <summary>
-    /// When true and the graph is hydronic, the layout adapter picks
-    /// <see cref="LayoutDirection.ProcessLoop"/> automatically.
+    /// When true and the graph is hydronic, the layout adapter picks the riser drawing or
+    /// <see cref="LayoutDirection.ProcessLoop"/> automatically (see <see cref="RiserLayout"/>).
     /// </summary>
     public bool AutoProcessLayout { get; init; } = true;
 
@@ -17,6 +17,38 @@ public sealed record DisciplineSettings
     /// elements ride along as the edge's <c>InlineComponents</c>.
     /// </summary>
     public bool CompactLayout { get; init; } = false;
+
+    /// <summary>
+    /// When true, automatic hydronic layout draws a riser diagram; when false it uses
+    /// <see cref="LayoutDirection.ProcessLoop"/>. Also switches the riser drawing of plumbing, vent
+    /// and fire protection systems, which does not depend on <see cref="AutoProcessLayout"/> and
+    /// gives way to <see cref="Layout"/>.
+    /// </summary>
+    public bool RiserLayout { get; init; } = true;
+
+    /// <summary>Riser drawing: a vertical run at equipment is drawn once it is longer than this, in feet.</summary>
+    public double RiserMinDrop { get; init; } = 3;
+
+    /// <summary>
+    /// Riser drawing: header branches whose lengths differ by no more than this percentage are
+    /// drawn as an even split.
+    /// </summary>
+    public double RiserEqualLengthPercent { get; init; } = 10;
+
+    /// <summary>
+    /// When true, components are drawn as schematic symbols and lines are routed to their
+    /// connection points; when false the graph keeps the plain labelled nodes.
+    /// </summary>
+    public bool UseComponentSymbols { get; init; } = true;
+
+    /// <summary>Where lines meet components, unless a <see cref="ComponentRules"/> entry says otherwise.</summary>
+    public SnapMode Snap { get; init; } = SnapMode.ConnectionPoints;
+
+    /// <summary>Length of the straight approach into a connection point, in diagram units.</summary>
+    public double RunInLength { get; init; } = 14;
+
+    /// <summary>Per-component symbol, snap and run-in rules; earlier rules win.</summary>
+    public List<ComponentRule> ComponentRules { get; init; } = [];
 
     public OneLineSettings OneLine { get; init; } = new();
 }

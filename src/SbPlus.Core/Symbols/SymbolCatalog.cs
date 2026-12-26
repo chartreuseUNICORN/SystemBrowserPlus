@@ -1,0 +1,76 @@
+namespace SbPlus.Core.Symbols;
+
+/// <summary>
+/// Every symbol that can be drawn, by name: the built-in <see cref="SymbolKind"/>s plus the
+/// user's symbol files. A file named after a built-in symbol replaces it everywhere.
+/// </summary>
+public sealed class SymbolCatalog
+{
+    private readonly Dictionary<string, SymbolGlyph?> _glyphs = new(StringComparer.OrdinalIgnoreCase);
+
+    public static SymbolCatalog BuiltIn { get; } = new(new Dictionary<string, SymbolGlyph>(), []);
+
+    private SymbolCatalog(IReadOnlyDictionary<string, SymbolGlyph> custom, IReadOnlyList<string> problems)
+    {
+        foreach (var kind in Enum.GetValues<SymbolKind>())
+            _glyphs[kind.ToString()] = SymbolLibrary.Get(kind);
+        foreach (var (name, glyph) in custom)
+            _glyphs[name] = glyph;
+        CustomNames = custom.Keys.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        Problems = problems;
+    }
+
+    /// <summary>Names of the symbols that came from files.</summary>
+    public IReadOnlyList<string> CustomNames { get; }
+
+    /// <summary>One line per file that could not be used, naming the file and the mistake.</summary>
+    public IReadOnlyList<string> Problems { get; }
+
+    /// <summary>All names, the user's own first.</summary>
+    public IReadOnlyList<string> Names =>
+        [.. CustomNames, .. Enum.GetNames<SymbolKind>().Where(n => !CustomNames.Contains(n, StringComparer.OrdinalIgnoreCase))];
+
+    public bool Contains(string name) => _glyphs.ContainsKey(name);
+
+    /// <summary>The glyph, or null for a plain node or an unknown name.</summary>
+    public SymbolGlyph? Get(string name) => _glyphs.GetValueOrDefault(name);
+
+    /// <summary>
+    /// Reads every <c>*.json</c> in a folder. The symbol's name is the file name. A file with a
+    /// mistake is skipped and reported in <see cref="Problems"/>; it never stops the others.
+    /// </summary>
+    public static SymbolCatalog Load(string folder)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+
+        var custom = new Dictionary<string, SymbolGlyph>(StringComparer.OrdinalIgnoreCase);
+        var problems = new List<string>();
+        string[] files;
+        try
+        {
+            files = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.json") : [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new SymbolCatalog(custom, [$"{folder}: {ex.Message}"]);
+        }
+
+        foreach (var file in files.Order(StringComparer.OrdinalIgnoreCase))
+        {
+            var name = Path.GetFileNameWithoutExtension(file);
+            try
+            {
+                if (name.Equals(nameof(SymbolKind.Plain), StringComparison.OrdinalIgnoreCase))
+                    throw new FormatException("the name Plain is reserved for components without a symbol");
+                custom[name] = SymbolFile.Parse(File.ReadAllText(file), folder);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or FormatException or System.Text.Json.JsonException)
+            {
+                problems.Add($"{Path.GetFileName(file)}: {ex.Message}");
+            }
+        }
+
+        return new SymbolCatalog(custom, problems);
+    }
+}

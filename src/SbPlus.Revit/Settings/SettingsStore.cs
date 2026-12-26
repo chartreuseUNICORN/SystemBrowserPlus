@@ -1,5 +1,6 @@
 using System.IO;
 using SbPlus.Core.Settings;
+using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
 
 namespace SbPlus.Revit.Settings;
@@ -11,6 +12,35 @@ public sealed class SettingsStore
     private static readonly string SettingsPath = Path.Combine(SettingsDir, "settings.json");
 
     public UserSettings Current { get; private set; } = new();
+
+    /// <summary>Built-in symbols plus those in <see cref="SymbolFolder"/>.</summary>
+    public SymbolCatalog Symbols { get; private set; } = SymbolCatalog.BuiltIn;
+
+    public string SymbolFolder => string.IsNullOrWhiteSpace(Current.SymbolFolder)
+        ? Path.Combine(SettingsDir, "symbols")
+        : Environment.ExpandEnvironmentVariables(Current.SymbolFolder.Trim());
+
+    private void LoadSymbols()
+    {
+        Symbols = SymbolCatalog.Load(SymbolFolder);
+        DebugLog.Write("SettingsStore", $"{Symbols.CustomNames.Count} symbol file(s) in {SymbolFolder}");
+        foreach (var problem in Symbols.Problems)
+            DebugLog.Write("SettingsStore", $"Symbol file skipped: {problem}");
+    }
+
+    /// <summary>Creates the symbol folder if needed, with an example in it when it is empty.</summary>
+    public string PrepareSymbolFolder()
+    {
+        Directory.CreateDirectory(SymbolFolder);
+        if (!Directory.EnumerateFileSystemEntries(SymbolFolder).Any())
+        {
+            File.WriteAllText(Path.Combine(SymbolFolder, "ExampleValve.json"),
+                SymbolFile.Write(SymbolLibrary.Get(SymbolKind.ControlValve)!));
+        }
+
+        return SymbolFolder;
+    }
+
     public event Action? SettingsChanged;
 
     public void Load()
@@ -33,6 +63,8 @@ public sealed class SettingsStore
             DebugLog.Write("SettingsStore", $"Failed to load settings: {ex.Message}");
             Current = new();
         }
+
+        LoadSymbols();
     }
 
     public void Save()
@@ -54,6 +86,7 @@ public sealed class SettingsStore
     {
         Current = updated;
         Save();
+        LoadSymbols();
         SettingsChanged?.Invoke();
     }
 }

@@ -1,6 +1,7 @@
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 using SbPlus.Core.Settings;
+using SbPlus.Core.Tests.Layout.Constructive;
 using Xunit;
 
 namespace SbPlus.Core.Tests.Layout;
@@ -82,5 +83,69 @@ public class LayoutSelectorTests
             Graph(Discipline.Piping, "DomesticColdWater"), settings);
 
         Assert.Equal(LayoutDirection.SugiyamaLeftToRight, result);
+    }
+
+    // ------------------------------------------------------------ plumbing riser
+
+    [Theory]
+    [InlineData("DomesticColdWater")]
+    [InlineData("DomesticHotWater")]
+    [InlineData("sanitary")]
+    [InlineData("Vent")]
+    [InlineData("FireProtectWet")]
+    [InlineData("FireProtectOther")]
+    public void PlumbingWithLevels_ResolvesToThePlumbingRiser(string classification)
+    {
+        var graph = PlumbingArchetypes.OneRiserThreeLevels() with { Classifications = [classification] };
+
+        Assert.Equal(LayoutDirection.PlumbingRiser, LayoutSelector.Resolve(graph, new DisciplineSettings()));
+        // That switch is for hydronic systems.
+        Assert.Equal(LayoutDirection.PlumbingRiser,
+            LayoutSelector.Resolve(graph, new DisciplineSettings { AutoProcessLayout = false }));
+    }
+
+    [Fact]
+    public void PlumbingRiser_NeedsItsSettingAndSymbols()
+    {
+        var graph = PlumbingArchetypes.OneRiserThreeLevels();
+        var chosen = new DisciplineSettings { Layout = LayoutDirection.SugiyamaTopToBottom };
+
+        Assert.Equal(chosen.Layout, LayoutSelector.Resolve(graph, chosen with { RiserLayout = false }));
+        Assert.Equal(chosen.Layout, LayoutSelector.Resolve(graph, chosen with { UseComponentSymbols = false }));
+    }
+
+    [Fact]
+    public void PlumbingRiser_NeedsTwoLevelsAndHalfTheNodesOnThem()
+    {
+        var graph = PlumbingArchetypes.OneRiserThreeLevels();
+        SystemGraph Levelled(int count) => graph with
+        {
+            Nodes = [.. graph.Nodes.Select((n, i) => i < count ? n : n with { Metadata = new Dictionary<string, object?>() })],
+        };
+        LayoutDirection Resolve(SystemGraph g) => LayoutSelector.Resolve(g, new DisciplineSettings());
+
+        Assert.Equal(19, graph.Nodes.Count);
+        Assert.Equal(LayoutDirection.PlumbingRiser, Resolve(Levelled(10)));
+        Assert.Equal(LayoutDirection.SugiyamaLeftToRight, Resolve(Levelled(9)));
+        Assert.Equal(LayoutDirection.SugiyamaLeftToRight, Resolve(PlumbingArchetypes.OneLevelOnly()));
+    }
+
+    [Theory]
+    [InlineData(Discipline.Piping, "SupplyHydronic")]
+    [InlineData(Discipline.Duct, "Vent")]
+    [InlineData(Discipline.Piping, "OtherPipe")]
+    public void OtherSystemsWithLevels_NeverGetThePlumbingRiser(Discipline discipline, string classification)
+    {
+        var graph = PlumbingArchetypes.OneRiserThreeLevels() with
+        {
+            Discipline = discipline,
+            Classifications = discipline == Discipline.Piping ? [classification, "Sanitary"] : [classification],
+        };
+        // Also when a settings file names it.
+        var settings = new DisciplineSettings { Layout = LayoutDirection.PlumbingRiser };
+
+        Assert.NotEqual(LayoutDirection.PlumbingRiser, LayoutSelector.Resolve(graph, settings));
+        Assert.Equal(LayoutDirection.SugiyamaLeftToRight,
+            LayoutSelector.Resolve(graph, settings with { AutoProcessLayout = false }));
     }
 }

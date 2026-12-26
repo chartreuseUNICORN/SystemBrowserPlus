@@ -12,7 +12,9 @@ using SbPlus.Core.Inspection;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 using SbPlus.Core.Selection;
+using SbPlus.Core.Riser;
 using SbPlus.Core.Settings;
+using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
 using SbPlus.Revit.Inspection;
 using SbPlus.Revit.Settings;
@@ -249,14 +251,27 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private ColorSchemeMode _selectedColorScheme = ColorSchemeMode.InheritFromRevit;
     [ObservableProperty] private LayoutDirection _selectedLayoutDirection = LayoutDirection.SugiyamaLeftToRight;
     [ObservableProperty] private bool _autoProcessLayout = true;
+    [ObservableProperty] private bool _riserLayout = true;
+    [ObservableProperty] private double _riserMinDrop = 3;
+    [ObservableProperty] private double _riserEqualLengthPercent = 10;
     [ObservableProperty] private bool _compactLayout;
+    [ObservableProperty] private bool _useComponentSymbols = true;
+    [ObservableProperty] private SnapMode _selectedSnapMode = SnapMode.ConnectionPoints;
+    [ObservableProperty] private double _runInLength;
+    /// <summary>Blank means the per-user default folder.</summary>
+    [ObservableProperty] private string _symbolFolder = "";
+    [ObservableProperty] private string _symbolProblems = "";
+    [ObservableProperty] private ObservableCollection<ComponentRuleItemViewModel> _componentRules = [];
     [ObservableProperty] private bool _isElectricalGraph;
     [ObservableProperty] private LoadDepth _selectedLoadDepth;
     [ObservableProperty] private SpareDisplay _selectedSpareDisplay;
     [ObservableProperty] private ObservableCollection<CategorySettingsItemViewModel> _categorySettings = [];
 
     public IReadOnlyList<ColorSchemeMode> ColorSchemeModes { get; } = Enum.GetValues<ColorSchemeMode>().ToList();
-    public IReadOnlyList<LayoutDirection> LayoutDirections { get; } = Enum.GetValues<LayoutDirection>().ToList();
+    public IReadOnlyList<SnapMode> SnapModes { get; } = Enum.GetValues<SnapMode>().ToList();
+    /// <summary>The plumbing riser is left out: it is only ever chosen automatically.</summary>
+    public IReadOnlyList<LayoutDirection> LayoutDirections { get; } =
+        Enum.GetValues<LayoutDirection>().Where(d => d != LayoutDirection.PlumbingRiser).ToList();
     public IReadOnlyList<LoadDepth> LoadDepths { get; } = Enum.GetValues<LoadDepth>().ToList();
     public IReadOnlyList<SpareDisplay> SpareDisplays { get; } = Enum.GetValues<SpareDisplay>().ToList();
 
@@ -297,6 +312,19 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private bool _drainingRerun;
 
     public event Action<Dictionary<string, string>>? NodeLabelsChanged;
+
+    /// <summary>Text inside these nodes' symbols changed; they need a redraw but no new layout.</summary>
+    public event Action<IReadOnlyList<string>>? SymbolTextsChanged;
+
+    /// <summary>Every parameter shown on a node: in its label, and in the text slots of its symbol.</summary>
+    private List<string> DisplayedParameters(SysNode node, LabelDef label)
+    {
+        var formats = new List<string> { label.Format };
+        if (label.FallbackFormat is not null) formats.Add(label.FallbackFormat);
+        if (MsaglGraph?.FindNode(node.Id) is { } drawn && SymbolPlacement.Of(drawn)?.Glyph is { } glyph)
+            formats.AddRange(glyph.Texts.Select(t => t.Format));
+        return formats.SelectMany(LabelResolver.ExtractParameterNames).Distinct().ToList();
+    }
 
     private DisciplineSettings? GetCurrentDisciplineSettings() =>
         _currentGraph is not null ? _userSettings?.GetDiscipline(_currentGraph.Discipline) : null;
@@ -562,9 +590,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         writer.Write();
         var svg = Encoding.UTF8.GetString(ms.ToArray());
 
-        var labels = new StringBuilder();
+        svg = RiserSvg.InsertBehind(svg, MsaglGraph!);
+        var labels = new StringBuilder(RiserDiagram.Of(MsaglGraph!) is { } riser ? RiserSvg.InFront(riser) : "");
+        labels.Append(SymbolSvg.Render(MsaglGraph!));
         foreach (var node in MsaglGraph!.Nodes)
         {
+            if (SymbolPlacement.Of(node)?.Glyph is not null) continue;
             var labelText = node.LabelText?.Trim();
             if (string.IsNullOrEmpty(labelText) || labelText == " ") continue;
             if (node.GeometryNode is null) continue;
@@ -651,7 +682,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         if (_settingsStore is null || _userSettings is null) return;
 
-        var updated = _userSettings with { ColorScheme = SelectedColorScheme };
+        var updated = _userSettings with
+        {
+            ColorScheme = SelectedColorScheme,
+            SymbolFolder = string.IsNullOrWhiteSpace(SymbolFolder) ? null : SymbolFolder.Trim(),
+        };
 
         if (_currentGraph is not null)
         {
@@ -680,7 +715,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 CategoryOverrides = overrides,
                 Layout = SelectedLayoutDirection,
                 AutoProcessLayout = AutoProcessLayout,
+                RiserLayout = RiserLayout,
+                RiserMinDrop = RiserMinDrop,
+                RiserEqualLengthPercent = RiserEqualLengthPercent,
                 CompactLayout = CompactLayout,
+                UseComponentSymbols = UseComponentSymbols,
+                Snap = SelectedSnapMode,
+                RunInLength = RunInLength,
+                ComponentRules = ComponentRules.Select(r => r.ToRule()).Where(r => r.Match.Length > 0).ToList(),
                 OneLine = ds.OneLine with { Depth = SelectedLoadDepth, Spares = SelectedSpareDisplay },
             };
             var disciplines = new Dictionary<Discipline, DisciplineSettings>(_userSettings.Disciplines)
@@ -696,16 +738,55 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         ThemeChanged?.Invoke(isDark);
     }
 
+    [RelayCommand]
+    private void AddComponentRule() => ComponentRules.Add(new ComponentRuleItemViewModel(Symbols));
+
+    private SymbolCatalog Symbols => _settingsStore?.Symbols ?? SymbolCatalog.BuiltIn;
+
+    [RelayCommand]
+    private void OpenSymbolFolder()
+    {
+        if (_settingsStore is null) return;
+        try
+        {
+            var folder = _settingsStore.PrepareSymbolFolder();
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Symbol folder: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void RemoveComponentRule(ComponentRuleItemViewModel? rule)
+    {
+        if (rule is not null) ComponentRules.Remove(rule);
+    }
+
     private void PopulateCategorySettings()
     {
         CategorySettings.Clear();
+        // Set even when no graph is shown, because Apply writes it back either way.
+        SymbolFolder = _userSettings?.SymbolFolder ?? "";
+        SymbolProblems = string.Join("\n", Symbols.Problems);
         if (_currentGraph is null || _userSettings is null) return;
 
         var discipline = _currentGraph.Discipline;
         var ds = _userSettings.GetDiscipline(discipline);
         SelectedLayoutDirection = ds.Layout;
         AutoProcessLayout = ds.AutoProcessLayout;
+        RiserLayout = ds.RiserLayout;
+        RiserMinDrop = ds.RiserMinDrop;
+        RiserEqualLengthPercent = ds.RiserEqualLengthPercent;
         CompactLayout = ds.CompactLayout;
+        UseComponentSymbols = ds.UseComponentSymbols;
+        SelectedSnapMode = ds.Snap;
+        RunInLength = ds.RunInLength;
+        ComponentRules = new(ds.ComponentRules.Select(r => ComponentRuleItemViewModel.From(r, Symbols)));
+        SymbolProblems = string.Join("\n", Symbols.Problems.Concat(ds.ComponentRules
+            .Where(r => r.Symbol is not null && !Symbols.Contains(r.Symbol))
+            .Select(r => $"Rule \"{r.Match}\": there is no symbol called {r.Symbol}")));
         IsElectricalGraph = discipline == Discipline.Electrical;
         SelectedLoadDepth = ds.OneLine.Depth;
         SelectedSpareDisplay = ds.OneLine.Spares;
@@ -923,12 +1004,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             foreach (var node in _currentGraph.Nodes)
             {
                 var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-                var paramNames = LabelResolver.ExtractParameterNames(config.Label.Format);
-                if (config.Label.FallbackFormat is not null)
-                {
-                    var fallbackNames = LabelResolver.ExtractParameterNames(config.Label.FallbackFormat);
-                    paramNames = paramNames.Concat(fallbackNames).Distinct().ToList();
-                }
+                var paramNames = DisplayedParameters(node, config.Label);
                 if (paramNames.Count == 0) continue;
 
                 if (!elemParamRequests.TryGetValue(node.ElementId, out var existing))
@@ -975,6 +1051,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 DebugLog.Write("ParamPoll", $"Sample elem {sampleElem.Key}: {string.Join(", ", sampleElem.Value.Select(kv => $"{kv.Key}={kv.Value ?? "(null)"}"))}");
 
             var changedLabels = new Dictionary<string, string>();
+            var changedTexts = new List<string>();
             foreach (var node in _currentGraph.Nodes)
             {
                 if (!current.TryGetValue(node.ElementId, out var paramValues)) continue;
@@ -993,10 +1070,17 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
                 var tempNode = node with { Metadata = updatedMeta };
                 var resolvedLabel = LabelResolver.Resolve(tempNode, config.Label);
+                if (dsSettings is not null && MsaglGraph is not null && RiserDiagram.Of(MsaglGraph) is not null)
+                    resolvedLabel = PipeData.Label(tempNode, resolvedLabel, dsSettings);
                 changedLabels[node.Id] = resolvedLabel;
+                if (MsaglGraph?.FindNode(node.Id) is { } drawn
+                    && SymbolPlacement.Of(drawn)?.UpdateTexts(tempNode, markMissing: true) == true)
+                    changedTexts.Add(node.Id);
             }
 
             _paramSnapshot = current;
+            if (changedTexts.Count > 0)
+                SymbolTextsChanged?.Invoke(changedTexts);
 
             DebugLog.Write("ParamPoll", $"Changed labels: {changedLabels.Count}");
             if (changedLabels.Count > 0)
@@ -1103,7 +1187,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         var ds = _userSettings?.GetDiscipline(_sourceGraph.Discipline);
         var reduced = OneLineView.Apply(_sourceGraph, ds?.OneLine ?? new OneLineSettings());
-        _currentGraph = ds?.CompactLayout == true
+        // The riser drawing shows equipment, branches and valves; plain pipe and elbows are always folded.
+        var isRiser = LayoutSelector.Resolve(reduced, ds ?? new DisciplineSettings()) == LayoutDirection.Riser;
+        _currentGraph = isRiser || ds?.CompactLayout == true
             ? GraphCompactor.Compact(reduced)
             : reduced;
 
@@ -1111,7 +1197,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _lastKnownSelection = [];
         HighlightedNodeIds = null;
         HighlightedEdgeKeys = null;
-        MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, ds);
+        var drawing = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, ds);
+        SymbolComposer.Attach(drawing, _currentGraph, ds, _settingsStore?.Symbols);
+        MsaglGraph = drawing;
         DebugLog.Write("VM", $"DisplayGraph: MSAGL graph created — {MsaglGraph.NodeCount} nodes, {MsaglGraph.EdgeCount} edges");
         LogEffectiveFormats(_currentGraph);
         BuildParamSnapshot(_currentGraph);
@@ -1150,7 +1238,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (node.Category is not null)
             sb.Append($" — {node.Category}");
 
-        foreach (var (key, value) in node.Metadata)
+        foreach (var (key, value) in node.Metadata
+                     .Where(m => m.Key != SymbolResolver.TypeImageKey && !PipeData.IsInternal(m.Key)))
         {
             if (value is not null)
                 sb.Append($"\n{key}: {value}");
@@ -1338,9 +1427,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         foreach (var node in graph.Nodes)
         {
             var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-            var paramNames = LabelResolver.ExtractParameterNames(config.Label.Format);
-            if (config.Label.FallbackFormat is not null)
-                paramNames = paramNames.Concat(LabelResolver.ExtractParameterNames(config.Label.FallbackFormat)).Distinct().ToList();
+            var paramNames = DisplayedParameters(node, config.Label);
             if (paramNames.Count == 0) continue;
 
             var values = new Dictionary<string, string?>();
