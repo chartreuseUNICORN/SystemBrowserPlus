@@ -40,7 +40,7 @@ public sealed class PipingExtractor : ISystemExtractor
         DebugLog.Write("PipingExtractor", $"Root: {root.Name} (Id:{rootId}, Category:{root.Category?.Name})");
 
         var visited = new HashSet<long>();
-        var queue = new Queue<(Element Element, string ParentNodeId, long ParentElementId, FlowSense Flow)>();
+        var queue = new Queue<(Element Element, string ParentNodeId, long ParentElementId, FlowSense Flow, EdgeEnds Ends)>();
 
         var rootConnCount = CountAllPhysicalConnectors(root);
         var rootKind = NodeClassifier.Classify(root, rootConnCount);
@@ -70,13 +70,13 @@ public sealed class PipingExtractor : ISystemExtractor
     }
 
     private void RunBfs(
-        Queue<(Element Element, string ParentNodeId, long ParentElementId, FlowSense Flow)> queue,
+        Queue<(Element Element, string ParentNodeId, long ParentElementId, FlowSense Flow, EdgeEnds Ends)> queue,
         HashSet<long> visited,
         Dictionary<long, Element> allElements)
     {
         while (queue.Count > 0)
         {
-            var (element, parentNodeId, parentElementId, flow) = queue.Dequeue();
+            var (element, parentNodeId, parentElementId, flow, ends) = queue.Dequeue();
             var elemId = element.Id.Value;
 
             if (visited.Contains(elemId))
@@ -93,7 +93,7 @@ public sealed class PipingExtractor : ISystemExtractor
                 var tapResult = TapParameterizer.Parameterize(element, parentElementId);
                 if (tapResult != null)
                 {
-                    ProcessTappedElement(element, tapResult, parentNodeId, parentElementId, flow,
+                    ProcessTappedElement(element, tapResult, parentNodeId, parentElementId, flow, ends,
                         visited, allElements, queue);
                     continue;
                 }
@@ -102,7 +102,7 @@ public sealed class PipingExtractor : ISystemExtractor
             var nodeId = $"elem_{elemId}";
             var kind = NodeClassifier.Classify(element, connCount);
             _state.AddNode(nodeId, elemId, kind, GetElementName(element), element.Category?.Name, BuildMetadata(element, kind));
-            _state.AddEdge(parentNodeId, nodeId, EdgeKind.Modeled, flow);
+            _state.AddEdge(parentNodeId, nodeId, EdgeKind.Modeled, ends, flow);
 
             EnqueueNeighbors(element, nodeId, parentElementId, visited, allElements, queue);
         }
@@ -114,13 +114,15 @@ public sealed class PipingExtractor : ISystemExtractor
         string parentNodeId,
         long parentElementId,
         FlowSense arrivalFlow,
+        EdgeEnds arrivalEnds,
         HashSet<long> visited,
         Dictionary<long, Element> allElements,
-        Queue<(Element, string, long, FlowSense)> queue)
+        Queue<(Element, string, long, FlowSense, EdgeEnds)> queue)
     {
         var elemId = element.Id.Value;
         var taps = tapResult.OrderedTaps;
         var junctionIds = new string[taps.Count];
+        var tapEnds = new EdgeEndpoint?[taps.Count];
 
         // Register which junction each neighbour hangs off before linking anything, so this
         // element's own arrival edge and any later closing edge land on the right junction.
@@ -134,6 +136,9 @@ public sealed class PipingExtractor : ISystemExtractor
                     ["TapIndex"] = i,
                     ["TapCount"] = taps.Count,
                 });
+
+            tapEnds[i] = ConnectorEndpointReader.Read(taps[i].TapConnector);
+            _state.RegisterTap(junctionIds[i], tapEnds[i]?.ConnectorId);
 
             if (taps[i].ConnectedElement is { } tapped)
                 _state.RegisterPort(elemId, tapped.Id.Value, junctionIds[i]);
@@ -157,33 +162,41 @@ public sealed class PipingExtractor : ISystemExtractor
         }
 
         var arrival = Math.Max(0, Array.IndexOf(junctionIds, _state.FindPort(elemId, parentElementId)));
-        _state.AddEdge(parentNodeId, junctionIds[arrival], EdgeKind.Modeled, arrivalFlow);
+        _state.AddEdge(parentNodeId, junctionIds[arrival], EdgeKind.Modeled,
+            arrivalEnds with { Target = ConnectorEndpointReader.AtJunction(arrivalEnds.Target, tapResult, arrival) },
+            arrivalFlow);
 
         // Junction-to-junction links point away from where we arrived; no connector sits between
-        // them, so their flow is left to FlowInference.
+        // them, so their flow is left to FlowInference and each end names the junction's own tap.
+        var (runSystemId, runClassification) = ConnectorEndpointReader.ReadSystem(tapResult.UpstreamEnd);
         for (int i = 1; i < junctionIds.Length; i++)
         {
             var piece = Piece(taps[i - 1].T, taps[i].T);
             if (i <= arrival)
-                _state.AddEdge(junctionIds[i], junctionIds[i - 1], EdgeKind.Modeled, piece: piece);
+                _state.AddEdge(junctionIds[i], junctionIds[i - 1], EdgeKind.Modeled,
+                    new EdgeEnds(tapEnds[i], tapEnds[i - 1], runSystemId, runClassification), piece: piece);
             else
-                _state.AddEdge(junctionIds[i - 1], junctionIds[i], EdgeKind.Modeled, piece: piece);
+                _state.AddEdge(junctionIds[i - 1], junctionIds[i], EdgeKind.Modeled,
+                    new EdgeEnds(tapEnds[i - 1], tapEnds[i], runSystemId, runClassification), piece: piece);
         }
 
         for (int i = 0; i < taps.Count; i++)
         {
             if (taps[i].ConnectedElement is { } tapped)
                 HandOffNeighbor(tapped, junctionIds[i], elemId, parentElementId,
-                    FlowReader.AcrossTo(taps[i].TapConnector, elemId), visited, allElements, queue);
+                    FlowReader.AcrossTo(taps[i].TapConnector, elemId),
+                    ConnectorEndpointReader.AcrossTo(taps[i].TapConnector, elemId), visited, allElements, queue);
         }
 
         if (downNeighbor != null)
             HandOffNeighbor(downNeighbor, junctionIds[^1], elemId, parentElementId,
-                FlowReader.AcrossTo(tapResult.DownstreamEnd, elemId), visited, allElements, queue);
+                FlowReader.AcrossTo(tapResult.DownstreamEnd, elemId),
+                ConnectorEndpointReader.AcrossTo(tapResult.DownstreamEnd, elemId), visited, allElements, queue);
 
         if (upNeighbor != null)
             HandOffNeighbor(upNeighbor, junctionIds[0], elemId, parentElementId,
-                FlowReader.AcrossTo(tapResult.UpstreamEnd, elemId), visited, allElements, queue);
+                FlowReader.AcrossTo(tapResult.UpstreamEnd, elemId),
+                ConnectorEndpointReader.AcrossTo(tapResult.UpstreamEnd, elemId), visited, allElements, queue);
     }
 
     /// <summary>
@@ -196,9 +209,10 @@ public sealed class PipingExtractor : ISystemExtractor
         long elemId,
         long parentElementId,
         FlowSense flow,
+        EdgeEnds ends,
         HashSet<long> visited,
         Dictionary<long, Element> allElements,
-        Queue<(Element, string, long, FlowSense)> queue)
+        Queue<(Element, string, long, FlowSense, EdgeEnds)> queue)
     {
         var neighborId = neighbor.Id.Value;
         if (neighborId == elemId || !allElements.ContainsKey(neighborId))
@@ -206,20 +220,20 @@ public sealed class PipingExtractor : ISystemExtractor
 
         if (!visited.Contains(neighborId))
         {
-            queue.Enqueue((neighbor, currentNodeId, elemId, flow));
+            queue.Enqueue((neighbor, currentNodeId, elemId, flow, ends));
             return;
         }
 
         if (neighborId == parentElementId)
             return;
 
-        _state.AddClosingEdge(currentNodeId, elemId, neighborId, flow);
+        _state.AddClosingEdge(currentNodeId, elemId, neighborId, flow, ends);
     }
 
     private void AddDisconnectedComponents(
         Dictionary<long, Element> allElements,
         HashSet<long> visited,
-        Queue<(Element, string, long, FlowSense)> queue)
+        Queue<(Element, string, long, FlowSense, EdgeEnds)> queue)
     {
         var componentCount = 0;
         foreach (var (elemId, _) in allElements)
@@ -349,7 +363,7 @@ public sealed class PipingExtractor : ISystemExtractor
         long parentElementId,
         HashSet<long> visited,
         Dictionary<long, Element> allElements,
-        Queue<(Element, string, long, FlowSense)> queue)
+        Queue<(Element, string, long, FlowSense, EdgeEnds)> queue)
     {
         var elemId = element.Id.Value;
         foreach (var connector in ConnectorIterator.Iterate(GetElementConnectors(element)))
@@ -362,7 +376,8 @@ public sealed class PipingExtractor : ISystemExtractor
                 if (!IsPipingPhysicalConnector(refCon)) continue;
                 var neighbor = refCon.Owner;
                 HandOffNeighbor(neighbor, nodeId, elemId, parentElementId,
-                    FlowReader.Across(connector, refCon), visited, allElements, queue);
+                    FlowReader.Across(connector, refCon), ConnectorEndpointReader.Across(connector, refCon),
+                    visited, allElements, queue);
             }
         }
     }

@@ -57,6 +57,8 @@ public class ExtractDuctCommand : IExternalCommand
         combined.AppendLine($"Edges: {graph.Edges.Count} (Modeled: {graph.Edges.Count(e => e.Kind == SbPlus.Core.Model.EdgeKind.Modeled)}, Logical: {graph.Edges.Count(e => e.Kind == SbPlus.Core.Model.EdgeKind.Logical)})");
         AppendCompactSummary(combined, graph);
         combined.AppendLine();
+        GraphEndpointSummary.Append(combined, graph);
+        combined.AppendLine();
         combined.AppendLine("=== GRAPH JSON ===");
         combined.AppendLine(json);
 

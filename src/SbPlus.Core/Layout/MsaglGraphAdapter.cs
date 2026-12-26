@@ -188,7 +188,8 @@ public static class MsaglGraphAdapter
         _ => Shape.Box,
     };
 
-    private static IReadOnlyList<SysEdge> OrientEdgesFromRoot(SystemGraph graph)
+    /// <summary>Points every edge away from the root. Internal for tests.</summary>
+    internal static IReadOnlyList<SysEdge> OrientEdgesFromRoot(SystemGraph graph)
     {
         if (graph.Edges.Count == 0 || graph.Nodes.Count == 0)
             return graph.Edges;
@@ -234,10 +235,8 @@ public static class MsaglGraphAdapter
             var edge = graph.Edges[i];
             if (edgeDirection.TryGetValue(i, out var dir))
             {
-                var oriented = edge with { SourceId = dir.from, TargetId = dir.to };
-                result.Add(dir.from == edge.SourceId
-                    ? oriented
-                    : EdgeFlow.With(oriented, EdgeFlow.Invert(EdgeFlow.Get(edge))));
+                // Reversed() carries the endpoints and the flow direction across with the ids.
+                result.Add(dir.from == edge.SourceId ? edge : edge.Reversed());
             }
             else
             {
