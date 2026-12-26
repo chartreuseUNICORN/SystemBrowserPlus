@@ -258,6 +258,19 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private DispatcherTimer? _selectionDebounceTimer;
     private static readonly TimeSpan SelectionDebounce = TimeSpan.FromMilliseconds(300);
 
+    // Live refresh: a burst of Revit transactions is folded into one re-extraction. While the pane
+    // is hidden the change is only remembered, so a closed pane costs nothing on a large model.
+    private static readonly TimeSpan ModelChangeDebounce = TimeSpan.FromMilliseconds(500);
+    private DispatcherTimer? _modelChangeTimer;
+    private bool _modelChangePending;
+    private bool _systemListStale;
+    private bool _isPaneVisible;
+    private HashSet<long> _displayedIds = [];
+
+    /// <summary>True while a graph is being replaced by a newer version of the same systems, so the
+    /// pane should keep the current pan and zoom.</summary>
+    public bool KeepViewOnUpdate { get; private set; }
+
     private List<SystemInfo> _allSystems = [];
     private ElementIdMap? _elementIdMap;
     /// <summary>The raw extracted graph (every modeled element). Survives compaction so the
@@ -372,6 +385,70 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             DebugLog.Write("VM", "LoadSystemsAsync: done");
             await DrainLatchedRequestsAsync();
         }
+    }
+
+    public void OnPaneVisibleChanged(bool isVisible)
+    {
+        _isPaneVisible = isVisible;
+        if (isVisible && _modelChangePending)
+            RestartModelChangeDebounce();
+    }
+
+    /// <summary>Called on every Revit commit, undo and redo. Runs inside a Revit event, so it only
+    /// decides whether the change matters and schedules the refresh.</summary>
+    public void OnModelChanged(ModelChange change)
+    {
+        if (change.AddedSystems || _allSystems.Any(s => change.DeletedIds.Contains(s.SystemId)))
+            _systemListStale = true;
+
+        // The displayed systems themselves count too: re-assigning a circuit or a pipe changes the
+        // system without necessarily touching an element that is drawn.
+        var touchesGraph = _displayedIds.Count > 0
+            && (change.AddedMepElements
+                || change.ChangedIds.Any(_displayedIds.Contains)
+                || (_sourceGraph is not null && _sourceGraph.SystemIds.Any(change.ChangedIds.Contains))
+                || (_elementIdMap is not null
+                    && change.ChangedIds.Concat(change.DeletedIds)
+                        .Any(id => _elementIdMap.TryGetGraphIds(id, out _))));
+
+        if (!touchesGraph && !_systemListStale) return;
+
+        _modelChangePending = true;
+        if (_isPaneVisible)
+            RestartModelChangeDebounce();
+    }
+
+    private void RestartModelChangeDebounce()
+    {
+        if (_modelChangeTimer is null)
+        {
+            _modelChangeTimer = new DispatcherTimer { Interval = ModelChangeDebounce };
+            _modelChangeTimer.Tick += async (_, _) =>
+            {
+                // Leave the timer running while another request is in flight; the next tick retries.
+                if (_revitRequestInFlight) return;
+                _modelChangeTimer!.Stop();
+                await RefreshAfterModelChangeAsync();
+            };
+        }
+
+        _modelChangeTimer.Stop();
+        _modelChangeTimer.Start();
+    }
+
+    private async Task RefreshAfterModelChangeAsync()
+    {
+        if (!_modelChangePending) return;
+        _modelChangePending = false;
+
+        if (_systemListStale)
+        {
+            _systemListStale = false;
+            await LoadSystemsAsync();
+        }
+
+        if (_displayedIds.Count > 0)
+            await ExtractAndDisplaySelectedAsync(quiet: true);
     }
 
     /// <summary>
@@ -769,8 +846,17 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         ShowCriticalPath = !ShowCriticalPath;
 
+        // An extraction also reads the critical path, through the same single-slot event, so the
+        // two must never overlap. The latched extraction picks up the new toggle state.
+        if (_revitRequestInFlight)
+        {
+            _extractRerunRequested = true;
+            return;
+        }
+
         if (ShowCriticalPath)
         {
+            _revitRequestInFlight = true;
             StatusMessage = "Extracting critical path…";
             try
             {
@@ -786,6 +872,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 DebugLog.Write("VM", $"ToggleCriticalPath ERROR: {ex}");
                 StatusMessage = $"Critical path error: {ex.Message}";
                 ShowCriticalPath = false;
+            }
+            finally
+            {
+                _revitRequestInFlight = false;
+                await DrainLatchedRequestsAsync();
             }
         }
         else
@@ -1020,7 +1111,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// Extracts and displays every checked system. The selection set is single-discipline, so one
     /// round-trip covers it: electrical selections are panel ids, everything else MEP system ids.
     /// </summary>
-    private async Task ExtractAndDisplaySelectedAsync()
+    /// <param name="quiet">Set for a refresh nobody asked for: no progress status, and no redraw
+    /// when the model change left the schematic looking the same.</param>
+    private async Task ExtractAndDisplaySelectedAsync(bool quiet = false)
     {
         if (_revitRequestInFlight)
         {
@@ -1042,8 +1135,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var label = $"{ids.Count} systems";
 
         _revitRequestInFlight = true;
-        IsLoading = true;
-        StatusMessage = $"Extracting {label}…";
+        if (!quiet)
+        {
+            IsLoading = true;
+            StatusMessage = $"Extracting {label}…";
+        }
+
         try
         {
             var graph = isElectrical
@@ -1051,7 +1148,27 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 : await _extractSystemsEvent.RaiseAsync(ids);
 
             DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
-            DisplayGraph(graph, label);
+            if (graph is not null && ShowCriticalPath && !isElectrical)
+                graph = graph with { CriticalPath = await _criticalPathEvent.RaiseAsync(graph.SystemIds) };
+
+            if (quiet && graph is not null && _sourceGraph is not null
+                && SystemGraphComparer.DrawsTheSame(_sourceGraph, graph))
+            {
+                AdoptWithoutRedraw(graph);
+                return;
+            }
+
+            KeepViewOnUpdate = _displayedIds.SetEquals(ids);
+            try
+            {
+                DisplayGraph(graph, label);
+            }
+            finally
+            {
+                KeepViewOnUpdate = false;
+            }
+
+            _displayedIds = ids.ToHashSet();
         }
         catch (Exception ex)
         {
@@ -1064,6 +1181,16 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             IsLoading = false;
             await DrainLatchedRequestsAsync();
         }
+    }
+
+    /// <summary>Keeps the drawing but takes the new graph's data, such as moved tap positions.</summary>
+    private void AdoptWithoutRedraw(SystemGraph graph)
+    {
+        _sourceGraph = graph;
+        _currentGraph = _userSettings?.GetDiscipline(graph.Discipline)?.CompactLayout == true
+            ? GraphCompactor.Compact(graph)
+            : graph;
+        _elementIdMap = ElementIdMap.Build(_currentGraph);
     }
 
     /// <summary>Shared display tail: adopt the graph, rebuild the id map and MSAGL graph, and
@@ -1118,6 +1245,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _sourceGraph = null;
         _currentGraph = null;
         _elementIdMap = null;
+        _displayedIds = [];
         _lastKnownSelection = [];
         HighlightedNodeIds = null;
         HighlightedEdgeKeys = null;
@@ -1267,6 +1395,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         DebugLog.Write("VM", "OnDocumentClosing: clearing all state");
         IsSettingsOpen = false;
         CategorySettings.Clear();
+        _modelChangeTimer?.Stop();
+        _modelChangePending = false;
+        _systemListStale = false;
+        _displayedIds = [];
         _sourceGraph = null;
         _currentGraph = null;
         _elementIdMap = null;

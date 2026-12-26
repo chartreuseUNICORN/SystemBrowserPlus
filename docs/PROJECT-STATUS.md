@@ -237,8 +237,10 @@ and, if implemented, covered by a test.
 Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Decided 2026-12-26: moving, swapping and removing
 components follows insertion. Core mapping is in `src\SbPlus.Core\Editing\`: `RunResolver` (schematic edge → ordered
 physical run, parallel runs kept apart) and `RunPlacement` (drop point → pipe and offset, sliding to where the component
-fits). Junctions of tapped pipes now carry `TapT` and `TapConnectorId`. Next: a rolled-back trial insertion on CHWS 1 in
-live Revit, `DocumentChanged` refresh, then the Sync-layer handler that measures the run and edits the model.
+fits). Junctions of tapped pipes now carry `TapT` and `TapConnectorId`. A drop changes the model at once, as one undo step.
+Live refresh is in: `ModelChangeWatcher` (`DocumentChanged`) → debounced re-extraction → redraw only if
+`SystemGraphComparer` finds a difference, keeping pan and zoom. Live check pending: add, delete, undo and re-route a
+pipe on CHWS 1 with the pane open, then hidden and reopened. Next: a rolled-back trial insertion on CHWS 1 in live Revit, then the Sync-layer handler that measures the run and edits the model.
 Done when: a valve dropped on a run appears in the model at that fraction of its length and the schematic redraws.
 
 ## Recently completed

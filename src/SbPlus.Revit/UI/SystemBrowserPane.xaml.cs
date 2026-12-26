@@ -81,6 +81,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         IsVisibleChanged += (_, e) =>
         {
             DebugLog.Write("Pane", $"IsVisibleChanged: NewValue={e.NewValue}, _initialLoadDone={_initialLoadDone}");
+            viewModel.OnPaneVisibleChanged(e.NewValue is true);
             if (e.NewValue is true && _initialLoadDone)
             {
                 DebugLog.Write("Pane", "Triggering LoadSystemsCommand from visibility change");
@@ -100,6 +101,10 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             var childCount = GraphPanel.Children.Count;
             DebugLog.Write("Pane", $"Panel state before: size={panelSize}, children={childCount}");
 
+            var keepTransform = _viewModel?.KeepViewOnUpdate == true && _viewer?.Graph is not null
+                ? _viewer.Transform
+                : null;
+
             GraphPanel.Children.Clear();
             _viewer = new GraphViewer();
             _viewer.BindToPanel(GraphPanel);
@@ -108,6 +113,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             {
                 DebugLog.Write("Pane", "Setting _viewer.Graph...");
                 _viewer.Graph = graph;
+                if (keepTransform is not null)
+                    _viewer.Transform = keepTransform;
                 _defaultFills = graph.Nodes.ToDictionary(
                     n => n.Id, n => n.Attr.FillColor);
                 // Indexer, not ToDictionary: parallel edges share an endpoint pair, and the
