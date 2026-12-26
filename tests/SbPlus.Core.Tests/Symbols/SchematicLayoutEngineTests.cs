@@ -264,4 +264,36 @@ public class SchematicLayoutEngineTests
         Assert.Contains("Valve &lt;1 &amp; 2&gt;", svg);
         System.Xml.Linq.XElement.Parse($"<svg>{svg}</svg>");
     }
+
+    /// <summary>A ring of pipe hanging on one tee, which the compact layout folds into a line from the tee to itself.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void RingOnOneTee_IsDrawnAsLoopsThatTouchOnlyTheTee(int rings)
+    {
+        var chain = Chain(Node("p", NodeKind.Equipment, "Mechanical Equipment", "Pump", NodeRole.Pump), Tee("t"), Valve("v"));
+        var system = chain with
+        {
+            Edges = [.. chain.Edges, .. Enumerable.Range(0, rings).Select(_ => Edge("t", "t"))],
+        };
+
+        var graph = Draw(system, TopDown);
+
+        var tee = graph.FindNode("t");
+        var box = tee.GeometryNode.BoundingBox;
+        var loops = tee.SelfEdges.Select(e => e.GeometryEdge.Curve).ToList();
+        Assert.Equal(rings, loops.Count);
+        Assert.Equal(rings, loops.Select(c => c.BoundingBox.Right).Distinct().Count());
+        foreach (var loop in loops)
+        {
+            Assert.True(double.IsFinite(loop.BoundingBox.Width) && loop.BoundingBox.Width > 0 && loop.BoundingBox.Height > 0);
+            Assert.True(loop.BoundingBox.Right > box.Right && loop.BoundingBox.Top > box.Top);
+            Assert.True(graph.GeometryGraph.BoundingBox.Contains(loop.BoundingBox));
+            Assert.DoesNotContain(graph.Nodes, n => n != tee && n.GeometryNode.BoundingBox.Intersects(loop.BoundingBox));
+        }
+
+        tee.GeometryNode.Center += new Point(30, 10);
+        SchematicLayoutEngine.Reroute(graph);
+        Assert.All(tee.SelfEdges, e => Assert.True(e.GeometryEdge.Curve.BoundingBox.Right > tee.GeometryNode.BoundingBox.Right));
+    }
 }

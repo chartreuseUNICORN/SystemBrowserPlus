@@ -285,7 +285,11 @@ public static class SchematicLayoutEngine
             if (LabelBox(node) is { } label) obstacles.Add((node, label));
         }
 
-        var edges = graph.Edges.ToList();
+        // MSAGL keeps these apart from the in- and out-edges, so they have no connection points.
+        foreach (var node in graph.Nodes)
+            DrawLoops(node);
+
+        var edges = graph.Edges.Where(e => e.SourceNode != e.TargetNode).ToList();
         var starts = new Dictionary<(Edge, bool), Point>();
         foreach (var (key, end) in ends)
         {
@@ -317,6 +321,31 @@ public static class SchematicLayoutEngine
             SetCurve(edges[i], routes[i]);
 
         double RunInOf(Edge edge, bool atSource) => (starts[(edge, atSource)] - ends[(edge, atSource)].Port).Length;
+    }
+
+    /// <summary>
+    /// Draws lines that leave a component and come back to it, such as a ring main folded by the
+    /// compact layout, as square loops around its top right corner.
+    /// </summary>
+    private static void DrawLoops(Node node)
+    {
+        const double reach = 12, spacing = 6;
+        var outline = node.GeometryNode.BoundaryCurve;
+        var box = outline.BoundingBox;
+        var offset = reach;
+        foreach (var edge in node.SelfEdges)
+        {
+            Point right = new(box.Right, box.Center.Y + box.Height / 4), top = new(box.Center.X + box.Width / 4, box.Top);
+            SetCurve(edge,
+            [
+                OntoOutline(outline, right, new Point(1, 0)),
+                new Point(box.Right + offset, right.Y),
+                new Point(box.Right + offset, box.Top + offset),
+                new Point(top.X, box.Top + offset),
+                OntoOutline(outline, top, new Point(0, 1)),
+            ]);
+            offset += spacing;
+        }
     }
 
     /// <summary>Shortens a run-in that would otherwise poke into a neighbouring component.</summary>
