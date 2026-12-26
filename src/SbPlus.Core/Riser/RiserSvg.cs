@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Msagl.Core.Geometry;
 using Microsoft.Msagl.Drawing;
+using SbPlus.Core.Layout.Constructive;
 
 namespace SbPlus.Core.Riser;
 
@@ -15,26 +17,34 @@ public static class RiserSvg
     /// Puts the floor lines behind the pipes of a written SVG and widens the page to hold them; the
     /// writer only counts nodes and edges. The rest of the drawing goes last, with the symbols.
     /// </summary>
-    public static string InsertBehind(string svg, RiserDiagram diagram)
+    public static string InsertBehind(string svg, RiserDiagram diagram) =>
+        InsertBehind(svg, diagram.Floors, diagram.Bounds);
+
+    /// <summary>The same for any drawing: without floor lines the SVG stays as it is.</summary>
+    public static string InsertBehind(string svg, Graph graph) =>
+        RiserDiagram.Of(graph) is { } diagram ? InsertBehind(svg, diagram)
+        : ConstructivePlan.Of(graph) is { Floors.Count: > 0 } plan ? InsertBehind(svg, plan.Floors, plan.Bounds)
+        : svg;
+
+    private static string InsertBehind(string svg, IReadOnlyList<FloorLine> floors, Rectangle box)
     {
         var group = svg.IndexOf("<g", StringComparison.Ordinal);
         var end = group < 0 ? -1 : svg.IndexOf('>', group);
         if (end < 0) return svg;
 
-        var box = diagram.Bounds;
         const double margin = 6;
         var head = svg[..group];
         head = Regex.Replace(head, @"(?<= width="")[^""]*", (box.Width + 2 * margin).ToString("0.##", CultureInfo.InvariantCulture));
         head = Regex.Replace(head, @"(?<= height="")[^""]*", (box.Height + 2 * margin).ToString("0.##", CultureInfo.InvariantCulture));
         var open = FormattableString.Invariant($"<g transform=\"translate({margin - box.Left:0.##},{margin + box.Top:0.##})\">\n");
-        return head + open + Behind(diagram) + svg[(end + 1)..];
+        return head + open + Behind(floors) + svg[(end + 1)..];
     }
 
     /// <summary>Floor lines, which every pipe is drawn over.</summary>
-    public static string Behind(RiserDiagram diagram)
+    private static string Behind(IReadOnlyList<FloorLine> floors)
     {
         var svg = new StringBuilder();
-        foreach (var floor in diagram.Floors)
+        foreach (var floor in floors)
         {
             svg.Append(CultureInfo.InvariantCulture, $"    <path d=\"M {floor.Left:0.##} {-floor.Y:0.##} H {floor.Right:0.##}\" stroke=\"{FloorColor}\" stroke-width=\"0.8\" fill=\"none\"/>\n");
             Text(svg, floor.Name, floor.Left, -floor.Y - RiserDiagram.FloorTextHeight * 0.7, RiserDiagram.FloorTextHeight, "start");

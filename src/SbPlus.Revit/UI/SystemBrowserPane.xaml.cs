@@ -8,6 +8,7 @@ using Autodesk.Revit.UI;
 using Microsoft.Msagl.Drawing;
 using Microsoft.Msagl.WpfGraphControl;
 using SbPlus.Core.Inspection;
+using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Riser;
 using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
@@ -126,8 +127,14 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                 DebugLog.Write("Pane", "Setting _viewer.Graph...");
                 PrepareSymbols(_viewer, graph);
                 _viewer.Graph = graph;
-                if (RiserDiagram.Of(graph) is { } riser && GraphCanvas() is { } canvas)
-                    _riserOverlay = RiserOverlay.AddTo(canvas, riser);
+                if (GraphCanvas() is { } canvas)
+                {
+                    if (RiserDiagram.Of(graph) is { } riser)
+                        _riserOverlay = RiserOverlay.AddTo(canvas, riser);
+                    else if (ConstructivePlan.Of(graph) is { } plan)
+                        _riserOverlay = RiserOverlay.AddTo(canvas, plan);
+                }
+
                 _defaultFills = graph.Nodes.ToDictionary(
                     n => n.Id, n => n.Attr.FillColor);
                 // Indexer, not ToDictionary: parallel edges share an endpoint pair, and the
@@ -196,6 +203,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             foreach (var visual in _symbolVisuals.Values)
                 visual.Redraw();
             InvalidateViewerObjects(_ => true);
+            _riserOverlay?.InvalidateVisual();
         }
         catch (Exception ex)
         {

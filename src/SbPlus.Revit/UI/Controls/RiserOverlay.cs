@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Riser;
 using Brush = System.Windows.Media.Brush;
 using Panel = System.Windows.Controls.Panel;
@@ -14,18 +15,16 @@ namespace SbPlus.Revit.UI.Controls;
 
 /// <summary>
 /// The parts of a riser drawing the MSAGL viewer knows nothing about. One instance goes behind the
-/// pipes (floor lines), one in front of them (breaks where lines cross, pipe sizes). Lives on the
-/// viewer's canvas, whose Y axis points up.
+/// pipes (floor lines), one in front of them (breaks where lines cross, pipe sizes; hydronic only).
+/// Lives on the viewer's canvas, whose Y axis points up.
 /// </summary>
 internal sealed class RiserOverlay : FrameworkElement
 {
-    private readonly RiserDiagram _diagram;
-    private readonly bool _behind;
+    private readonly Action<DrawingContext> _draw;
 
-    private RiserOverlay(RiserDiagram diagram, bool behind)
+    private RiserOverlay(Action<DrawingContext> draw, bool behind)
     {
-        _diagram = diagram;
-        _behind = behind;
+        _draw = draw;
         IsHitTestVisible = false;
         // The viewer keeps its white background at -1; a later child at the same depth covers it.
         Panel.SetZIndex(this, behind ? -1 : 1000);
@@ -34,22 +33,26 @@ internal sealed class RiserOverlay : FrameworkElement
     /// <summary>Adds both layers and returns the one in front, which has to follow line colours.</summary>
     public static RiserOverlay AddTo(Canvas canvas, RiserDiagram diagram)
     {
-        var front = new RiserOverlay(diagram, behind: false);
-        canvas.Children.Add(new RiserOverlay(diagram, behind: true));
+        var front = new RiserOverlay(dc => DrawFront(dc, diagram), behind: false);
+        canvas.Children.Add(new RiserOverlay(dc => DrawFloors(dc, diagram.Floors), behind: true));
         canvas.Children.Add(front);
         return front;
     }
 
-    protected override void OnRender(DrawingContext dc)
+    /// <summary>Adds the floor lines of a plan and returns their layer, which has to follow a drag.</summary>
+    public static RiserOverlay AddTo(Canvas canvas, ConstructivePlan plan)
     {
-        if (_behind) DrawFloors(dc);
-        else DrawFront(dc);
+        var floors = new RiserOverlay(dc => DrawFloors(dc, plan.Floors), behind: true);
+        canvas.Children.Add(floors);
+        return floors;
     }
 
-    private void DrawFloors(DrawingContext dc)
+    protected override void OnRender(DrawingContext dc) => _draw(dc);
+
+    private static void DrawFloors(DrawingContext dc, IReadOnlyList<FloorLine> floors)
     {
         var pen = Pen(FloorBrush, 0.8);
-        foreach (var floor in _diagram.Floors)
+        foreach (var floor in floors)
         {
             dc.DrawLine(pen, new Point(floor.Left, floor.Y), new Point(floor.Right, floor.Y));
             var name = Text(floor.Name, RiserDiagram.FloorTextHeight);
@@ -57,10 +60,10 @@ internal sealed class RiserOverlay : FrameworkElement
         }
     }
 
-    private void DrawFront(DrawingContext dc)
+    private static void DrawFront(DrawingContext dc, RiserDiagram diagram)
     {
         const double half = RiserDiagram.GapLength / 2;
-        foreach (var crossing in _diagram.Crossings)
+        foreach (var crossing in diagram.Crossings)
         {
             double x = crossing.At.X, y = crossing.At.Y;
             var wide = crossing.Under.Attr.LineWidth + 2;
@@ -71,7 +74,7 @@ internal sealed class RiserOverlay : FrameworkElement
             dc.DrawLine(pen, new Point(x - wide / 2 - 0.5, y), new Point(x + wide / 2 + 0.5, y));
         }
 
-        foreach (var text in _diagram.Texts)
+        foreach (var text in diagram.Texts)
             DrawText(dc, Text(text.Text, RiserDiagram.SizeTextHeight), text.Center.X, text.Center.Y);
     }
 

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Msagl.Core.Geometry.Curves;
 using Microsoft.Msagl.Drawing;
+using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Model;
 using SbPlus.Core.Riser;
 using SbPlus.Core.Settings;
@@ -43,6 +44,9 @@ public static class MsaglGraphAdapter
                 MinDrop = ds.RiserMinDrop,
                 EqualLengthTolerance = ds.RiserEqualLengthPercent / 100,
             };
+        else if (effective == LayoutDirection.PlumbingRiser)
+            // Everything but the risers themselves runs along its floor.
+            graph.UserData = new ConstructivePlan { Graph = systemGraph, Placer = new PlumbingRiserLayout(), Horizontal = true };
 
         foreach (var node in systemGraph.Nodes)
         {

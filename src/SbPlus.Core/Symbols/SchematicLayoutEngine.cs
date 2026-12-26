@@ -7,6 +7,7 @@ using Microsoft.Msagl.Layout.Layered;
 using Microsoft.Msagl.Miscellaneous;
 using Microsoft.Msagl.Routing.Rectilinear;
 using SbPlus.Core.Layout;
+using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Model;
 using SbPlus.Core.Riser;
 using Edge = Microsoft.Msagl.Drawing.Edge;
@@ -52,8 +53,16 @@ public static class SchematicLayoutEngine
             return;
         }
 
-        PlaceNodes(graph);
-        StraightenRuns(graph, horizontal);
+        if (ConstructivePlan.Of(graph) is { } plan)
+        {
+            plan.PlaceNodes(graph, measure);
+        }
+        else
+        {
+            PlaceNodes(graph);
+            StraightenRuns(graph, horizontal);
+        }
+
         Reroute(graph);
     }
 
@@ -75,11 +84,12 @@ public static class SchematicLayoutEngine
 
     /// <summary>
     /// The first Sugiyama layers stack along geometry Y; a quarter-turn transformation moves
-    /// them onto X (see <see cref="ProcessLoopLayout"/>).
+    /// them onto X (see <see cref="ProcessLoopLayout"/>). A constructive plan says it outright.
     /// </summary>
     private static bool IsHorizontalFlow(Graph graph) =>
-        graph.LayoutAlgorithmSettings is SugiyamaLayoutSettings { Transformation: { } t }
-        && Math.Abs(t[0, 1]) > Math.Abs(t[0, 0]);
+        ConstructivePlan.Of(graph)?.Horizontal
+        ?? (graph.LayoutAlgorithmSettings is SugiyamaLayoutSettings { Transformation: { } t }
+            && Math.Abs(t[0, 1]) > Math.Abs(t[0, 0]));
 
     /// <summary>
     /// The space a node needs during placement. For symbols it is centred on the symbol and
@@ -473,6 +483,6 @@ public static class SchematicLayoutEngine
             if (LabelBox(node) is { } label) box.Add(label);
         }
 
-        geometry.BoundingBox = box;
+        geometry.BoundingBox = ConstructivePlan.Of(graph)?.StretchFloors(box) ?? box;
     }
 }

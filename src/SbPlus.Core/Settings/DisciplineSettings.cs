@@ -20,7 +20,9 @@ public sealed record DisciplineSettings
 
     /// <summary>
     /// When true, automatic hydronic layout draws a riser diagram; when false it uses
-    /// <see cref="LayoutDirection.ProcessLoop"/>.
+    /// <see cref="LayoutDirection.ProcessLoop"/>. Also switches the riser drawing of plumbing, vent
+    /// and fire protection systems, which does not depend on <see cref="AutoProcessLayout"/> and
+    /// gives way to <see cref="Layout"/>.
     /// </summary>
     public bool RiserLayout { get; init; } = true;
 

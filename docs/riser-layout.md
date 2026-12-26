@@ -1,6 +1,7 @@
 # Riser layout
 
-How hydronic systems are drawn. Approved by the user from drawn examples.
+How hydronic systems are drawn. Approved by the user from drawn examples. Plumbing, vent and fire protection systems
+have a drawing of their own: `docs/design/plumbing-riser-layout.md`.
 Code: `src/SbPlus.Core/Riser/`. Tests: `tests/SbPlus.Core.Tests/Riser/`.
 
 ## Rules

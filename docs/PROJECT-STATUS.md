@@ -284,6 +284,16 @@ right floor. Then check that the riser drawing of CHWS 1 + CHWR 4 has every unit
 Electrical nodes have no level yet, only the graph does. Done when: each bullet observed; failures become new items
 here.
 
+### 25. Plumbing riser live checklist (human, ~15 min)
+Domestic water, sanitary, vent and fire protection systems on two or more levels are drawn by floor. Built, compiled
+and unit-tested without Revit; not yet seen in the pane. On a domestic water and a sanitary system: components on the
+right floors, risers vertical, floor lines and names behind the pipes and clear of the components; dragging a component
+leaves it where it is dropped, its lines snap back on and the floor lines reach past it; PNG, SVG and To Sheet include
+the floor lines; settings "Riser layout" off gives the chosen layout direction, also with "Auto process layout" off;
+the layout direction list does not offer it. Try it with and without compact layout, and watch the width of a
+drawing with long labels. CHWS 1 + CHWR 4 is drawn as before. Rules: `docs\design\plumbing-riser-layout.md`. Done when:
+each bullet observed; failures become new items here.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

@@ -265,7 +265,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     public IReadOnlyList<ColorSchemeMode> ColorSchemeModes { get; } = Enum.GetValues<ColorSchemeMode>().ToList();
     public IReadOnlyList<SnapMode> SnapModes { get; } = Enum.GetValues<SnapMode>().ToList();
-    public IReadOnlyList<LayoutDirection> LayoutDirections { get; } = Enum.GetValues<LayoutDirection>().ToList();
+    /// <summary>The plumbing riser is left out: it is only ever chosen automatically.</summary>
+    public IReadOnlyList<LayoutDirection> LayoutDirections { get; } =
+        Enum.GetValues<LayoutDirection>().Where(d => d != LayoutDirection.PlumbingRiser).ToList();
 
     private readonly SystemSelectionSet _selection = new([]);
     private DispatcherTimer? _selectionDebounceTimer;
@@ -582,9 +584,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         writer.Write();
         var svg = Encoding.UTF8.GetString(ms.ToArray());
 
-        var riser = RiserDiagram.Of(MsaglGraph!);
-        if (riser is not null) svg = RiserSvg.InsertBehind(svg, riser);
-        var labels = new StringBuilder(riser is null ? "" : RiserSvg.InFront(riser));
+        svg = RiserSvg.InsertBehind(svg, MsaglGraph!);
+        var labels = new StringBuilder(RiserDiagram.Of(MsaglGraph!) is { } riser ? RiserSvg.InFront(riser) : "");
         labels.Append(SymbolSvg.Render(MsaglGraph!));
         foreach (var node in MsaglGraph!.Nodes)
         {

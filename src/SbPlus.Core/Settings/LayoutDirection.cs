@@ -16,4 +16,11 @@ public enum LayoutDirection
     /// Hydronic graphs only, and only with component symbols on; see <c>SbPlus.Core.Riser</c>.
     /// </summary>
     Riser,
+
+    /// <summary>
+    /// Every component on the row of its own level, risers as vertical columns. Chosen automatically
+    /// for plumbing, vent and fire protection graphs, and never offered as a choice; see
+    /// <see cref="SbPlus.Core.Layout.Constructive.PlumbingRiserLayout"/>.
+    /// </summary>
+    PlumbingRiser,
 }

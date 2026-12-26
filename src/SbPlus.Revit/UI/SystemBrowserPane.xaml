@@ -124,10 +124,9 @@
                                   Foreground="{DynamicResource SbTextForeground}" />
                         <CheckBox Content="Riser layout"
                                   IsChecked="{Binding RiserLayout}"
-                                  IsEnabled="{Binding AutoProcessLayout}"
                                   Margin="0,0,0,4"
                                   Foreground="{DynamicResource SbTextForeground}"
-                                  ToolTip="Draw hydronic systems by floor, with the plant at the bottom left and supply and return risers side by side. Needs component symbols. Switch off for the process loop layout." />
+                                  ToolTip="Draw piping by floor. Hydronic systems, when their layout is automatic: the plant at the bottom left, supply and return risers side by side. Plumbing, vent and fire protection: every component on its own level. Needs component symbols. Switch off for the process loop layout, or the layout direction above for plumbing." />
                         <StackPanel Margin="20,0,0,4"
                                     IsEnabled="{Binding RiserLayout}">
                             <TextBlock Text="Show drops at equipment over (ft)"
