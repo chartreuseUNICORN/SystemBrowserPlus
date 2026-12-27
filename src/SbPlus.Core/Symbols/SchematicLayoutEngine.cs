@@ -482,26 +482,30 @@ public static class SchematicLayoutEngine
         return [aFlat ? new Point(b.X, a.Y) : new Point(a.X, b.Y)];
     }
 
-    /// <summary>Drops repeated points and points in the middle of a straight stretch.</summary>
-    private static List<Point> Simplify(IEnumerable<Point> points)
+    /// <summary>
+    /// Drops repeated points, points in the middle of a straight stretch, and stretches that double
+    /// back on themselves. The last happen when two run-ins are longer than the gap between them; one
+    /// place on such a line would stand for several places on the pipe.
+    /// </summary>
+    internal static List<Point> Simplify(IEnumerable<Point> points)
     {
         const double tolerance = 1e-3;
         var result = new List<Point>();
         foreach (var point in points)
         {
-            if (result.Count > 0 && (point - result[^1]).Length < tolerance) continue;
-            if (result.Count > 1)
-            {
-                Point before = result[^1] - result[^2], after = point - result[^1];
-                var sameWay = before.X * after.X + before.Y * after.Y > 0;
-                if (sameWay && Math.Abs(before.X * after.Y - before.Y * after.X) < tolerance * before.Length * after.Length)
-                    result.RemoveAt(result.Count - 1);
-            }
-
-            result.Add(point);
+            while (result.Count > 1 && OnOneLine(result[^2], result[^1], point))
+                result.RemoveAt(result.Count - 1);
+            if (result.Count == 0 || (point - result[^1]).Length >= tolerance)
+                result.Add(point);
         }
 
         return result;
+
+        static bool OnOneLine(Point a, Point b, Point c)
+        {
+            Point before = b - a, after = c - b;
+            return Math.Abs(before.X * after.Y - before.Y * after.X) <= tolerance * before.Length * after.Length;
+        }
     }
 
     internal static void SetCurve(Edge edge, List<Point> points)
