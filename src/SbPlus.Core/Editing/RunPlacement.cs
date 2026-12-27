@@ -80,6 +80,19 @@ public static class RunPlacement
         pieces.Where(p => p.NodeIndex < node).Sum(p => p.Length)
         + pieces.Where(p => p.NodeIndex == node).Sum(p => p.Length) / 2;
 
+    /// <summary>Index of the piece at <paramref name="distance"/>, or -1 when there is none.</summary>
+    public static int PieceAt(IReadOnlyList<RunPiece> pieces, double distance)
+    {
+        var start = 0.0;
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            if (distance >= start - Tolerance && distance <= start + pieces[i].Length + Tolerance) return i;
+            start += pieces[i].Length;
+        }
+
+        return -1;
+    }
+
     /// <summary>
     /// Places a component of <paramref name="componentLength"/> on the straight piece at
     /// <paramref name="distance"/>, moved along that piece just enough to leave
