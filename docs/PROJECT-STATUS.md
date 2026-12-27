@@ -364,6 +364,12 @@ on a pipe and one Undo takes it back; critical path and Inspect show values; Sav
 settings survive a restart; the dark theme and the selection colour follow Revit. In 2026 also compare the wire size of
 a circuit with its Wire Size property, and check a circuit without one. Done when: each bullet observed in both years.
 
+### 30. Toolbar packing live check (human, ~2 min)
+The toolbar wraps onto more rows as the pane narrows, Settings stays top right, and the Settings and Insert panels are
+never wider than the pane. Rendered from the real XAML outside Revit at 200 to 1000 px; not seen in Revit. Drag the
+pane from wide to its narrowest: every button stays visible and usable, and the graph keeps the space below. Done when:
+observed docked and floating.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

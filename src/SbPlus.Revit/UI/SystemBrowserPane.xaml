@@ -9,68 +9,68 @@
         <converters:StringToVisibilityConverter x:Key="StringToVisibility" />
     </UserControl.Resources>
     <DockPanel>
-        <!-- Toolbar -->
-        <DockPanel DockPanel.Dock="Top" Margin="4" LastChildFill="False"
-                   Panel.ZIndex="10"
+        <!-- Toolbar: wraps onto more rows when the pane is narrow; Settings stays top right -->
+        <DockPanel DockPanel.Dock="Top" Margin="4" Panel.ZIndex="10"
                    Background="{DynamicResource SbToolbarBackground}">
-            <ComboBox ItemsSource="{Binding AvailableSystemTypes}"
-                      SelectedItem="{Binding SelectedSystemType}"
-                      MinWidth="120" Margin="0,0,4,0"
-                      ToolTip="Filter by system type" />
-
-            <controls:MultiSelectDropDown ItemsSource="{Binding SelectionItems}"
-                                          HeaderText="{Binding SelectionSummary}"
-                                          CheckAllCommand="{Binding CheckAllListedCommand}"
-                                          ClearCommand="{Binding ClearSelectionCommand}"
-                                          MinWidth="220" Margin="0,0,4,0"
-                                          ToolTip="Check the systems to display (selection persists across the type filter)" />
-
-            <Button Command="{Binding RefreshCommand}"
-                    Content="&#x27F3;"
-                    FontSize="16" Padding="4,0"
-                    ToolTip="Refresh" />
-
-            <Button Command="{Binding LoadSystemsCommand}"
-                    Content="Load"
-                    Padding="6,2" Margin="4,0,0,0"
-                    ToolTip="Load systems from document" />
-
-            <ToggleButton x:Name="InspectToggle"
-                          IsChecked="{Binding IsInspectMode, Mode=OneWay}"
-                          Command="{Binding ToggleInspectModeCommand}"
-                          Content="Inspect"
-                          Padding="6,2" Margin="8,0,0,0"
-                          ToolTip="Toggle inspect mode — hover nodes for analysis data" />
-
-            <ToggleButton IsChecked="{Binding ShowCriticalPath, Mode=OneWay}"
-                          Command="{Binding ToggleCriticalPathCommand}"
-                          Content="Critical Path"
-                          Padding="6,2" Margin="4,0,0,0"
-                          ToolTip="Highlight critical pressure path (duct systems)" />
-
-            <ToggleButton IsChecked="{Binding IsInsertOpen, Mode=OneWay}"
-                          Command="{Binding ToggleInsertCommand}"
-                          Content="Insert"
-                          Padding="6,2" Margin="4,0,0,0"
-                          ToolTip="Drag a valve or other inline component onto a pipe run to add it to the model" />
-
             <Button DockPanel.Dock="Right"
                     Command="{Binding ToggleSettingsCommand}"
                     Content="&#x2699;" FontSize="16" Padding="4,0"
+                    VerticalAlignment="Top"
                     Foreground="{DynamicResource SbTextForeground}"
                     ToolTip="Settings" />
 
-            <Button DockPanel.Dock="Right"
-                    Command="{Binding CaptureToSheetCommand}"
-                    Content="To Sheet" Padding="6,2" Margin="0,0,4,0"
-                    Foreground="{DynamicResource SbTextForeground}"
-                    ToolTip="Capture graph and insert on the active sheet view" />
+            <WrapPanel>
+                <ComboBox ItemsSource="{Binding AvailableSystemTypes}"
+                          SelectedItem="{Binding SelectedSystemType}"
+                          MinWidth="120" Margin="0,0,4,4"
+                          ToolTip="Filter by system type" />
 
-            <Button DockPanel.Dock="Right"
-                    Command="{Binding CaptureToFileCommand}"
-                    Content="Save" Padding="6,2" Margin="0,0,4,0"
-                    Foreground="{DynamicResource SbTextForeground}"
-                    ToolTip="Save graph as PNG or SVG" />
+                <controls:MultiSelectDropDown ItemsSource="{Binding SelectionItems}"
+                                              HeaderText="{Binding SelectionSummary}"
+                                              CheckAllCommand="{Binding CheckAllListedCommand}"
+                                              ClearCommand="{Binding ClearSelectionCommand}"
+                                              MinWidth="120" Margin="0,0,4,4"
+                                              ToolTip="Check the systems to display (selection persists across the type filter)" />
+
+                <Button Command="{Binding RefreshCommand}"
+                        Content="&#x27F3;"
+                        FontSize="16" Padding="4,0" Margin="0,0,4,4"
+                        ToolTip="Refresh" />
+
+                <Button Command="{Binding LoadSystemsCommand}"
+                        Content="Load"
+                        Padding="6,2" Margin="0,0,4,4"
+                        ToolTip="Load systems from document" />
+
+                <ToggleButton x:Name="InspectToggle"
+                              IsChecked="{Binding IsInspectMode, Mode=OneWay}"
+                              Command="{Binding ToggleInspectModeCommand}"
+                              Content="Inspect"
+                              Padding="6,2" Margin="0,0,4,4"
+                              ToolTip="Toggle inspect mode — hover nodes for analysis data" />
+
+                <ToggleButton IsChecked="{Binding ShowCriticalPath, Mode=OneWay}"
+                              Command="{Binding ToggleCriticalPathCommand}"
+                              Content="Critical Path"
+                              Padding="6,2" Margin="0,0,4,4"
+                              ToolTip="Highlight critical pressure path (duct systems)" />
+
+                <ToggleButton IsChecked="{Binding IsInsertOpen, Mode=OneWay}"
+                              Command="{Binding ToggleInsertCommand}"
+                              Content="Insert"
+                              Padding="6,2" Margin="0,0,4,4"
+                              ToolTip="Drag a valve or other inline component onto a pipe run to add it to the model" />
+
+                <Button Command="{Binding CaptureToFileCommand}"
+                        Content="Save" Padding="6,2" Margin="0,0,4,4"
+                        Foreground="{DynamicResource SbTextForeground}"
+                        ToolTip="Save graph as PNG or SVG" />
+
+                <Button Command="{Binding CaptureToSheetCommand}"
+                        Content="To Sheet" Padding="6,2" Margin="0,0,4,4"
+                        Foreground="{DynamicResource SbTextForeground}"
+                        ToolTip="Capture graph and insert on the active sheet view" />
+            </WrapPanel>
         </DockPanel>
 
         <!-- Status bar -->
@@ -83,7 +83,7 @@
                    FontSize="11" />
 
         <!-- Graph viewer host + inspect overlay -->
-        <Grid>
+        <Grid x:Name="GraphHost">
             <!-- Transparent, not empty, so a drop between lines still reaches the panel. -->
             <DockPanel x:Name="GraphPanel" ClipToBounds="True"
                        Background="Transparent" AllowDrop="True"
@@ -105,6 +105,7 @@
             <!-- Component palette -->
             <Border Visibility="{Binding IsInsertOpen, Converter={StaticResource BoolToVisibility}}"
                     HorizontalAlignment="Left" Width="260"
+                    MaxWidth="{Binding ActualWidth, ElementName=GraphHost}"
                     Background="{DynamicResource SbPanelBackground}"
                     BorderBrush="{DynamicResource SbBorderBrush}"
                     BorderThickness="0,0,1,0"
@@ -134,6 +135,7 @@
             <Border x:Name="SettingsPanel"
                     Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVisibility}}"
                     HorizontalAlignment="Right" Width="320"
+                    MaxWidth="{Binding ActualWidth, ElementName=GraphHost}"
                     Background="{DynamicResource SbPanelBackground}"
                     BorderBrush="{DynamicResource SbBorderBrush}"
                     BorderThickness="1,0,0,0"
