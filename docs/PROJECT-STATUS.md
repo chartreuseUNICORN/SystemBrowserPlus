@@ -262,7 +262,7 @@ Symbols" (on/off, snap mode, run-in, rules) applies and persists. Watch the paus
 routing took about 2.5 s for 385 lines on a Linux test machine. Code: `src\SbPlus.Core\Symbols\`,
 `src\SbPlus.Revit\UI\Controls\SymbolVisual.cs`. On SA 1: end caps are brackets, takeoffs are boots with
 the wide end on the main and the slope on the air side, transitions narrow towards the smaller duct, terminal units show
-"TU", supply diffusers are crossed squares (needs no shape set for Air Terminals). Then the user's own symbols (`docs\symbol-files.md`): "Open" creates the
+"TU", supply diffusers are crossed squares (also with a shape set for Air Terminals). 3-19 is the same air handler symbol on SA 1, CHWS 2 and its power circuit. Every tee on CHWS 1 lines up with its lines, both at the pumps too. Then the user's own symbols (`docs\symbol-files.md`): "Open" creates the
 folder with `ExampleValve.json`; a rule using it draws it after Apply; an edited file shows after the next Apply; a
 broken file is named in red in the flyout; a symbol with `"typeImage": true` shows the family's type image (check
 the picture's quality and background); a `{Mark}` text slot follows a change of Mark in Revit. Done when: each bullet observed; failures become new items here.
@@ -340,7 +340,11 @@ return or exhaust system, and with a duct that has a real tee fitting. "Keep str
 drawing. Rules: `docs\design\duct-layout.md`. Done when: each bullet observed; failures become new items here.
 
 ### 28. Selection border live check (human, ~5 min)
-Selected components get a border in Revit's selection colour (`ColorOptions.SelectionColor`) instead of the pale
+One effect for every discipline, decided in Core by `SelectionMarks`: a component gets a border, a pipe, duct or
+circuit gets coloured lines. The dots where branches tap a duct take the line's colour and get no border of their own.
+SA 1: select the trunk duct, it reads as one coloured line like a pipe on CHWS 1. AHU 3-19 is drawn as the same air
+handler in the same colours on SA 1, CHWS 2 and its power circuit (`SymbolPalette`: colour follows the symbol, not the
+piping role). Saved PNG, SVG and To Sheet show no selection. Selected components get a border in Revit's selection colour (`ColorOptions.SelectionColor`) instead of the pale
 yellow fill, in every discipline (`SelectionOverlay`). Compiled, not seen in the pane. Select a duct elbow, a valve, a
 VAV box and a panel, in Revit and by clicking the schematic: each gets the border within a second; a pipe folded into a
 run colours its line; clicking a circuit's line colours that line; the border follows a drag, stays visible zoomed out,
