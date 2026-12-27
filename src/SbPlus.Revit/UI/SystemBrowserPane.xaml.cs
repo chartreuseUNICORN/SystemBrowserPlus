@@ -502,6 +502,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                 Stretch = Stretch.Uniform,
                 RelativeTransform = new ScaleTransform(1, -1, 0.5, 0.5),
             };
+            // The drawing's own background ends where it was laid out; a moved component can be outside it.
+            dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, width, height));
             dc.DrawRectangle(brush, null, new Rect(0, 0, width, height));
         }
 

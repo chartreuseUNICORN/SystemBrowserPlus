@@ -48,7 +48,7 @@ internal sealed class SymbolVisual : Canvas
             .ToList();
 
         // A picture is black on white or black on nothing, so in the dark its symbol keeps its paper: paper colors
-        // for all of it, on a white sheet that also covers paths and texts reaching past the symbol's own size.
+        // for all of it, on a white sheet that also covers whatever reaches past the symbol's own size.
         var palette = images.Count > 0 ? DrawingPalette.Light : _palette;
         var sheet = new Rect(0, 0, Width, Height);
 
@@ -60,12 +60,14 @@ internal sealed class SymbolVisual : Canvas
         transform.Children.Add(new TranslateTransform(Width / 2, Height / 2));
         foreach (var (image, source) in images)
         {
+            var place = Shifted(image.X - image.Width / 2, image.Y - image.Height / 2, transform);
+            sheet.Union(place.TransformBounds(new Rect(0, 0, image.Width, image.Height)));
             Children.Add(new Image
             {
                 Source = source,
                 Width = image.Width,
                 Height = image.Height,
-                RenderTransform = Shifted(image.X - image.Width / 2, image.Y - image.Height / 2, transform),
+                RenderTransform = place,
             });
         }
 
@@ -96,20 +98,24 @@ internal sealed class SymbolVisual : Canvas
             sheet.Union(AddText(_placement.Texts[i], glyph.Texts[i].Size, x, y, palette.Text));
         }
 
+        if (_placement.LabelWidth > 0)
+        {
+            var (x, y) = _placement.LabelOffset;
+            var label = new Rect(
+                Width / 2 + x - _placement.LabelWidth / 2, Height / 2 + y - _placement.LabelHeight / 2,
+                _placement.LabelWidth, _placement.LabelHeight);
+            // A label that a picture symbol reaches under goes on the sheet as well.
+            var onSheet = images.Count > 0 && sheet.IntersectsWith(label);
+            AddText(_node.LabelText, _node.Label.FontSize, x, y, onSheet ? palette.Text : _palette.Text);
+            if (onSheet) sheet.Union(label);
+        }
+
         if (images.Count > 0 && _palette.IsDark)
         {
             var paper = new Rectangle { Width = sheet.Width, Height = sheet.Height, Fill = ToBrush(palette.Background) };
             SetLeft(paper, sheet.X);
             SetTop(paper, sheet.Y);
             Children.Insert(0, paper);
-        }
-
-        if (_placement.LabelWidth > 0)
-        {
-            var (x, y) = _placement.LabelOffset;
-            AddText(_node.LabelText, _node.Label.FontSize, x, y, _palette.Text);
-            // The sheet of a picture can reach under the label.
-            if (images.Count > 0 && _palette.IsDark) ((TextBlock)Children[Children.Count - 1]).Background = ToBrush(_palette.Background);
         }
     }
 

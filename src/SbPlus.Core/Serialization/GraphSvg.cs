@@ -11,6 +11,9 @@ public static class GraphSvg
     {
         ArgumentNullException.ThrowIfNull(graph);
 
+        // MSAGL fits the box to the nodes and lines for its page and leaves it so. The pane draws its background
+        // from the box, and the layout made it larger, to hold labels and floor lines.
+        var box = graph.BoundingBox;
         using var stream = new MemoryStream();
         new SvgGraphWriter(stream, graph).Write();
         var svg = Encoding.UTF8.GetString(stream.ToArray());
@@ -24,6 +27,7 @@ public static class GraphSvg
             svg = svg.Remove(at, written.Length)
                 .Insert(at, NumberText.Invariant($"translate({x},{y})"));
 #endif
+        graph.GeometryGraph.BoundingBox = box;
         return svg;
     }
 }
