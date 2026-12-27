@@ -379,6 +379,23 @@ never wider than the pane. Rendered from the real XAML outside Revit at 200 to 1
 pane from wide to its narrowest: every button stays visible and usable, and the graph keeps the space below. Done when:
 observed docked and floating.
 
+### 31. Show the selected systems from Revit: live check (human, ~10 min each year)
+`ShowSelectedSystemsCommand` opens the pane with the systems of the selected elements, for ducts, pipes and electrical
+alike. Compiled for each year, never run in Revit. Only Revit 2025 and later let an add-in extend the right-click menu
+(`ShowSystemsContextMenu`). In 2024 the command is on the Modify tab, shown while the selection has a system
+(`ModifyTabPanel`). The API cannot add to that tab either, so the panel is moved there with `AdWindows`, which Autodesk
+does not support; when that fails, the panel stays on the Add-Ins tab.
+
+- One drawing holds one discipline. The discipline of most selected elements wins; a tie goes to duct, piping,
+  electrical in that order (`SystemChoice`). The status line names what was left out.
+- Electrical shows panels: a device or circuit gives its panel, a panel gives itself.
+
+In each year, with a pipe, a duct, a light, a panel and an air handler, and with a system picked with Tab: the entry
+shows, opens the pane when it was closed, and replaces the checked systems with the right ones; several selected
+systems are drawn together; the selected elements are marked in the drawing. With a wall or nothing selected the entry
+does not show. In 2025 and 2026 also right-click an element that was not selected before. In 2024 the panel shows in
+"Modify | Ducts" and the other contextual tabs. Done when: each bullet observed.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

@@ -15,6 +15,8 @@
     <PackageReference Include="Nice3point.Revit.Extensions" Version="$(RevitVersion).*" Condition="$(RevitVersion) &gt;= '2025'" />
     <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="$(RevitVersion).*" />
     <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="$(RevitVersion).*" />
+    <!-- Compile only: Revit already loads it. Its ribbon, for the Modify tab. See App\ModifyTabPanel.cs. -->
+    <PackageReference Include="Nice3point.Revit.Api.AdWindows" Version="$(RevitVersion).*" Condition="$(RevitVersion) == '2024'" />
     <!-- Compile only: Revit already loads it. Needed for the bitmap ImageType.GetImage returns. -->
     <PackageReference Include="System.Drawing.Common" Version="8.0.*" ExcludeAssets="runtime" Condition="$(RevitVersion) &gt;= '2025'" />
     <PackageReference Include="AutomaticGraphLayout.WpfGraphControl" Version="1.1.12" />
