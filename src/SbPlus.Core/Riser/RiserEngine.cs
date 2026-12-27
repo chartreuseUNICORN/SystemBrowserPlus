@@ -289,9 +289,18 @@ internal static class RiserEngine
         var size = ExtentOf(graph.FindNode(stub));
         var half = Math.Max(size.Width, size.Height) / 2;
         // Of the places it can go, in order of preference, the first where nothing is in its way.
-        var to = choices.Where(d => !used.Contains(d)).DefaultIfEmpty((X: 1, Y: 0))
+        var spots = choices.Where(d => !used.Contains(d)).DefaultIfEmpty((X: 1, Y: 0))
             .SelectMany(d => new[] { 24, 15, 40, 60, 80, 100 }.Select(far => new Pt(at.X + d.X * (far + box.Width / 2), at.Y + d.Y * (far + box.Height / 2))))
-            .OrderBy(InTheWay).First();
+            .Distinct();
+        var to = at;
+        var fewest = int.MaxValue;
+        foreach (var spot in spots)
+        {
+            var count = InTheWay(spot);
+            if (count < fewest) (to, fewest) = (spot, count);
+            if (count == 0) break;
+        }
+
         positions[stub] = to;
         // A dead end faces the pipe it closes, whichever way that pipe is thought to flow.
         Turn(graph.FindNode(stub), at, to);
