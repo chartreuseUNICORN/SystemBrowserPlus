@@ -10,6 +10,7 @@ using SbPlus.Revit.App;
 using Rectangle = System.Windows.Shapes.Rectangle;
 using Image = System.Windows.Controls.Image;
 using Brush = System.Windows.Media.Brush;
+using Pen = System.Windows.Media.Pen;
 
 namespace SbPlus.Revit.UI.Controls;
 
@@ -41,33 +42,41 @@ internal sealed class SymbolVisual : Canvas
 
         Width = _placement.DrawnWidth;
         Height = _placement.DrawnHeight;
-        var stroke = ToBrush(_palette.MapLine(_placement.Stroke));
-        var body = ToBrush(_palette.MapFill(_placement.Fill));
+        var images = glyph.Images
+            .Select(image => (Image: image, Source: (image.File ?? _placement.TypeImage) is { } file ? LoadImage(file) : null))
+            .Where(i => i.Source is not null)
+            .ToList();
+
+        // A picture is black on white or black on nothing, so in the dark its symbol keeps its paper: paper colors
+        // for all of it, on a white sheet that also covers paths and texts reaching past the symbol's own size.
+        var palette = images.Count > 0 ? DrawingPalette.Light : _palette;
+        var sheet = new Rect(0, 0, Width, Height);
+
+        var stroke = ToBrush(palette.MapLine(_placement.Stroke));
+        var body = ToBrush(palette.MapFill(_placement.Fill));
 
         var transform = new TransformGroup();
         transform.Children.Add(new RotateTransform(90 * _placement.QuarterTurns));
         transform.Children.Add(new TranslateTransform(Width / 2, Height / 2));
-        foreach (var image in glyph.Images)
+        foreach (var (image, source) in images)
         {
-            if ((image.File ?? _placement.TypeImage) is not { } file || LoadImage(file) is not { } source) continue;
-            var place = Shifted(image.X - image.Width / 2, image.Y - image.Height / 2, transform);
-            // A picture is black on white or black on nothing; it needs its paper on a dark background.
-            if (_palette.IsDark)
-                Children.Add(new Rectangle { Width = image.Width, Height = image.Height, Fill = Brushes.White, RenderTransform = place });
             Children.Add(new Image
             {
                 Source = source,
                 Width = image.Width,
                 Height = image.Height,
-                RenderTransform = place,
+                RenderTransform = Shifted(image.X - image.Width / 2, image.Y - image.Height / 2, transform),
             });
         }
 
         foreach (var path in glyph.Paths)
         {
+            var data = Geometry.Parse(path.Data);
+            var place = Shifted(path.X, path.Y, transform);
+            sheet.Union(place.TransformBounds(data.GetRenderBounds(new Pen(stroke, _placement.LineWidth))));
             Children.Add(new Path
             {
-                Data = Geometry.Parse(path.Data),
+                Data = data,
                 Stroke = stroke,
                 StrokeThickness = _placement.LineWidth,
                 StrokeLineJoin = PenLineJoin.Round,
@@ -77,20 +86,30 @@ internal sealed class SymbolVisual : Canvas
                     GlyphFill.Solid => stroke,
                     _ => null,
                 },
-                RenderTransform = Shifted(path.X, path.Y, transform),
+                RenderTransform = place,
             });
         }
 
         for (var i = 0; i < glyph.Texts.Count; i++)
         {
             var (x, y) = _placement.Rotated(glyph.Texts[i].X, glyph.Texts[i].Y);
-            AddText(_placement.Texts[i], glyph.Texts[i].Size, x, y);
+            sheet.Union(AddText(_placement.Texts[i], glyph.Texts[i].Size, x, y, palette.Text));
+        }
+
+        if (images.Count > 0 && _palette.IsDark)
+        {
+            var paper = new Rectangle { Width = sheet.Width, Height = sheet.Height, Fill = ToBrush(palette.Background) };
+            SetLeft(paper, sheet.X);
+            SetTop(paper, sheet.Y);
+            Children.Insert(0, paper);
         }
 
         if (_placement.LabelWidth > 0)
         {
             var (x, y) = _placement.LabelOffset;
-            AddText(_node.LabelText, _node.Label.FontSize, x, y);
+            AddText(_node.LabelText, _node.Label.FontSize, x, y, _palette.Text);
+            // The sheet of a picture can reach under the label.
+            if (images.Count > 0 && _palette.IsDark) ((TextBlock)Children[Children.Count - 1]).Background = ToBrush(_palette.Background);
         }
     }
 
@@ -131,13 +150,17 @@ internal sealed class SymbolVisual : Canvas
         }
     }
 
-    private void AddText(string text, double fontSize, double x, double y)
+    private Rect AddText(string text, double fontSize, double x, double y, Microsoft.Msagl.Drawing.Color color)
     {
         var block = CreateText(text, fontSize);
-        block.Foreground = ToBrush(_palette.Text);
-        SetLeft(block, Width / 2 + x - block.DesiredSize.Width / 2);
-        SetTop(block, Height / 2 + y - block.DesiredSize.Height / 2);
+        block.Foreground = ToBrush(color);
+        var place = new Rect(
+            new System.Windows.Point(Width / 2 + x - block.DesiredSize.Width / 2, Height / 2 + y - block.DesiredSize.Height / 2),
+            block.DesiredSize);
+        SetLeft(block, place.X);
+        SetTop(block, place.Y);
         Children.Add(block);
+        return place;
     }
 
     private static TextBlock CreateText(string text, double fontSize)
