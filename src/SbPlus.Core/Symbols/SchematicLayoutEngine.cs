@@ -226,12 +226,16 @@ public static class SchematicLayoutEngine
                     lines[i] = lines[i] with { Wide = ConnectorAt(incident[i].Edge, incident[i].AtSource) is { } id ? id == wide : null };
             }
 
+            var straight = StraightRuns(placement?.Component, incident);
+            for (var i = 0; i < lines.Count; i++)
+                lines[i] = lines[i] with { StraightOnTo = straight[i] };
+
             // A user symbol that replaces the elbow is always drawn as given.
-            if (placement is not null && SymbolLibrary.ElbowForms(glyph) is var (bend, straight))
+            if (placement is not null && SymbolLibrary.ElbowForms(glyph) is var (bend, ahead))
             {
-                glyph = PortAssigner.Mismatch(bend, lines, horizontal) <= PortAssigner.Mismatch(straight, lines, horizontal)
+                glyph = PortAssigner.Mismatch(bend, lines, horizontal) <= PortAssigner.Mismatch(ahead, lines, horizontal)
                     ? bend
-                    : straight;
+                    : ahead;
                 placement.Glyph = glyph;
             }
 
@@ -275,6 +279,35 @@ public static class SchematicLayoutEngine
     /// <summary>Id of the connector this end of the line joins, when the model says.</summary>
     private static int? ConnectorAt(Edge edge, bool atSource) =>
         edge.UserData is SysEdge line ? (atSource ? line.SourceEnd : line.TargetEnd)?.ConnectorId : null;
+
+    /// <summary>
+    /// For each line end, which other one leaves the component the opposite way in the model. Turns
+    /// may be drawn any way, but a straight run has to stay straight and its branches to turn off it.
+    /// </summary>
+    private static int?[] StraightRuns(SysNode? component, List<(Edge Edge, bool AtSource)> incident)
+    {
+        // Within 30 degrees of opposite; a lateral branch turns at least 45.
+        const double limit = -0.86;
+        var normals = incident.Select(i => i.Edge.UserData is SysEdge line
+            ? (i.AtSource ? line.SourceEnd : line.TargetEnd)?.WorldNormal
+            : null).ToList();
+        var result = new int?[incident.Count];
+        // A tap reports the direction of the duct or pipe it is cut into, not its own.
+        if (component?.Metadata.ContainsKey("TapIndex") == true) return result;
+
+        for (var i = 0; i < incident.Count; i++)
+        {
+            for (var j = i + 1; j < incident.Count && result[i] is null; j++)
+            {
+                if (result[j] is not null || normals[i] is not { } a || normals[j] is not { } b
+                    || a.X * b.X + a.Y * b.Y + a.Z * b.Z > limit) continue;
+                result[i] = j;
+                result[j] = i;
+            }
+        }
+
+        return result;
+    }
 
     /// <summary>
     /// Whether a takeoff's sloped side must be the lower one of the unturned symbol. The slope eases

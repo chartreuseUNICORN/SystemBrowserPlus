@@ -312,7 +312,7 @@
                                                        Foreground="{DynamicResource SbTextForeground}" />
                                             <ComboBox ItemsSource="{Binding AvailableShapes}"
                                                       SelectedItem="{Binding SelectedShape}"
-                                                      ToolTip="A shape other than the usual one replaces the component symbol. For a plain box, add a component rule with the symbol Plain."
+                                                      ToolTip="Used for components that have no symbol. To draw a component as a plain shape instead of its symbol, add a component rule with the symbol Plain."
                                                       Margin="0,0,0,4" />
 
                                             <TextBlock Text="Label Pattern"

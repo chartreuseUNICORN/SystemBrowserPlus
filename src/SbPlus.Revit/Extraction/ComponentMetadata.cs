@@ -25,6 +25,9 @@ internal static class ComponentMetadata
         if (WideConnector(element) is { } wide)
             metadata[SymbolResolver.WideConnectorKey] = wide;
 
+        if (AirSystem(element) is { } air)
+            metadata[SymbolResolver.AirSystemKey] = air;
+
         if (TypeImageFile(element) is { } image)
             metadata[SymbolResolver.TypeImageKey] = image;
         return metadata;
@@ -57,6 +60,24 @@ internal static class ComponentMetadata
         {
             // Without it the symbol is only drawn facing an arbitrary way.
             DebugLog.Write("ComponentMetadata", $"Ends of {element.Id.Value} not read: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Whether an air terminal supplies, returns or exhausts, from its duct connector.</summary>
+    private static string? AirSystem(Element element)
+    {
+        if (element.Category?.BuiltInCategory is not BuiltInCategory.OST_DuctTerminal) return null;
+
+        try
+        {
+            return ((FamilyInstance)element).MEPModel?.ConnectorManager?.Connectors.Cast<Connector>()
+                .FirstOrDefault(c => c.Domain == Domain.DomainHvac)?.DuctSystemType.ToString();
+        }
+        catch (Exception ex)
+        {
+            // The family name decides then.
+            DebugLog.Write("ComponentMetadata", $"Air system of {element.Id.Value} not read: {ex.Message}");
             return null;
         }
     }

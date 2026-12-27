@@ -14,6 +14,9 @@ public sealed class SymbolPlacement
     /// <summary>Null when the node keeps its plain labelled box.</summary>
     public SymbolGlyph? Glyph { get; internal set; }
 
+    /// <summary>The component drawn here.</summary>
+    internal SysNode? Component { get; init; }
+
     public required string Symbol { get; init; }
     public required SnapMode Snap { get; init; }
     public required double RunIn { get; init; }

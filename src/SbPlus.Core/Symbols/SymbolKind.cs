@@ -43,6 +43,8 @@ public enum SymbolKind
     Tank,
     AirHandler,
     VavBox,
+    /// <summary>Mechanical equipment that nothing says more about.</summary>
+    Equipment,
 
     // Duct
     DuctElbow,

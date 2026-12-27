@@ -105,6 +105,7 @@ public static class SymbolLibrary
             "M 14 0 A 13 13 0 1 1 40 0 A 13 13 0 1 1 14 0 Z",
             "M 20.5 -11.3 L 39 -5 M 20.5 11.3 L 39 5"),
         [SymbolKind.VavBox] = Equipment(32, 32, "TU"),
+        [SymbolKind.Equipment] = Equipment(56, 36, null, "M -23 -13 L 23 -13 L 23 13 L -23 13 Z"),
 
         // Duct fittings follow the single-line drawing of Revit's own families, where elbows and
         // unions are bare lines. A line across a duct would read as a damper.

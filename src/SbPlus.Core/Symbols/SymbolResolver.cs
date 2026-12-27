@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 using SbPlus.Core.Settings;
 
@@ -9,9 +8,9 @@ namespace SbPlus.Core.Symbols;
 public readonly record struct ComponentStyle(string Symbol, SnapMode Snap, double RunIn);
 
 /// <summary>
-/// Picks the symbol, snap mode and run-in for a node: user rules first, then an explicit
-/// category shape override (a shape other than the usual one asks for a plain node), then the built-in map from
-/// part type, family/type name, role and category.
+/// Picks the symbol, snap mode and run-in for a node: user rules first, then the
+/// built-in map from part type, family/type name, role and category. The shape set for a category
+/// only shapes components without a symbol; a rule with the symbol Plain takes a symbol away.
 /// </summary>
 public static class SymbolResolver
 {
@@ -30,8 +29,14 @@ public static class SymbolResolver
     /// </summary>
     public const string WideConnectorKey = "WideConnector";
 
+    /// <summary>
+    /// <see cref="SysNode.Metadata"/> key: the Revit <c>DuctSystemType</c> name of the duct
+    /// connector of an air terminal.
+    /// </summary>
+    public const string AirSystemKey = "AirSystem";
+
     /// <summary>Whether a metadata key only serves the drawing and means nothing to the user.</summary>
-    public static bool IsInternal(string key) => key is TypeImageKey or WideConnectorKey;
+    public static bool IsInternal(string key) => key is TypeImageKey or WideConnectorKey or AirSystemKey;
 
     public static ComponentStyle Resolve(SysNode node, DisciplineSettings settings, SymbolCatalog? catalog = null)
     {
@@ -51,12 +56,6 @@ public static class SymbolResolver
             runIn ??= rule.RunIn;
         }
 
-        if (symbol is null && node.Category is not null
-            && settings.CategoryOverrides.TryGetValue(node.Category, out var over) && over.Shape is { } shape
-            // Asking for the shape the node has anyway changes nothing, so it must not cost it its symbol.
-            && shape != NodeSymbolCatalog.Get(node.Kind).Shape)
-            symbol = nameof(SymbolKind.Plain);
-
         return new ComponentStyle(
             symbol ?? BuiltIn(node).ToString(),
             snap ?? settings.Snap,
@@ -74,7 +73,7 @@ public static class SymbolResolver
         {
             NodeKind.Segment => SymbolKind.Run,
             NodeKind.Junction or NodeKind.InlineComponent => Fitting(node, text),
-            NodeKind.Terminal => Terminal(category, text),
+            NodeKind.Terminal => Terminal(node, category, text),
             NodeKind.Equipment => EquipmentSymbol(node, text),
             NodeKind.Apparatus => Has(category, "Duct") ? DuctAccessory(text)
                 : Has(category, "Pipe") ? PipeAccessory(node, text)
@@ -171,11 +170,18 @@ public static class SymbolResolver
         return SymbolKind.Accessory;
     }
 
-    private static SymbolKind Terminal(string category, string text)
+    private static SymbolKind Terminal(SysNode node, string category, string text)
     {
         if (Has(category, "Sprinkler")) return SymbolKind.Sprinkler;
         // Lights, outlets and the like are terminals of a circuit, not of a duct.
         if (Has(category, "Electrical", "Lighting", "Device")) return SymbolKind.Plain;
+        // The connector knows; the name is a guess, and wrong for a grille that supplies air.
+        if (Meta(node, AirSystemKey) is { } air)
+        {
+            if (air == "SupplyAir") return SymbolKind.SupplyDiffuser;
+            if (air is "ReturnAir" or "ExhaustAir") return SymbolKind.ReturnGrille;
+        }
+
         if (!Has(text, "supply") && Has(text, "return", "exhaust", "extract", "grille"))
             return SymbolKind.ReturnGrille;
         return SymbolKind.SupplyDiffuser;
@@ -189,12 +195,14 @@ public static class SymbolResolver
         if (Has(text, "cooling tower", "coolingtower")) return SymbolKind.CoolingTower;
         if (Has(text, "exchanger")) return SymbolKind.HeatExchanger;
         if (Has(text, "vav", "terminal unit", "terminalunit")) return SymbolKind.VavBox;
-        if (Has(text, "ahu", "air handl", "airhandl", "fan coil", "fancoil", "rooftop"))
+        if (Has(text, "ahu", "air handl", "airhandl", "fan coil", "fancoil", "rooftop", "make-up air", "makeup air",
+                "heat recovery", "energy recovery", "unit heater", "unit ventilator", "furnace")
+            || AirUnitWord.IsMatch(text))
             return SymbolKind.AirHandler;
         if (Has(text, "tank", "separator", "vessel")) return SymbolKind.Tank;
         if (Has(text, "coil")) return SymbolKind.Coil;
         if (FanWord.IsMatch(text)) return SymbolKind.Fan;
-        return SymbolKind.Plain;
+        return Has(node.Category ?? "", "Mechanical") ? SymbolKind.Equipment : SymbolKind.Plain;
     }
 
     private static bool Matches(ComponentRule rule, SysNode node)
@@ -226,6 +234,8 @@ public static class SymbolResolver
     private static readonly Regex TeeWord = new("(?<![A-Za-z])[Tt]ee(?![a-z])|(?<=[a-z])Tee(?![a-z])|TEE", RegexOptions.Compiled);
 
     private static readonly Regex FanWord = new("(?<![A-Za-z])[Ff]an(?![a-z])|(?<=[a-z])Fan(?![a-z])|FAN", RegexOptions.Compiled);
+
+    private static readonly Regex AirUnitWord = new("(?<![A-Za-z])(FCU|RTU|MAU|DOAS|ERV|HRV)(?![a-z])", RegexOptions.Compiled);
 
     private static readonly Regex MeterWord = new("(?<!dia|para|peri)meter", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 }

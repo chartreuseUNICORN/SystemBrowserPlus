@@ -56,8 +56,10 @@ public class SymbolResolverTests
     [InlineData("ME_SingleDuctTerminalUnit_R24", NodeRole.None, SymbolKind.VavBox)]
     [InlineData("Unnamed circulator", NodeRole.Pump, SymbolKind.Pump)]
     [InlineData("ExhaustFan_2", NodeRole.None, SymbolKind.Fan)]
-    [InlineData("Infant Incubator", NodeRole.None, SymbolKind.Plain)]
-    [InlineData("Water Source Heat Pump", NodeRole.None, SymbolKind.Plain)]
+    [InlineData("Infant Incubator", NodeRole.None, SymbolKind.Equipment)]
+    [InlineData("Water Source Heat Pump", NodeRole.None, SymbolKind.Equipment)]
+    [InlineData("FCU_2Pipe", NodeRole.None, SymbolKind.AirHandler)]
+    [InlineData("Energy Recovery Unit", NodeRole.None, SymbolKind.AirHandler)]
     public void Equipment_FollowsRoleAndFamilyName(string family, NodeRole role, SymbolKind expected) =>
         Assert.Equal(expected, SymbolResolver.BuiltIn(
             Node(NodeKind.Equipment, "Mechanical Equipment", family, role: role)));
@@ -119,17 +121,35 @@ public class SymbolResolverTests
     }
 
     [Fact]
-    public void CategoryShapeOverride_KeepsThePlainNode_UnlessARuleNamesASymbol()
+    public void CategoryShape_NeverHidesASymbol_ButARuleCan()
     {
         var node = Node(NodeKind.Equipment, "Mechanical Equipment", "Chiller");
         var settings = new DisciplineSettings
         {
-            CategoryOverrides = new() { ["Mechanical Equipment"] = new CategorySymbolConfig { Shape = SymbolShape.Ellipse } },
+            CategoryOverrides = new()
+            {
+                ["Mechanical Equipment"] = new CategorySymbolConfig { Shape = SymbolShape.Ellipse },
+                ["Air Terminals"] = new CategorySymbolConfig { Shape = SymbolShape.RoundedBox },
+            },
         };
-        Assert.Equal(nameof(SymbolKind.Plain), SymbolResolver.Resolve(node, settings).Symbol);
-
-        settings = settings with { ComponentRules = [new ComponentRule { Match = "chiller", Symbol = nameof(SymbolKind.Chiller) }] };
         Assert.Equal(nameof(SymbolKind.Chiller), SymbolResolver.Resolve(node, settings).Symbol);
+        Assert.Equal(nameof(SymbolKind.SupplyDiffuser),
+            SymbolResolver.Resolve(Node(NodeKind.Terminal, "Air Terminals", "_AT_SupplyDiffuser"), settings).Symbol);
+
+        settings = settings with { ComponentRules = [new ComponentRule { Match = "chiller", Symbol = nameof(SymbolKind.Plain) }] };
+        Assert.Equal(nameof(SymbolKind.Plain), SymbolResolver.Resolve(node, settings).Symbol);
+    }
+
+    [Theory]
+    [InlineData("Linear Grille", "SupplyAir", SymbolKind.SupplyDiffuser)]
+    [InlineData("Square Diffuser", "ReturnAir", SymbolKind.ReturnGrille)]
+    [InlineData("Square Diffuser", "ExhaustAir", SymbolKind.ReturnGrille)]
+    [InlineData("M_Exhaust Grill", null, SymbolKind.ReturnGrille)]
+    public void AirTerminal_FollowsItsConnector_ThenItsName(string family, string? air, SymbolKind expected)
+    {
+        var node = Node(NodeKind.Terminal, "Air Terminals", family);
+        node = node with { Metadata = new Dictionary<string, object?>(node.Metadata.ToDictionary(m => m.Key, m => m.Value)) { [SymbolResolver.AirSystemKey] = air } };
+        Assert.Equal(expected, SymbolResolver.BuiltIn(node));
     }
 
     [Fact]

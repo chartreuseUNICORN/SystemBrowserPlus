@@ -58,6 +58,7 @@ public static class SymbolComposer
 
             var placement = new SymbolPlacement
             {
+                Component = node,
                 Symbol = style.Symbol,
                 Glyph = glyph,
                 Snap = style.Snap,
