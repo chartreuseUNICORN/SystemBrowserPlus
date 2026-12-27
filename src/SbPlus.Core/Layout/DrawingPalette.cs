@@ -34,7 +34,7 @@ public sealed class DrawingPalette
     public Color MapLine(Color paper)
     {
         if (!IsDark || paper.A == 0) return paper;
-        return IsNeutral(paper) ? Swap(paper, 1) : Readable(paper, MinLineContrast);
+        return Readable(IsNeutral(paper) ? Swap(paper, 1) : paper, MinLineContrast);
     }
 
     /// <summary>Text on the background or on a mapped fill.</summary>

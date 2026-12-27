@@ -37,9 +37,11 @@
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="{DynamicResource SbControlHover}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource SbTextForeground}" />
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
                 <Setter Property="Background" Value="{DynamicResource SbControlPressed}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource SbTextForeground}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
                 <Setter Property="Background" Value="Transparent" />
@@ -189,10 +191,80 @@
         </Style.Triggers>
     </Style>
 
+    <!-- Tooltips and menus -->
+    <Style TargetType="ToolTip">
+        <Setter Property="Foreground" Value="{DynamicResource SbTextForeground}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToolTip">
+                    <Border Background="{DynamicResource SbPanelBackground}"
+                            BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1"
+                            CornerRadius="3" Padding="8,5" MaxWidth="360">
+                        <ContentPresenter>
+                            <ContentPresenter.Resources>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="TextWrapping" Value="Wrap" />
+                                </Style>
+                            </ContentPresenter.Resources>
+                        </ContentPresenter>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="ContextMenu">
+        <Setter Property="Foreground" Value="{DynamicResource SbTextForeground}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContextMenu">
+                    <Border Background="{DynamicResource SbPanelBackground}"
+                            BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1" Padding="0,2">
+                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Plain entries only: the pane's menus have no submenus, icons or check marks -->
+    <Style TargetType="MenuItem">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource SbTextForeground}" />
+        <Setter Property="Padding" Value="10,4" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="MenuItem">
+                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsHighlighted" Value="True">
+                <Setter Property="Background" Value="{DynamicResource SbAccent}" />
+                <Setter Property="Foreground" Value="{DynamicResource SbAccentText}" />
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="Foreground" Value="{DynamicResource SbDisabledText}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- Fields -->
+    <!-- Stands in for the menu Windows gives a text box, which no style reaches -->
+    <ContextMenu x:Key="SbEditMenu">
+        <MenuItem Command="Cut" />
+        <MenuItem Command="Copy" />
+        <MenuItem Command="Paste" />
+    </ContextMenu>
+
     <Style TargetType="TextBox">
         <Setter Property="Background" Value="{DynamicResource SbControlBackground}" />
         <Setter Property="Foreground" Value="{DynamicResource SbTextForeground}" />
+        <Setter Property="ContextMenu" Value="{StaticResource SbEditMenu}" />
         <Setter Property="CaretBrush" Value="{DynamicResource SbTextForeground}" />
         <Setter Property="SelectionBrush" Value="{DynamicResource SbAccent}" />
         <Setter Property="BorderBrush" Value="{DynamicResource SbControlBorder}" />
@@ -251,6 +323,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="Box" Property="Background" Value="{DynamicResource SbControlHover}" />
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource SbTextForeground}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Box" Property="Background" Value="{DynamicResource SbAccent}" />
@@ -312,68 +385,6 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
-    </Style>
-
-    <!-- Tooltips and menus -->
-    <Style TargetType="ToolTip">
-        <Setter Property="Foreground" Value="{DynamicResource SbTextForeground}" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="ToolTip">
-                    <Border Background="{DynamicResource SbPanelBackground}"
-                            BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1"
-                            CornerRadius="3" Padding="8,5" MaxWidth="360">
-                        <ContentPresenter>
-                            <ContentPresenter.Resources>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="TextWrapping" Value="Wrap" />
-                                </Style>
-                            </ContentPresenter.Resources>
-                        </ContentPresenter>
-                    </Border>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <Style TargetType="ContextMenu">
-        <Setter Property="Foreground" Value="{DynamicResource SbTextForeground}" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="ContextMenu">
-                    <Border Background="{DynamicResource SbPanelBackground}"
-                            BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1" Padding="0,2">
-                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
-                    </Border>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <!-- Plain entries only: the pane's menus have no submenus, icons or check marks -->
-    <Style TargetType="MenuItem">
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Foreground" Value="{DynamicResource SbTextForeground}" />
-        <Setter Property="Padding" Value="10,4" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="MenuItem">
-                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" />
-                    </Border>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-        <Style.Triggers>
-            <Trigger Property="IsHighlighted" Value="True">
-                <Setter Property="Background" Value="{DynamicResource SbAccent}" />
-                <Setter Property="Foreground" Value="{DynamicResource SbAccentText}" />
-            </Trigger>
-            <Trigger Property="IsEnabled" Value="False">
-                <Setter Property="Background" Value="Transparent" />
-                <Setter Property="Foreground" Value="{DynamicResource SbDisabledText}" />
-            </Trigger>
-        </Style.Triggers>
     </Style>
 
     <!-- Scroll bars -->

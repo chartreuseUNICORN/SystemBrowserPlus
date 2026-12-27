@@ -53,13 +53,10 @@ public class DrawingPaletteTests
         for (var b = 0; b <= 255; b += 51)
         {
             var paper = new Color((byte)r, (byte)g, (byte)b);
-            var neutral = r == g && g == b;
-            // A gray keeps its rank instead: one that is faint on paper is faint on black.
-            if (!neutral)
-            {
-                Assert.True(DrawingPalette.Contrast(Dark.MapLine(paper), Dark.Background) >= DrawingPalette.MinLineContrast, $"line {paper}");
+            Assert.True(DrawingPalette.Contrast(Dark.MapLine(paper), Dark.Background) >= DrawingPalette.MinLineContrast, $"line {paper}");
+            // Black and dark gray fills turn light: they are dots and solid shapes without text.
+            if (r != g || g != b)
                 Assert.True(DrawingPalette.Contrast(Dark.Text, Dark.MapFill(paper)) >= DrawingPalette.MinTextContrast, $"fill {paper}");
-            }
 
             Assert.True(DrawingPalette.Contrast(Dark.MapText(paper), Dark.Background) >= DrawingPalette.MinTextContrast, $"text {paper}");
             foreach (var palette in new[] { DrawingPalette.Light, Dark })
