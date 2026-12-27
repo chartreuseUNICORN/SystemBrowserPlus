@@ -28,8 +28,8 @@ public sealed partial class CategorySettingsItemViewModel : ObservableObject
     /// <summary>Parameter names present on this category's elements (instance + type),
     /// fetched from the live model. Null until the fetch completes — validation is
     /// skipped (permissive) until then so a slow fetch doesn't flash false errors.</summary>
-    private IReadOnlySet<string>? _availableParams;
-    public IReadOnlySet<string>? AvailableParams
+    private IReadOnlyCollection<string>? _availableParams;
+    public IReadOnlyCollection<string>? AvailableParams
     {
         get => _availableParams;
         set
@@ -51,7 +51,7 @@ public sealed partial class CategorySettingsItemViewModel : ObservableObject
 
     private (bool Valid, string? Error) Validate(string? format)
     {
-        if (string.IsNullOrWhiteSpace(format)) return (true, null);
+        if (format is null || string.IsNullOrWhiteSpace(format)) return (true, null);
         var errors = LabelResolver.ValidateFormat(format, _availableParams);
         return errors.Count == 0
             ? (true, null)

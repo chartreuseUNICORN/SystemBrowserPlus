@@ -8,8 +8,8 @@ namespace SbPlus.Core.Layout;
 /// Decides which <see cref="LayoutDirection"/> a graph should actually be drawn with.
 /// Hydronic piping graphs get the process-loop layout automatically unless the user
 /// turned that off (<see cref="DisciplineSettings.AutoProcessLayout"/>). Plumbing, vent and fire
-/// protection graphs that know their levels get a riser drawing of their own, and ducts one that
-/// keeps the straight duct in line.
+/// protection graphs that know their levels get a riser drawing of their own, electrical graphs a
+/// one-line arranged by circuit number, and ducts a layout that keeps the straight duct in line.
 /// </summary>
 public static class LayoutSelector
 {
@@ -17,7 +17,7 @@ public static class LayoutSelector
     /// Revit <c>MEPSystemClassification</c> names that mark a piping graph as hydronic.
     /// Compared case-insensitively.
     /// </summary>
-    public static readonly IReadOnlySet<string> HydronicClassifications =
+    public static readonly IReadOnlyCollection<string> HydronicClassifications =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "SupplyHydronic",
@@ -40,6 +40,10 @@ public static class LayoutSelector
         if (settings.RiserLayout && settings.UseComponentSymbols && SuitsPlumbingRiser(graph))
             return LayoutDirection.PlumbingRiser;
 
+        if (settings.OneLine.ArrangeByCircuit && settings.UseComponentSymbols
+            && graph.Discipline == Discipline.Electrical && graph.Edges.Count > 0)
+            return LayoutDirection.ElectricalOneLine;
+
         if (settings.StraightDucts && settings.UseComponentSymbols && graph.Discipline == Discipline.Duct)
             return LayoutDirection.DuctTree;
 
@@ -48,7 +52,8 @@ public static class LayoutSelector
 
         if (!settings.AutoProcessLayout || !IsHydronic(graph))
         {
-            return settings.Layout is LayoutDirection.PlumbingRiser or LayoutDirection.DuctTree || (settings.Layout == LayoutDirection.Riser && !canDrawRiser)
+            return settings.Layout is LayoutDirection.PlumbingRiser or LayoutDirection.ElectricalOneLine or LayoutDirection.DuctTree
+                || (settings.Layout == LayoutDirection.Riser && !canDrawRiser)
                 ? LayoutDirection.SugiyamaLeftToRight
                 : settings.Layout;
         }

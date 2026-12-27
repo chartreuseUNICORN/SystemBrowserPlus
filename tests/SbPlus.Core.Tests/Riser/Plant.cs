@@ -32,7 +32,7 @@ internal sealed class Plant
     public Plant Valve(string id) => Node(id, NodeKind.Apparatus, NodeRole.None, new() { ["PartType"] = "ValveNormal", ["Family"] = "Gate Valve" });
     public Plant Tee(params string[] ids)
     {
-        foreach (var id in ids) Node(id, NodeKind.Junction, NodeRole.None, []);
+        foreach (var id in ids) Node(id, NodeKind.Junction, NodeRole.None, new() { ["PartType"] = "Tee" });
         return this;
     }
 

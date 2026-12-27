@@ -6,7 +6,7 @@ namespace SbPlus.Core.Serialization;
 
 public static class SystemGraphSerializer
 {
-    private static readonly JsonSerializerOptions Options = new()
+    private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
@@ -15,7 +15,7 @@ public static class SystemGraphSerializer
             new JsonStringEnumConverter(),
             new MetadataDictionaryConverter(),
         },
-    };
+    }.WithSameNumbers();
 
     public static string Serialize(SystemGraph graph)
     {

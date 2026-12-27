@@ -262,7 +262,7 @@ Symbols" (on/off, snap mode, run-in, rules) applies and persists. Watch the paus
 routing took about 2.5 s for 385 lines on a Linux test machine. Code: `src\SbPlus.Core\Symbols\`,
 `src\SbPlus.Revit\UI\Controls\SymbolVisual.cs`. On SA 1: end caps are brackets, takeoffs are boots with
 the wide end on the main and the slope on the air side, transitions narrow towards the smaller duct, terminal units show
-"TU", supply diffusers are crossed squares (needs no shape set for Air Terminals). Then the user's own symbols (`docs\symbol-files.md`): "Open" creates the
+"TU", supply diffusers are crossed squares (also with a shape set for Air Terminals). 3-19 is the same air handler symbol on SA 1, CHWS 2 and its power circuit. Every tee on CHWS 1 lines up with its lines, both at the pumps too. Then the user's own symbols (`docs\symbol-files.md`): "Open" creates the
 folder with `ExampleValve.json`; a rule using it draws it after Apply; an edited file shows after the next Apply; a
 broken file is named in red in the flyout; a symbol with `"typeImage": true` shows the family's type image (check
 the picture's quality and background); a `{Mark}` text slot follows a change of Mark in Revit. Done when: each bullet observed; failures become new items here.
@@ -277,6 +277,30 @@ include floor lines and sizes; settings "Riser layout", drop height and equal le
 it off gives the process loop layout as before. Check two readings of the model in particular: `RBS_CALCULATED_SIZE`
 text, and the level of equipment hung from the floor above. Rules: `docs\riser-layout.md`. Done when: each bullet
 observed; failures become new items here.
+
+### Electrical one-line: live check of the data and settings (human, ~10 min)
+Loads now connect straight to their panel, a panel or transfer switch fed by two boards keeps both feeds, and
+circuit rating/frame/poles, spares, spaces and main breaker ratings are read (`ElectricalGraphAssembler`,
+`OneLineView`, `OneLineSettings`, `ElectricalExtractor`). Not yet run in Revit. To confirm on a model with
+panel schedules:
+- Hovering a feeder shows Rating, Frame and Poles; hovering a panel shows MainBreakerRating. Blank values mean
+  the parameter is unset in the model or the wrong one is being read.
+- Spares and spaces from the panel schedule appear on their panel (assumes `BaseEquipment` is set on them).
+- A panel or transfer switch with two sources shows two incoming lines.
+- The flyout's Loads and Spares and Spaces choices apply and persist.
+Next: draw the board as main, bus and one way per circuit, on top of the component-symbol work.
+
+### 18. Two-way editing: insert, then move/swap/remove inline components
+Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Moving, swapping and removing components follows insertion.
+A drop changes the model at once, as one undo step. In place: live refresh (`ModelChangeWatcher`), drop mapping
+(`src\SbPlus.Core\Editing\`), the pipe edit (`RunMeasurer`, `InlineInserter` in `src\SbPlus.Revit\Sync\`) and the
+palette (`SystemBrowserPane.Insert.cs`). Piping only; duct is next.
+**The edit has not been run in Revit.** A manual trial on 2026-12-26 found that after `BreakCurve` the new half has no
+`MEPSystem`, even once connected, and that `ConnectTo` does not trim. `InlineInserter.EnsureSystem` checks membership
+after commit, then tries reconnecting, then reassigning the system type, and rolls everything back if neither works; the
+debug log says which one did. Task: drop a butterfly valve on CHWS 1 and check trim, system, one-step undo and redraw,
+then repeat on a vertical pipe, the tapped pipe (HWS 4, 1340810), a parallel run and a run that is too short.
+Done when: each case behaves as the design says.
 
 ### 24. Building levels live check (human, ~10 min)
 Extraction records the document's levels on the graph and a level on every piping and duct node; it compiles, but
@@ -297,12 +321,53 @@ the layout direction list does not offer it. Try it with and without compact lay
 drawing with long labels. CHWS 1 + CHWR 4 is drawn as before. Rules: `docs\design\plumbing-riser-layout.md`. Done when:
 each bullet observed; failures become new items here.
 
+### 26. Electrical one-line layout live checklist (human, ~10 min)
+Electrical graphs are now arranged by circuit number (`OneLineLayout`). Built, compiled and unit-tested; it has not been
+run in Revit. On a panel that feeds other panels: every board above what it feeds and centred over it, circuits left to
+right by number, spares and spaces at their own number, lines leaving the bottom of a board and entering the top of what
+it feeds; several panels checked at once stand side by side; dragging a component leaves it where it is dropped, its
+lines snap back on and nothing else moves; PNG, SVG and To Sheet show the whole drawing without floor lines. In the
+flyout: "Arrange by circuit number" off gives the chosen layout direction, "Circuit order" OddEven puts the odd circuits
+first, both apply and persist, and the layout direction list does not offer the one-line. Compact layout makes no
+difference. Try Loads at EveryCircuit on a full panel and watch the width and the lines below the board. A piping system
+is drawn as before. Rules: `docs\design\electrical-one-line-layout.md`. Done when: each bullet observed; failures become
+new items here.
+
 ### 27. Duct layout live checklist (human, ~5 min)
 Rules checked against connector data read live from SA 1; the drawing itself has not been seen in the pane. On SA 1:
 the trunk runs straight to its end cap with the VAV branches square off it, each branch runs straight to its own end
 cap with diffusers off the side, and left and right match a plan view. Repeat with Compact layout on and off, with a
 return or exhaust system, and with a duct that has a real tee fitting. "Keep straight duct in line" off gives the old
 drawing. Rules: `docs\design\duct-layout.md`. Done when: each bullet observed; failures become new items here.
+
+### 28. Selection border live check (human, ~5 min)
+One effect for every discipline, decided in Core by `SelectionMarks`: a component gets a border, a pipe, duct or
+circuit gets coloured lines. The dots where branches tap a duct take the line's colour and get no border of their own.
+SA 1: select the trunk duct, it reads as one coloured line like a pipe on CHWS 1. AHU 3-19 is drawn as the same air
+handler in the same colours on SA 1, CHWS 2 and its power circuit (`SymbolPalette`: colour follows the symbol, not the
+piping role). Saved PNG, SVG and To Sheet show no selection. Selected components get a border in Revit's selection colour (`ColorOptions.SelectionColor`) instead of the pale
+yellow fill, in every discipline (`SelectionOverlay`). Compiled, not seen in the pane. Select a duct elbow, a valve, a
+VAV box and a panel, in Revit and by clicking the schematic: each gets the border within a second; a pipe folded into a
+run colours its line; clicking a circuit's line colours that line; the border follows a drag, stays visible zoomed out,
+and is not in PNG or To Sheet; changing Options > Colors > Selection recolours it. Done when: each bullet observed.
+
+### 29. Revit 2024 and 2026: live check (human, ~20 min each)
+The add-in now builds for Revit 2024 (`net48`), 2025 and 2026 (`net8.0-windows`) from one code base. It has not been run
+in Revit 2024 or 2026. The core tests run on both targets, and a console program loaded the 2024 build next to other
+versions of System.Text.Json. What differs:
+
+- Wire size: 2026 shows the name of the cable size, because `ElectricalSystem.WireSizeString` is obsolete there. 2024
+  and 2025 still show `WireSizeString`. The two texts may read differently.
+- 2024 has no Nice3point toolkit. `AsyncRequestExternalEvent` is our own there, and `DependencyResolver` finds the
+  libraries of the add-in.
+- Numbers in drawings, SVG files, settings, symbol files, tooltips and inspector values do not differ.
+- A symbol file or symbol folder with a mistake is reported in the log and skipped. It does not stop the start of Revit.
+
+In each year: the pane opens and the ribbon button works; the add-in loads together with the other add-ins you normally
+use; a piping, a duct and an electrical system are drawn; selection works in both directions; Insert places a component
+on a pipe and one Undo takes it back; critical path and Inspect show values; Save as PNG and SVG and To Sheet work;
+settings survive a restart; the dark theme and the selection colour follow Revit. In 2026 also compare the wire size of
+a circuit with its Wire Size property, and check a circuit without one. Done when: each bullet observed in both years.
 
 ## Recently completed
 

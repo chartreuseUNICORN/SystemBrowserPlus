@@ -1,6 +1,7 @@
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
+using SbPlus.Core.Serialization;
 using SbPlus.Core.Settings;
 
 namespace SbPlus.Core.Symbols;
@@ -40,6 +41,14 @@ public static class SymbolComposer
 
             var onCriticalPath = system.CriticalPath?.ElementIds.Contains(node.ElementId) == true;
             var stroke = msagl.Attr.Color;
+            var fill = msagl.Attr.FillColor;
+            if (SymbolPalette.For(style.Symbol) is { } colors)
+            {
+                var own = node.Category is not null ? ds.CategoryOverrides.GetValueOrDefault(node.Category) : null;
+                fill = MsaglGraphAdapter.ToMsaglColor(own?.FillColor ?? colors.Fill);
+                if (!onCriticalPath) stroke = MsaglGraphAdapter.ToMsaglColor(own?.OutlineColor ?? colors.Outline);
+            }
+
             if (glyph.IsLine && !onCriticalPath && msagl.Edges.FirstOrDefault() is { } line)
                 stroke = line.Attr.Color;
 
@@ -49,12 +58,13 @@ public static class SymbolComposer
 
             var placement = new SymbolPlacement
             {
+                Component = node,
                 Symbol = style.Symbol,
                 Glyph = glyph,
                 Snap = style.Snap,
                 RunIn = style.RunIn,
                 Stroke = stroke,
-                Fill = msagl.Attr.FillColor,
+                Fill = fill,
                 LineWidth = onCriticalPath ? 3 : glyph.IsLine ? 1 : 1.5,
                 ShowLabel = label.Visible && (userLabel || !glyph.HideDefaultLabel),
                 TypeImage = typeImage,
@@ -64,7 +74,7 @@ public static class SymbolComposer
             msagl.UserData = placement;
 
             // The node outline becomes an invisible rectangle around the symbol: it is what the
-            // viewer hit-tests, and what selection highlighting fills behind the symbol.
+            // viewer hit-tests, and what the selection border goes around.
             msagl.Attr.Shape = Shape.Box;
             msagl.Attr.XRadius = 0;
             msagl.Attr.YRadius = 0;
@@ -81,6 +91,6 @@ public static class SymbolComposer
     private static GlyphPath Frame(SymbolGlyph glyph)
     {
         double w = glyph.Width / 2, h = glyph.Height / 2;
-        return new GlyphPath(FormattableString.Invariant($"M {-w} {-h} L {w} {-h} L {w} {h} L {-w} {h} Z"), GlyphFill.Body);
+        return new GlyphPath(NumberText.Invariant($"M {-w} {-h} L {w} {-h} L {w} {h} L {-w} {h} Z"), GlyphFill.Body);
     }
 }

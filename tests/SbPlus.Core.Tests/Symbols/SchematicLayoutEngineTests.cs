@@ -99,6 +99,41 @@ public class SchematicLayoutEngineTests
         }
     }
 
+    /// <summary>
+    /// The straight part of a tee is its real straight run, also when it is fed through its branch
+    /// and also when the layout puts the neighbours elsewhere.
+    /// </summary>
+    [Theory]
+    [InlineData("in", "a")]
+    [InlineData("in", "b")]
+    [InlineData("a", "b")]
+    public void Tee_KeepsItsStraightRunStraight(string first, string second)
+    {
+        string[] ends = ["in", "a", "b"];
+        var branch = ends.Single(e => e != first && e != second);
+        Vector3 Normal(string id) => id == first ? new(1, 0, 0) : id == second ? new(-1, 0, 0) : new(0, 1, 0);
+        SysEdge Join(string id, bool fromTee)
+        {
+            var end = new EdgeEndpoint { ConnectorId = Array.IndexOf(ends, id), WorldNormal = Normal(id) };
+            return fromTee ? Edge("t", id) with { SourceEnd = end } : Edge(id, "t") with { TargetEnd = end };
+        }
+
+        var system = new SystemGraph
+        {
+            SystemTypeName = "S", Discipline = Discipline.Piping, RootNodeId = "in",
+            Nodes = [Valve("in"), Tee("t"), Valve("a"), Valve("b")],
+            Edges = [Join("in", false), Join("a", true), Join("b", true)],
+        };
+        var graph = Draw(system, TopDown);
+        var stem = Ports(graph.FindNode("t")).Last();
+        foreach (var edge in graph.Edges)
+        {
+            var other = edge.Source == "t" ? edge.Target : edge.Source;
+            var end = edge.Source == "t" ? Line(edge)[0] : Line(edge)[^1];
+            Assert.Equal(other == branch, (end - stem).Length < 0.5);
+        }
+    }
+
     public static TheoryData<bool, SnapMode> Layouts => new()
     {
         { true, SnapMode.ConnectionPoints }, { false, SnapMode.ConnectionPoints },

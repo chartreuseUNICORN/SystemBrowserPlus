@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Msagl.Core.Geometry;
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Layout.Constructive;
+using SbPlus.Core.Serialization;
 
 namespace SbPlus.Core.Riser;
 
@@ -39,7 +40,7 @@ public static class RiserSvg
         var head = svg[..group];
         head = Regex.Replace(head, @"(?<= width="")[^""]*", (box.Width + 2 * margin).ToString("0.##", CultureInfo.InvariantCulture));
         head = Regex.Replace(head, @"(?<= height="")[^""]*", (box.Height + 2 * margin).ToString("0.##", CultureInfo.InvariantCulture));
-        var open = FormattableString.Invariant($"<g transform=\"translate({margin - box.Left:0.##},{margin + box.Top:0.##})\">\n");
+        var open = NumberText.Invariant($"<g transform=\"translate({margin - box.Left:0.##},{margin + box.Top:0.##})\">\n");
         return head + open + Behind(floors) + svg[(end + 1)..];
     }
 

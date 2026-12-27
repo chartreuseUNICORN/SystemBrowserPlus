@@ -242,7 +242,7 @@ public class MsaglGraphAdapterTests
     }
 
     [Fact]
-    public void PumpRole_ChangesNodeShape()
+    public void PumpRole_ChangesNodeShape_OnlyWithoutSymbols()
     {
         var graph = new SystemGraphBuilder()
             .SetSystemType("Test", Discipline.Piping)
@@ -250,9 +250,12 @@ public class MsaglGraphAdapterTests
             .AddNode("A", 1, NodeKind.Equipment, NodeRole.Pump, "CHWP-1")
             .Build();
 
-        var result = MsaglGraphAdapter.ToDrawingGraph(graph);
+        var plain = MsaglGraphAdapter.ToDrawingGraph(graph, new DisciplineSettings { UseComponentSymbols = false });
+        Assert.Equal(Shape.Circle, Assert.Single(plain.Nodes).Attr.Shape);
 
-        Assert.Equal(Shape.Circle, Assert.Single(result.Nodes).Attr.Shape);
+        // With symbols, a component must look the same where no role is known.
+        var symbols = MsaglGraphAdapter.ToDrawingGraph(graph);
+        Assert.Equal(Shape.Box, Assert.Single(symbols.Nodes).Attr.Shape);
     }
 
     [Fact]
@@ -270,7 +273,7 @@ public class MsaglGraphAdapterTests
             CriticalPath = new CriticalPathInfo
             {
                 ElementIds = new HashSet<long> { 5 },
-                ElementSections = new Dictionary<long, IReadOnlySet<int>>
+                ElementSections = new Dictionary<long, IReadOnlyCollection<int>>
                 {
                     [5] = new HashSet<int> { 0 },
                 },

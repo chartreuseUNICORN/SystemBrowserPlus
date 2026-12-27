@@ -10,6 +10,7 @@ using Microsoft.Msagl.WpfGraphControl;
 using SbPlus.Core.Inspection;
 using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Riser;
+using SbPlus.Core.Selection;
 using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
 using SbPlus.Revit.UI.Controls;
@@ -18,17 +19,12 @@ namespace SbPlus.Revit.UI;
 
 public partial class SystemBrowserPane : IDockablePaneProvider
 {
-    private static readonly Microsoft.Msagl.Drawing.Color HighlightColor = new(255, 255, 200);
-    private static readonly Microsoft.Msagl.Drawing.Color DefaultFill = Microsoft.Msagl.Drawing.Color.White;
-    private static readonly Microsoft.Msagl.Drawing.Color HighlightEdgeColor = new(255, 140, 0);
-    private const double HighlightEdgeWidth = 3;
-
     private GraphViewer? _viewer;
     private SystemBrowserViewModel? _viewModel;
     private bool _initialLoadDone;
-    private Dictionary<string, Microsoft.Msagl.Drawing.Color>? _defaultFills;
     private readonly Dictionary<string, SymbolVisual> _symbolVisuals = [];
     private RiserOverlay? _riserOverlay;
+    private SelectionOverlay? _selectionOverlay;
     private Dictionary<string, Microsoft.Msagl.Core.Geometry.Point>? _nodeCenters;
     private Dictionary<(string Source, string Target), (Microsoft.Msagl.Drawing.Color Color, double LineWidth)>? _defaultEdgeStyles;
 
@@ -65,10 +61,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
 
         viewModel.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(SystemBrowserViewModel.HighlightedNodeIds))
-                UpdateNodeHighlighting(viewModel.HighlightedNodeIds);
-            else if (e.PropertyName == nameof(SystemBrowserViewModel.HighlightedEdgeKeys))
-                UpdateEdgeHighlighting(viewModel.HighlightedEdgeKeys);
+            if (e.PropertyName is nameof(SystemBrowserViewModel.MarkedSelection) or nameof(SystemBrowserViewModel.SelectionColor))
+                ShowSelection(viewModel.MarkedSelection);
             else if (e.PropertyName == nameof(SystemBrowserViewModel.IsInspectMode))
                 OnInspectModeChanged(viewModel.IsInspectMode);
             else if (e.PropertyName == nameof(SystemBrowserViewModel.CurrentInspectData))
@@ -78,7 +72,11 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         GraphPanel.PreviewMouseLeftButtonUp += OnGraphClick;
         // Preview runs before the viewer finishes a drag, so look at the result afterwards.
         GraphPanel.PreviewMouseLeftButtonUp += (_, _) =>
-            Dispatcher.BeginInvoke(ResnapMovedNodes, System.Windows.Threading.DispatcherPriority.Background);
+            Dispatcher.BeginInvoke(() =>
+            {
+                ResnapMovedNodes();
+                _selectionOverlay?.InvalidateVisual();
+            }, System.Windows.Threading.DispatcherPriority.Background);
         GraphPanel.MouseMove += OnGraphMouseMove;
 
         viewModel.StartSelectionPolling();
@@ -98,6 +96,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         IsVisibleChanged += (_, e) =>
         {
             DebugLog.Write("Pane", $"IsVisibleChanged: NewValue={e.NewValue}, _initialLoadDone={_initialLoadDone}");
+            viewModel.OnPaneVisibleChanged(e.NewValue is true);
             if (e.NewValue is true && _initialLoadDone)
             {
                 DebugLog.Write("Pane", "Triggering LoadSystemsCommand from visibility change");
@@ -117,8 +116,13 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             var childCount = GraphPanel.Children.Count;
             DebugLog.Write("Pane", $"Panel state before: size={panelSize}, children={childCount}");
 
+            var keepTransform = _viewModel?.KeepViewOnUpdate == true && _viewer?.Graph is not null
+                ? _viewer.Transform
+                : null;
+
             GraphPanel.Children.Clear();
             _riserOverlay = null;
+            _selectionOverlay = null;
             _viewer = new GraphViewer();
             _viewer.BindToPanel(GraphPanel);
 
@@ -133,10 +137,11 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                         _riserOverlay = RiserOverlay.AddTo(canvas, riser);
                     else if (ConstructivePlan.Of(graph) is { } plan)
                         _riserOverlay = RiserOverlay.AddTo(canvas, plan);
+                    _selectionOverlay = SelectionOverlay.AddTo(canvas, _viewer, graph);
                 }
+                if (keepTransform is not null)
+                    _viewer.Transform = keepTransform;
 
-                _defaultFills = graph.Nodes.ToDictionary(
-                    n => n.Id, n => n.Attr.FillColor);
                 // Indexer, not ToDictionary: parallel edges share an endpoint pair, and the
                 // highlight restore only needs one representative style per pair.
                 _defaultEdgeStyles = new Dictionary<(string, string), (Microsoft.Msagl.Drawing.Color, double)>();
@@ -231,6 +236,10 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     {
         if (_viewModel is null || _viewer is null) return;
 
+        // The border follows a component while it is dragged.
+        if (e.LeftButton == MouseButtonState.Pressed && _selectionOverlay is { HasSelection: true })
+            _selectionOverlay.InvalidateVisual();
+
         var obj = _viewer.ObjectUnderMouseCursor;
 
         if (_viewModel.IsInspectMode)
@@ -298,15 +307,13 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     private void Redraw(Graph graph)
     {
         // Highlight colours sit on the graph itself; left on, they would be taken for its own.
-        UpdateNodeHighlighting(null);
-        UpdateEdgeHighlighting(null);
+        ShowSelection(null);
 
         var transform = _viewer!.Transform;
         OnMsaglGraphUpdated(graph);
         _viewer!.Transform = transform;
 
-        UpdateNodeHighlighting(_viewModel?.HighlightedNodeIds);
-        UpdateEdgeHighlighting(_viewModel?.HighlightedEdgeKeys);
+        ShowSelection(_viewModel?.MarkedSelection);
     }
 
     private Canvas? GraphCanvas() => GraphPanel.Children.OfType<Canvas>().FirstOrDefault();
@@ -354,41 +361,28 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         InspectOverlay.Visibility = System.Windows.Visibility.Visible;
     }
 
-    private void UpdateNodeHighlighting(HashSet<string>? highlightedIds)
+    private Microsoft.Msagl.Drawing.Color SelectionColor =>
+        _viewModel?.SelectionColor ?? SystemBrowserViewModel.DefaultSelectionColor;
+
+    /// <summary>The one selection effect of all disciplines: a border around components, colour on lines.</summary>
+    private void ShowSelection(SelectionMarks? marks)
     {
-        if (_viewer?.Graph is null) return;
-
-        foreach (var node in _viewer.Graph.Nodes)
-        {
-            node.Attr.FillColor = highlightedIds?.Contains(node.Id) == true
-                ? HighlightColor
-                : _defaultFills?.GetValueOrDefault(node.Id, DefaultFill) ?? DefaultFill;
-            if (_symbolVisuals.TryGetValue(node.Id, out var visual))
-                visual.SetHighlighted(highlightedIds?.Contains(node.Id) == true);
-        }
-
-        // GraphViewer.Invalidate() (parameterless) is a documented no-op; only the per-object
-        // overload actually repaints, so the redraw is driven off the viewer's entity list.
-        InvalidateViewerObjects(o => o is Node);
-    }
-
-    private void UpdateEdgeHighlighting(HashSet<(string Source, string Target)>? keys)
-    {
+        _selectionOverlay?.Show(marks, SelectionColor);
         if (_viewer?.Graph is null) return;
 
         foreach (var edge in _viewer.Graph.Edges)
         {
-            // Keys come from the SysEdge; the MSAGL adapter may re-orient it, so match undirected.
-            var highlighted = keys is not null
-                && (keys.Contains((edge.Source, edge.Target)) || keys.Contains((edge.Target, edge.Source)));
+            var hasOwn = false;
+            (Microsoft.Msagl.Drawing.Color Color, double LineWidth) style = default;
+            if (_defaultEdgeStyles is not null)
+                hasOwn = _defaultEdgeStyles.TryGetValue((edge.Source, edge.Target), out style);
 
-            if (highlighted)
+            if (marks?.HasLine(edge.Source, edge.Target) == true)
             {
-                edge.Attr.Color = HighlightEdgeColor;
-                edge.Attr.LineWidth = HighlightEdgeWidth;
+                edge.Attr.Color = SelectionColor;
+                edge.Attr.LineWidth = Math.Max(SelectionOverlay.LineWidth, style.LineWidth);
             }
-            else if (_defaultEdgeStyles is not null
-                     && _defaultEdgeStyles.TryGetValue((edge.Source, edge.Target), out var style))
+            else if (hasOwn)
             {
                 edge.Attr.Color = style.Color;
                 edge.Attr.LineWidth = style.LineWidth;
@@ -404,7 +398,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         _riserOverlay?.InvalidateVisual();
     }
 
-    /// <summary>Repaints every already-rendered viewer object whose drawing object matches.</summary>
+    /// <summary>Repaints every already-rendered viewer object whose drawing object matches.
+    /// GraphViewer.Invalidate() without arguments is a documented no-op; only this overload repaints.</summary>
     private void InvalidateViewerObjects(Func<DrawingObject, bool> predicate)
     {
         if (_viewer is null) return;

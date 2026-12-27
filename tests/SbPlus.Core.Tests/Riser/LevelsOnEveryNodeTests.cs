@@ -48,7 +48,7 @@ public class LevelsOnEveryNodeTests
                 ? n
                 : n with
                 {
-                    Metadata = new Dictionary<string, object?>(n.Metadata)
+                    Metadata = new Dictionary<string, object?>((IDictionary<string, object?>)n.Metadata)
                     {
                         [PipeData.Level] = "Level 2",
                         [PipeData.LevelElevation] = 24.0,

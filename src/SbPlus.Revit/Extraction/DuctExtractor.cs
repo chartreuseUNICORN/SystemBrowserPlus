@@ -135,6 +135,8 @@ public sealed class DuctExtractor(LevelResolver levels) : ISystemExtractor
                 {
                     ["TapIndex"] = i,
                     ["TapCount"] = taps.Count,
+                    ["TapT"] = taps[i].T,
+                    ["TapConnectorId"] = taps[i].TapConnector.Id,
                     [DuctTreeLayout.TapConnectorKey] = tapEnds[i]?.ConnectorId,
                 }, element));
 

@@ -27,7 +27,7 @@ public static class EdgeFlow
 
     public static SysEdge With(SysEdge edge, FlowSense sense)
     {
-        var metadata = new Dictionary<string, object?>(edge.Metadata);
+        var metadata = edge.Metadata.ToDictionary(m => m.Key, m => m.Value);
         Write(metadata, sense);
         return edge with { Metadata = metadata };
     }

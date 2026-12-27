@@ -138,6 +138,8 @@ public sealed class PipingExtractor(LevelResolver levels) : ISystemExtractor
                     ["TapIndex"] = i,
                     ["TapCount"] = taps.Count,
                     [DuctTreeLayout.TapConnectorKey] = tapEnds[i]?.ConnectorId,
+                    ["TapT"] = taps[i].T,
+                    ["TapConnectorId"] = taps[i].TapConnector.Id,
                 }, element));
 
             _state.RegisterTap(junctionIds[i], tapEnds[i]?.ConnectorId);

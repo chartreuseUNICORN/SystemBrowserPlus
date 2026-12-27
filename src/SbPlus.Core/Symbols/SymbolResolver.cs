@@ -8,11 +8,11 @@ namespace SbPlus.Core.Symbols;
 public readonly record struct ComponentStyle(string Symbol, SnapMode Snap, double RunIn);
 
 /// <summary>
-/// Picks the symbol, snap mode and run-in for a node: user rules first, then an explicit
-/// category shape override (which asks for a plain node), then the built-in map from
-/// part type, family/type name, role and category.
+/// Picks the symbol, snap mode and run-in for a node: user rules first, then the
+/// built-in map from part type, family/type name, role and category. The shape set for a category
+/// only shapes components without a symbol; a rule with the symbol Plain takes a symbol away.
 /// </summary>
-public static partial class SymbolResolver
+public static class SymbolResolver
 {
     /// <summary><see cref="SysNode.Metadata"/> key: the Revit family name.</summary>
     public const string FamilyKey = "Family";
@@ -29,8 +29,14 @@ public static partial class SymbolResolver
     /// </summary>
     public const string WideConnectorKey = "WideConnector";
 
+    /// <summary>
+    /// <see cref="SysNode.Metadata"/> key: the Revit <c>DuctSystemType</c> name of the duct
+    /// connector of an air terminal.
+    /// </summary>
+    public const string AirSystemKey = "AirSystem";
+
     /// <summary>Whether a metadata key only serves the drawing and means nothing to the user.</summary>
-    public static bool IsInternal(string key) => key is TypeImageKey or WideConnectorKey;
+    public static bool IsInternal(string key) => key is TypeImageKey or WideConnectorKey or AirSystemKey;
 
     public static ComponentStyle Resolve(SysNode node, DisciplineSettings settings, SymbolCatalog? catalog = null)
     {
@@ -50,10 +56,6 @@ public static partial class SymbolResolver
             runIn ??= rule.RunIn;
         }
 
-        if (symbol is null && node.Category is not null
-            && settings.CategoryOverrides.TryGetValue(node.Category, out var over) && over.Shape is not null)
-            symbol = nameof(SymbolKind.Plain);
-
         return new ComponentStyle(
             symbol ?? BuiltIn(node).ToString(),
             snap ?? settings.Snap,
@@ -71,7 +73,7 @@ public static partial class SymbolResolver
         {
             NodeKind.Segment => SymbolKind.Run,
             NodeKind.Junction or NodeKind.InlineComponent => Fitting(node, text),
-            NodeKind.Terminal => Terminal(category, text),
+            NodeKind.Terminal => Terminal(node, category, text),
             NodeKind.Equipment => EquipmentSymbol(node, text),
             NodeKind.Apparatus => Has(category, "Duct") ? DuctAccessory(text)
                 : Has(category, "Pipe") ? PipeAccessory(node, text)
@@ -123,7 +125,7 @@ public static partial class SymbolResolver
         if (Has(text, "elbow", "bend")) return SymbolKind.Elbow;
         if (Has(text, "transition", "reducer", "increaser")) return SymbolKind.Reducer;
         if (Has(text, "union", "coupling", "flange")) return SymbolKind.Union;
-        if (Has(text, "wye", "lateral") || TeeWord().IsMatch(text)) return SymbolKind.Tee;
+        if (Has(text, "wye", "lateral") || TeeWord.IsMatch(text)) return SymbolKind.Tee;
         return node.Kind == NodeKind.Junction ? SymbolKind.Junction : SymbolKind.Union;
     }
 
@@ -144,7 +146,7 @@ public static partial class SymbolResolver
         if (Has(text, "valve")) return SymbolKind.GateValve;
         if (Has(text, "thermo", "temperature")) return SymbolKind.TemperatureInstrument;
         if (Has(text, "pressure", "gauge", "gage")) return SymbolKind.PressureInstrument;
-        if (MeterWord().IsMatch(text)) return SymbolKind.FlowMeter;
+        if (MeterWord.IsMatch(text)) return SymbolKind.FlowMeter;
         return Meta(node, PartTypeKey)?.StartsWith("Valve", StringComparison.Ordinal) == true
             ? SymbolKind.GateValve
             : SymbolKind.Accessory;
@@ -168,9 +170,18 @@ public static partial class SymbolResolver
         return SymbolKind.Accessory;
     }
 
-    private static SymbolKind Terminal(string category, string text)
+    private static SymbolKind Terminal(SysNode node, string category, string text)
     {
         if (Has(category, "Sprinkler")) return SymbolKind.Sprinkler;
+        // Lights, outlets and the like are terminals of a circuit, not of a duct.
+        if (Has(category, "Electrical", "Lighting", "Device")) return SymbolKind.Plain;
+        // The connector knows; the name is a guess, and wrong for a grille that supplies air.
+        if (Meta(node, AirSystemKey) is { } air)
+        {
+            if (air == "SupplyAir") return SymbolKind.SupplyDiffuser;
+            if (air is "ReturnAir" or "ExhaustAir") return SymbolKind.ReturnGrille;
+        }
+
         if (!Has(text, "supply") && Has(text, "return", "exhaust", "extract", "grille"))
             return SymbolKind.ReturnGrille;
         return SymbolKind.SupplyDiffuser;
@@ -184,18 +195,20 @@ public static partial class SymbolResolver
         if (Has(text, "cooling tower", "coolingtower")) return SymbolKind.CoolingTower;
         if (Has(text, "exchanger")) return SymbolKind.HeatExchanger;
         if (Has(text, "vav", "terminal unit", "terminalunit")) return SymbolKind.VavBox;
-        if (Has(text, "ahu", "air handl", "airhandl", "fan coil", "fancoil", "rooftop"))
+        if (Has(text, "ahu", "air handl", "airhandl", "fan coil", "fancoil", "rooftop", "make-up air", "makeup air",
+                "heat recovery", "energy recovery", "unit heater", "unit ventilator", "furnace")
+            || AirUnitWord.IsMatch(text))
             return SymbolKind.AirHandler;
         if (Has(text, "tank", "separator", "vessel")) return SymbolKind.Tank;
         if (Has(text, "coil")) return SymbolKind.Coil;
-        if (FanWord().IsMatch(text)) return SymbolKind.Fan;
-        return SymbolKind.Plain;
+        if (FanWord.IsMatch(text)) return SymbolKind.Fan;
+        return Has(node.Category ?? "", "Mechanical") ? SymbolKind.Equipment : SymbolKind.Plain;
     }
 
     private static bool Matches(ComponentRule rule, SysNode node)
     {
         var match = rule.Match?.Trim();
-        if (string.IsNullOrEmpty(match)) return false;
+        if (match is null or "") return false;
         return Has(node.Category ?? "", match) || Has(node.Name ?? "", match)
             || Has(Meta(node, FamilyKey) ?? "", match) || Has(Meta(node, PartTypeKey) ?? "", match);
     }
@@ -218,12 +231,11 @@ public static partial class SymbolResolver
 
     // Family names run words together ("ExhaustFan_2") or separate them with underscores, so
     // \b is not enough; these only refuse a hit inside a longer lower-case word.
-    [GeneratedRegex("(?<![A-Za-z])[Tt]ee(?![a-z])|(?<=[a-z])Tee(?![a-z])|TEE")]
-    private static partial Regex TeeWord();
+    private static readonly Regex TeeWord = new("(?<![A-Za-z])[Tt]ee(?![a-z])|(?<=[a-z])Tee(?![a-z])|TEE", RegexOptions.Compiled);
 
-    [GeneratedRegex("(?<![A-Za-z])[Ff]an(?![a-z])|(?<=[a-z])Fan(?![a-z])|FAN")]
-    private static partial Regex FanWord();
+    private static readonly Regex FanWord = new("(?<![A-Za-z])[Ff]an(?![a-z])|(?<=[a-z])Fan(?![a-z])|FAN", RegexOptions.Compiled);
 
-    [GeneratedRegex("(?<!dia|para|peri)meter", RegexOptions.IgnoreCase)]
-    private static partial Regex MeterWord();
+    private static readonly Regex AirUnitWord = new("(?<![A-Za-z])(FCU|RTU|MAU|DOAS|ERV|HRV)(?![a-z])", RegexOptions.Compiled);
+
+    private static readonly Regex MeterWord = new("(?<!dia|para|peri)meter", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 }

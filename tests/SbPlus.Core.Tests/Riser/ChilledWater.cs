@@ -57,7 +57,7 @@ internal static class ChilledWater
                 chain.Add($"pipe{next}");
                 nodes[chain[^1]] = Node(chain[^1], NodeKind.Segment, NodeRole.None, new()
                 {
-                    [PipeData.Length] = length, [PipeData.Rise] = pipe.EndsWith('^') ? length : 0.0, [PipeData.Size] = "2\"",
+                    [PipeData.Length] = length, [PipeData.Rise] = pipe.EndsWith("^", StringComparison.Ordinal) ? length : 0.0, [PipeData.Size] = "2\"",
                 });
             }
 
@@ -91,7 +91,7 @@ internal static class ChilledWater
             'V' => Node(id, NodeKind.Apparatus, NodeRole.None, new() { ["Family"] = "Control Valve" }),
             'A' => Node(id, NodeKind.Equipment, NodeRole.Load, new() { ["Mark"] = id, [PipeData.Level] = $"Level {Level(id)}", [PipeData.LevelElevation] = 12.0 * Level(id), [PipeData.Z] = 2.3 }),
             _ when id.StartsWith("CHP") => Node(id, NodeKind.Equipment, NodeRole.Pump, new() { ["Mark"] = id, ["Family"] = "Inline Pump" }),
-            _ => Node(id, NodeKind.Equipment, NodeRole.HeatTransfer, new() { ["Mark"] = id, [PipeData.Z] = 1.6 }),
+            _ => Node(id, NodeKind.Equipment, NodeRole.HeatTransfer, new() { ["Mark"] = id, ["Family"] = "Air-Cooled Chiller", [PipeData.Z] = 1.6 }),
         };
 
         EdgeEndpoint? End(string direction)

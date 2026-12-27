@@ -25,6 +25,13 @@ public enum LayoutDirection
     PlumbingRiser,
 
     /// <summary>
+    /// Every board centred over what it feeds, circuits left to right by number. Chosen automatically
+    /// for electrical graphs (<see cref="OneLineSettings.ArrangeByCircuit"/>), and never offered as a
+    /// choice; see <see cref="SbPlus.Core.Layout.Constructive.OneLineLayout"/>.
+    /// </summary>
+    ElectricalOneLine,
+
+    /// <summary>
     /// Straight duct stays in line and branches turn off square. Chosen automatically for duct
     /// graphs, and never offered as a choice; see <see cref="SbPlus.Core.Layout.Constructive.DuctTreeLayout"/>.
     /// </summary>

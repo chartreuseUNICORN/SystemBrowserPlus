@@ -1,5 +1,6 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using SbPlus.Core.Serialization;
 using SbPlus.Core.Settings;
 using SbPlus.Core.Symbols;
 
@@ -13,6 +14,8 @@ public sealed partial class ComponentRuleItemViewModel : ObservableObject
     [ObservableProperty] private SnapMode? _snap;
     /// <summary>Text so that it can be blank, meaning "use the general run-in length".</summary>
     [ObservableProperty] private string _runIn = "";
+    /// <summary>The number the row came from, so that Apply without an edit keeps every digit.</summary>
+    private double? _loadedRunIn;
 
     /// <summary>The blank entry means "leave the symbol to the next rule".</summary>
     public IReadOnlyList<string> AvailableSymbols { get; }
@@ -32,7 +35,8 @@ public sealed partial class ComponentRuleItemViewModel : ObservableObject
     {
         Match = rule.Match,
         Snap = rule.Snap,
-        RunIn = rule.RunIn?.ToString(CultureInfo.CurrentCulture) ?? "",
+        RunIn = TextOf(rule.RunIn),
+        _loadedRunIn = rule.RunIn,
     };
 
     public ComponentRule ToRule() => new()
@@ -40,6 +44,9 @@ public sealed partial class ComponentRuleItemViewModel : ObservableObject
         Match = Match.Trim(),
         Symbol = string.IsNullOrEmpty(Symbol) ? null : Symbol,
         Snap = Snap,
-        RunIn = double.TryParse(RunIn, NumberStyles.Float, CultureInfo.CurrentCulture, out var value) ? value : null,
+        RunIn = RunIn == TextOf(_loadedRunIn) ? _loadedRunIn
+            : double.TryParse(RunIn, NumberStyles.Float, CultureInfo.CurrentCulture, out var value) ? value : null,
     };
+
+    private static string TextOf(double? runIn) => NumberText.Of(runIn) ?? "";
 }

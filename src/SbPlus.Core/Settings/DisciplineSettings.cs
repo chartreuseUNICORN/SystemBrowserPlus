@@ -55,4 +55,6 @@ public sealed record DisciplineSettings
 
     /// <summary>Per-component symbol, snap and run-in rules; earlier rules win.</summary>
     public List<ComponentRule> ComponentRules { get; init; } = [];
+
+    public OneLineSettings OneLine { get; init; } = new();
 }

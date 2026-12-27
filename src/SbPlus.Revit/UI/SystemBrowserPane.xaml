@@ -1,4 +1,4 @@
-﻿<UserControl x:Class="SbPlus.Revit.UI.SystemBrowserPane"
+<UserControl x:Class="SbPlus.Revit.UI.SystemBrowserPane"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:SbPlus.Revit.UI.Controls"
@@ -48,6 +48,12 @@
                           Padding="6,2" Margin="4,0,0,0"
                           ToolTip="Highlight critical pressure path (duct systems)" />
 
+            <ToggleButton IsChecked="{Binding IsInsertOpen, Mode=OneWay}"
+                          Command="{Binding ToggleInsertCommand}"
+                          Content="Insert"
+                          Padding="6,2" Margin="4,0,0,0"
+                          ToolTip="Drag a valve or other inline component onto a pipe run to add it to the model" />
+
             <Button DockPanel.Dock="Right"
                     Command="{Binding ToggleSettingsCommand}"
                     Content="&#x2699;" FontSize="16" Padding="4,0"
@@ -78,7 +84,10 @@
 
         <!-- Graph viewer host + inspect overlay -->
         <Grid>
-            <DockPanel x:Name="GraphPanel" ClipToBounds="True" />
+            <!-- Transparent, not empty, so a drop between lines still reaches the panel. -->
+            <DockPanel x:Name="GraphPanel" ClipToBounds="True"
+                       Background="Transparent" AllowDrop="True"
+                       DragOver="OnComponentDragOver" DragLeave="OnComponentDragLeave" Drop="OnComponentDrop" />
 
             <Canvas x:Name="InspectCanvas" IsHitTestVisible="False">
                 <Border x:Name="InspectOverlay" Visibility="Collapsed"
@@ -89,7 +98,37 @@
                         MaxWidth="280">
                     <StackPanel x:Name="InspectPanel" />
                 </Border>
+                <Ellipse x:Name="DropMarker" Visibility="Collapsed"
+                         Width="14" Height="14" Stroke="#FF8C00" StrokeThickness="3" Fill="#40FF8C00" />
             </Canvas>
+
+            <!-- Component palette -->
+            <Border Visibility="{Binding IsInsertOpen, Converter={StaticResource BoolToVisibility}}"
+                    HorizontalAlignment="Left" Width="260"
+                    Background="{DynamicResource SbPanelBackground}"
+                    BorderBrush="{DynamicResource SbBorderBrush}"
+                    BorderThickness="0,0,1,0"
+                    Panel.ZIndex="15">
+                <DockPanel Margin="8">
+                    <TextBlock DockPanel.Dock="Top" Text="Drag onto a pipe run"
+                               FontWeight="SemiBold" Margin="0,0,0,4"
+                               Foreground="{DynamicResource SbTextForeground}" />
+                    <TextBox DockPanel.Dock="Top" Margin="0,0,0,4"
+                             Text="{Binding InsertFilter, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="Filter by family or type name" />
+                    <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0"
+                               Foreground="{DynamicResource SbSecondaryText}"
+                               Text="The size follows the pipe. One undo in Revit removes the component." />
+                    <ListBox x:Name="ComponentList"
+                             ItemsSource="{Binding ListedInsertableTypes}"
+                             DisplayMemberPath="Display"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             Background="{DynamicResource SbPanelBackground}"
+                             Foreground="{DynamicResource SbTextForeground}"
+                             PreviewMouseLeftButtonDown="OnComponentMouseDown"
+                             PreviewMouseMove="OnComponentMouseMove" />
+                </DockPanel>
+            </Border>
 
             <!-- Settings flyout -->
             <Border x:Name="SettingsPanel"
@@ -231,6 +270,35 @@
                                        Foreground="#D32F2F" FontSize="11" Margin="0,0,0,8" />
                         </StackPanel>
 
+                        <StackPanel Visibility="{Binding IsElectricalGraph, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="Loads" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource SbTextForeground}"
+                                       Margin="0,0,0,4" />
+                            <ComboBox ItemsSource="{Binding LoadDepths}"
+                                      SelectedItem="{Binding SelectedLoadDepth}"
+                                      Margin="0,0,0,12"
+                                      ToolTip="How far below the panels to draw power circuits" />
+                            <TextBlock Text="Spares and Spaces" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource SbTextForeground}"
+                                       Margin="0,0,0,4" />
+                            <ComboBox ItemsSource="{Binding SpareDisplays}"
+                                      SelectedItem="{Binding SelectedSpareDisplay}"
+                                      Margin="0,0,0,12" />
+                            <CheckBox Content="Arrange by circuit number"
+                                      IsChecked="{Binding ArrangeByCircuit}"
+                                      Margin="0,0,0,4"
+                                      Foreground="{DynamicResource SbTextForeground}"
+                                      ToolTip="Draw every board centred over what it feeds, with its circuits left to right by number. Needs component symbols. Switch off for the layout direction above." />
+                            <StackPanel Margin="20,0,0,12"
+                                        IsEnabled="{Binding ArrangeByCircuit}">
+                                <TextBlock Text="Circuit order"
+                                           Foreground="{DynamicResource SbTextForeground}" />
+                                <ComboBox ItemsSource="{Binding SlotOrders}"
+                                          SelectedItem="{Binding SelectedSlotOrder}"
+                                          ToolTip="Numeric: 1, 2, 3, 4. OddEven: 1, 3, 2, 4, like the columns of a panel schedule." />
+                            </StackPanel>
+                        </StackPanel>
+
                         <TextBlock Text="Category Overrides" FontWeight="SemiBold"
                                    Foreground="{DynamicResource SbTextForeground}"
                                    Margin="0,8,0,4" />
@@ -244,6 +312,7 @@
                                                        Foreground="{DynamicResource SbTextForeground}" />
                                             <ComboBox ItemsSource="{Binding AvailableShapes}"
                                                       SelectedItem="{Binding SelectedShape}"
+                                                      ToolTip="Used for components that have no symbol. To draw a component as a plain shape instead of its symbol, add a component rule with the symbol Plain."
                                                       Margin="0,0,0,4" />
 
                                             <TextBlock Text="Label Pattern"

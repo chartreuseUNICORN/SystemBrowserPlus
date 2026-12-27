@@ -50,7 +50,7 @@ public sealed class SymbolCatalog
         {
             files = Directory.Exists(folder) ? Directory.GetFiles(folder, "*.json") : [];
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) // This runs when Revit starts, so nothing in the folder may stop it.
         {
             return new SymbolCatalog(custom, [$"{folder}: {ex.Message}"]);
         }
@@ -64,8 +64,7 @@ public sealed class SymbolCatalog
                     throw new FormatException("the name Plain is reserved for components without a symbol");
                 custom[name] = SymbolFile.Parse(File.ReadAllText(file), folder);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                or FormatException or System.Text.Json.JsonException)
+            catch (Exception ex)
             {
                 problems.Add($"{Path.GetFileName(file)}: {ex.Message}");
             }

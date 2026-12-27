@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Microsoft.Msagl.Drawing;
+using SbPlus.Core.Serialization;
 
 namespace SbPlus.Core.Symbols;
 
@@ -35,7 +36,7 @@ public static class SymbolSvg
                 };
                 var offset = path.X == 0 && path.Y == 0
                     ? ""
-                    : FormattableString.Invariant($" transform=\"translate({path.X:0.##},{path.Y:0.##})\"");
+                    : NumberText.Invariant($" transform=\"translate({path.X:0.##},{path.Y:0.##})\"");
                 svg.Append($"        <path d=\"{path.Data}\" fill=\"{fill}\"{offset}/>\n");
             }
 

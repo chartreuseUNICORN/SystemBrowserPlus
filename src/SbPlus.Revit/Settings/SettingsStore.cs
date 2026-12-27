@@ -18,7 +18,7 @@ public sealed class SettingsStore
 
     public string SymbolFolder => string.IsNullOrWhiteSpace(Current.SymbolFolder)
         ? Path.Combine(SettingsDir, "symbols")
-        : Environment.ExpandEnvironmentVariables(Current.SymbolFolder.Trim());
+        : Environment.ExpandEnvironmentVariables(Current.SymbolFolder!.Trim());
 
     private void LoadSymbols()
     {

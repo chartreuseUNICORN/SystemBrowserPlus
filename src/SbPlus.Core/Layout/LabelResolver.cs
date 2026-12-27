@@ -1,9 +1,10 @@
 using System.Text.RegularExpressions;
 using SbPlus.Core.Model;
+using SbPlus.Core.Serialization;
 
 namespace SbPlus.Core.Layout;
 
-public static partial class LabelResolver
+public static class LabelResolver
 {
     private static readonly HashSet<string> KnownProperties = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -36,7 +37,7 @@ public static partial class LabelResolver
     {
         bool anyEmpty = false;
 
-        var result = PropertyPattern().Replace(format, match =>
+        var result = PropertyPattern.Replace(format, match =>
         {
             var key = match.Groups[1].Value;
             if (!KnownProperties.Contains(key))
@@ -50,12 +51,12 @@ public static partial class LabelResolver
             return value;
         });
 
-        result = ParameterPattern().Replace(result, match =>
+        result = ParameterPattern.Replace(result, match =>
         {
             var key = match.Groups[1].Value;
             if (!node.Metadata.ContainsKey(key))
                 return Marker(key);
-            var value = node.Metadata[key]?.ToString();
+            var value = NumberText.Of(node.Metadata[key]);
             if (string.IsNullOrEmpty(value))
             {
                 anyEmpty = true;
@@ -81,18 +82,18 @@ public static partial class LabelResolver
 
     public static IReadOnlyList<string> ExtractParameterNames(string format)
     {
-        return ParameterPattern().Matches(format)
+        return ParameterPattern.Matches(format)
             .Select(m => m.Groups[1].Value)
             .Distinct()
             .ToList();
     }
 
     public static IReadOnlyList<string> ValidateFormat(
-        string format, IReadOnlySet<string>? availableParams = null)
+        string format, IReadOnlyCollection<string>? availableParams = null)
     {
         var invalid = new List<string>();
 
-        foreach (Match m in PropertyPattern().Matches(format))
+        foreach (Match m in PropertyPattern.Matches(format))
         {
             if (!KnownProperties.Contains(m.Groups[1].Value))
                 invalid.Add($"[{m.Groups[1].Value}]");
@@ -100,7 +101,7 @@ public static partial class LabelResolver
 
         if (availableParams is not null)
         {
-            foreach (Match m in ParameterPattern().Matches(format))
+            foreach (Match m in ParameterPattern.Matches(format))
             {
                 if (!availableParams.Contains(m.Groups[1].Value))
                     invalid.Add($"{{{m.Groups[1].Value}}}");
@@ -110,9 +111,7 @@ public static partial class LabelResolver
         return invalid;
     }
 
-    [GeneratedRegex(@"\[(\w+)\]")]
-    private static partial Regex PropertyPattern();
+    private static readonly Regex PropertyPattern = new(@"\[(\w+)\]", RegexOptions.Compiled);
 
-    [GeneratedRegex(@"\{([^}]+)\}")]
-    private static partial Regex ParameterPattern();
+    private static readonly Regex ParameterPattern = new(@"\{([^}]+)\}", RegexOptions.Compiled);
 }
