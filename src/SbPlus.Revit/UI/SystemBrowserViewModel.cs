@@ -363,6 +363,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private bool _extractRerunRequested;
     private bool _drainingRerun;
 
+    /// <summary>Asked for from Revit (<see cref="ShowSystemsAsync"/>), waiting for the next loaded catalogue.</summary>
+    private SystemChoice? _systemsToShow;
+    /// <summary>Goes behind the status of the drawing it belongs to.</summary>
+    private string _showNote = "";
+
     public event Action<Dictionary<string, string>>? NodeLabelsChanged;
 
     /// <summary>Text inside these nodes' symbols changed; they need a redraw but no new layout.</summary>
@@ -440,14 +445,22 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 _selection.TypeFilter = AvailableSystemTypes[0];
             }
 
+            // When another load is latched, this catalogue may be too old to know the systems.
+            var shown = _systemsToShow is not null && !_loadRerunRequested ? ApplySystemsToShow() : (bool?)null;
+
             // Mirror the model's filter onto the bound property; nothing is auto-checked.
             SelectedSystemType = _selection.TypeFilter;
             RebuildSelectionItems();
 
-            StatusMessage = $"{_allSystems.Count} systems loaded — check systems to display";
+            StatusMessage = shown == false
+                ? "The selected systems are not in the list of systems"
+                : _selection.CheckedIds.Count > 0
+                    ? $"{_allSystems.Count} systems loaded"
+                    : $"{_allSystems.Count} systems loaded — check systems to display";
         }
         catch (Exception ex)
         {
+            _systemsToShow = null;
             DebugLog.Write("VM", $"LoadSystemsAsync ERROR: {ex}");
             StatusMessage = $"Error: {ex.Message}";
         }
@@ -458,6 +471,34 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             DebugLog.Write("VM", "LoadSystemsAsync: done");
             await DrainLatchedRequestsAsync();
         }
+    }
+
+    /// <summary>
+    /// Checks these systems instead of the current ones and draws them. The list of systems is read again
+    /// first, because the pane may never have been open, or may still have the systems of another document.
+    /// </summary>
+    public Task ShowSystemsAsync(SystemChoice systems)
+    {
+        DebugLog.Write("VM", $"ShowSystemsAsync: {systems.Discipline} [{string.Join(", ", systems.SystemIds)}]");
+        _selectionDebounceTimer?.Stop();
+        _systemsToShow = systems;
+        return LoadSystemsAsync();
+    }
+
+    /// <summary>Returns false when the catalogue has none of the systems. Otherwise the drawing follows at the
+    /// end of the running load, see <see cref="DrainLatchedRequestsAsync"/>.</summary>
+    private bool ApplySystemsToShow()
+    {
+        var systems = _systemsToShow!;
+        _systemsToShow = null;
+
+        if (_selection.CheckOnly(systems.SystemIds) == 0) return false;
+
+        _showNote = systems.LeftOut.Count == 0
+            ? ""
+            : $". The selection also has {string.Join(" and ", systems.LeftOut.Select(d => d.ToString().ToLowerInvariant()))} systems";
+        _extractRerunRequested = true;
+        return true;
     }
 
     public void OnPaneVisibleChanged(bool isVisible)
@@ -1384,6 +1425,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         var isElectrical = _selection.Discipline == Discipline.Electrical;
         var label = $"{ids.Count} systems";
+        var note = _showNote;
+        _showNote = "";
 
         _revitRequestInFlight = true;
         if (!quiet)
@@ -1415,6 +1458,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             try
             {
                 DisplayGraph(graph, label);
+                StatusMessage += note;
                 if (quiet && _statusAfterRefresh is not null)
                     StatusMessage = _statusAfterRefresh;
                 _statusAfterRefresh = null;
@@ -1697,6 +1741,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _selectionDebounceTimer?.Stop();
         _extractRerunRequested = false;
         _loadRerunRequested = false;
+        _systemsToShow = null;
         _allSystems = [];
         _selection.Clear();
         _selection.ReplaceSystems([]);

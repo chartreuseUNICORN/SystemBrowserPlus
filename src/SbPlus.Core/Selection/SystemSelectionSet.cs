@@ -158,6 +158,35 @@ public sealed class SystemSelectionSet
         return added;
     }
 
+    /// <summary>
+    /// Checks exactly the given systems and returns how many there are. Unknown ids are skipped, and so are
+    /// systems of another discipline than the first. When none is left, the set stays as it was.
+    /// When <see cref="TypeFilter"/> would hide all of them, it moves to the type of the first.
+    /// </summary>
+    public int CheckOnly(IEnumerable<long> systemIds)
+    {
+        ArgumentNullException.ThrowIfNull(systemIds);
+
+        var systems = new List<SystemInfo>();
+        foreach (var id in systemIds.Distinct())
+        {
+            if (_byId.TryGetValue(id, out var system) && (systems.Count == 0 || system.Discipline == systems[0].Discipline))
+                systems.Add(system);
+        }
+
+        if (systems.Count == 0) return 0;
+
+        _checked.Clear();
+        foreach (var system in systems)
+            _checked.Add(system.SystemId);
+        InvalidateChecked();
+
+        if (!Listed.Any(s => _checked.Contains(s.SystemId)))
+            TypeFilter = systems[0].SystemTypeName;
+
+        return systems.Count;
+    }
+
     public void Clear()
     {
         if (_checked.Count == 0) return;

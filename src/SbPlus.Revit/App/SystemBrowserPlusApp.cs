@@ -14,10 +14,13 @@ public class SystemBrowserPlusApp : IExternalApplication
     public static readonly DockablePaneId PaneId =
         new(new Guid("7358E844-AE81-48AA-87F8-99B0DF908AE1"));
 
-    private SystemBrowserViewModel? _viewModel;
+    private static SystemBrowserViewModel? _viewModel;
     private SettingsStore? _settingsStore;
     private ThemeService? _themeService;
     private Autodesk.Revit.DB.Document? _activeDocument;
+
+    /// <summary>What the pane shows. Null when the add-in did not start, or in a hot-reloaded copy of a command.</summary>
+    internal static SystemBrowserViewModel? ViewModel => _viewModel;
 
     public Result OnStartup(UIControlledApplication application)
     {
@@ -25,6 +28,7 @@ public class SystemBrowserPlusApp : IExternalApplication
 
         RegisterDockablePane(application);
         CreateRibbonPanel(application);
+        AddShowSystemsEntry(application);
 
         application.ControlledApplication.DocumentOpened += OnDocumentOpened;
         application.ControlledApplication.DocumentClosing += OnDocumentClosing;
@@ -117,6 +121,27 @@ public class SystemBrowserPlusApp : IExternalApplication
         else
         {
             DebugLog.Write("App", "Pane already registered");
+        }
+    }
+
+    /// <summary>
+    /// Offers <see cref="ShowSelectedSystemsCommand"/> for the selection: in the right-click menu, or on the
+    /// Modify tab in Revit 2024, whose API cannot extend that menu.
+    /// </summary>
+    private static void AddShowSystemsEntry(UIControlledApplication application)
+    {
+        try
+        {
+#if REVIT2025_OR_GREATER
+            ShowSystemsContextMenu.Register(application);
+#else
+            ModifyTabPanel.Create(application);
+#endif
+        }
+        catch (Exception ex)
+        {
+            // The pane works without it.
+            DebugLog.Write("App", $"AddShowSystemsEntry ERROR: {ex}");
         }
     }
 
