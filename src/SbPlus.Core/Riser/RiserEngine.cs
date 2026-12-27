@@ -272,28 +272,41 @@ internal static class RiserEngine
             if (edge.UserData is SysEdge other && skeleton.IsRun(parent, line, other)) straight.Add((-x, -y));
         }
 
+        // Past a valve on the way to a dead end the pipe simply goes on.
+        if (used.Count == 1 && !skeleton.IsEquipment(parent)) straight.AddRange(used.Select(d => (-d.Item1, -d.Item2)));
+
         (int X, int Y)[] choices = [.. straight, (0, 1), (1, 0), (0, -1), (-1, 0)];
         // Measured from the outline, so a stub on equipment is not hidden under its symbol.
         var box = graph.FindNode(parent).GeometryNode.BoundingBox;
         var size = ExtentOf(graph.FindNode(stub));
         var half = Math.Max(size.Width, size.Height) / 2;
+        // Of the places it can go, in order of preference, the first where nothing is in its way.
         var to = choices.Where(d => !used.Contains(d)).DefaultIfEmpty((X: 1, Y: 0))
-            .SelectMany(d => new[] { 24, 15, 40 }.Select(far => new Pt(at.X + d.X * (far + box.Width / 2), at.Y + d.Y * (far + box.Height / 2))))
-            .OrderBy(p => positions.Any(o => o.Key != parent && Covers(o.Key, o.Value, p))).First();
+            .SelectMany(d => new[] { 24, 15, 40, 60, 80, 100 }.Select(far => new Pt(at.X + d.X * (far + box.Width / 2), at.Y + d.Y * (far + box.Height / 2))))
+            .OrderBy(InTheWay).First();
         positions[stub] = to;
         // A dead end faces the pipe it closes, whichever way that pipe is thought to flow.
         Turn(graph.FindNode(stub), at, to);
         if (lines.TryGetValue(Key(stub, parent), out var queue) && queue.TryDequeue(out var drawn))
             yield return (drawn, drawn.Source == parent ? [at, to] : [to, at]);
 
-        bool Covers(string id, Pt center, Pt p)
+        // Symbols under the new symbol or on its line, and other lines under the new symbol.
+        int InTheWay(Pt p) =>
+            positions.Count(o => o.Key != parent && (Covers(o.Key, o.Value, p, p, half) || Covers(o.Key, o.Value, at, p, 1)))
+            + pieces.Sum(piece => piece.Route.Zip(piece.Route.Skip(1), (a, b) => Touches(p, half, half, a, b, 1) ? 1 : 0).Sum());
+
+        bool Covers(string id, Pt center, Pt a, Pt b, double margin)
         {
             var e = ExtentOf(graph.FindNode(id));
             // A tee may still be turned, so it counts as square.
             var isFixed = skeleton.IsEquipment(id) || skeleton.IsPump(id);
             var (width, height) = isFixed ? (e.Width, e.Height) : (Math.Max(e.Width, e.Height), Math.Max(e.Width, e.Height));
-            return Math.Abs(center.X - p.X) < width / 2 + half && Math.Abs(center.Y - p.Y) < height / 2 + half;
+            return Touches(center, width / 2, height / 2, a, b, margin);
         }
+
+        static bool Touches(Pt center, double halfWidth, double halfHeight, Pt a, Pt b, double margin) =>
+            Math.Min(a.X, b.X) < center.X + halfWidth + margin && Math.Max(a.X, b.X) > center.X - halfWidth - margin
+            && Math.Min(a.Y, b.Y) < center.Y + halfHeight + margin && Math.Max(a.Y, b.Y) > center.Y - halfHeight - margin;
 
         static (int, int) Heading(Pt a, Pt b) =>
             (Math.Abs(b.X - a.X) < 0.01 ? 0 : Math.Sign(b.X - a.X), Math.Abs(b.Y - a.Y) < 0.01 ? 0 : Math.Sign(b.Y - a.Y));

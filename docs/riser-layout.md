@@ -60,7 +60,9 @@ levels all loads share one unnamed floor; without lengths no header counts as eq
 
 - Valves and other in-line components go on a clear stretch of their line, between its tees. Where none is long
   enough the whole drawing is pulled apart there (`RiserLayout.Widen`), so rows can end up uneven.
-- When tees are connected at random, a cap can have no clear side left and touch a tee (1 of 300 test drawings).
+- A dead end, with any valves on it, goes to the first spot where neither it nor its line meets anything else. Where
+  tees, valves and equipment crowd together there may be none, and symbols or lines then overlap: 1 of 300 test
+  drawings with up to three valves on every other line, 4 of 300 when tees are also connected at random.
 - A tee keeps its default shape when the model gives no connector directions, or when there is no room beside it. The
   second is rare: 2 % of tees in random systems where a third of the tees are connected at random, none otherwise.
 - A dragged component goes back to its place, because position has a meaning here.

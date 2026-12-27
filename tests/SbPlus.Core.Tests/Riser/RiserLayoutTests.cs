@@ -44,13 +44,24 @@ public class RiserLayoutTests
         foreach (var (edge, a, b) in Pieces(graph))
         {
             Assert.True(Math.Abs(a.X - b.X) < 0.01 || Math.Abs(a.Y - b.Y) < 0.01, $"{edge.Source}-{edge.Target} is slanted");
+        }
+
+        Assert.Null(FirstLineThroughASymbol(graph));
+    }
+
+    internal static string? FirstLineThroughASymbol(Graph graph)
+    {
+        foreach (var (edge, a, b) in Pieces(graph))
+        {
             foreach (var node in graph.Nodes.Where(n => n != edge.SourceNode && n != edge.TargetNode))
             {
                 var box = node.GeometryNode.BoundingBox;
                 box = new Rectangle(new Point(box.Left + 0.5, box.Bottom + 0.5), new Point(box.Right - 0.5, box.Top - 0.5));
-                Assert.False(box.Intersects(new Rectangle(a, b)), $"{edge.Source}-{edge.Target} runs through {node.Id}");
+                if (box.Intersects(new Rectangle(a, b))) return $"{edge.Source}-{edge.Target} runs through {node.Id}";
             }
         }
+
+        return null;
     }
 
     /// <summary>Two lines on top of each other would show a connection the model does not have.</summary>
