@@ -8,6 +8,12 @@ public sealed record OneLineLayoutOptions
     /// <summary>Clear horizontal gap between two neighbours below the same board.</summary>
     public double SlotSpacing { get; init; } = 60;
 
+    /// <summary>Clear horizontal gap between two circuits of a board that is drawn with its breakers.</summary>
+    public double WaySpacing { get; init; } = 16;
+
+    /// <summary>Clear vertical gap between such a board and its spares, which hang right below it.</summary>
+    public double SpareGap { get; init; } = 12;
+
     /// <summary>Added to <see cref="SlotSpacing"/> beside a board that fans out below.</summary>
     public double SubtreeGap { get; init; } = 40;
 

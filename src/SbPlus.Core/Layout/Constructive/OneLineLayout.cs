@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using SbPlus.Core.Electrical;
 using SbPlus.Core.Model;
 using SbPlus.Core.Settings;
+using SbPlus.Core.Symbols;
 
 namespace SbPlus.Core.Layout.Constructive;
 
@@ -21,6 +22,9 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
 
     private readonly OneLineLayoutOptions _options = options ?? new OneLineLayoutOptions();
 
+    /// <summary>The boards drawn with their circuits inside, by node id. Every other node is a plain box.</summary>
+    internal IReadOnlyDictionary<string, Switchboard> Boards { get; set; } = new Dictionary<string, Switchboard>();
+
     private enum Tier { Numbered, Unnumbered, GroupedLoads, CountNote }
 
     /// <summary>What decides the place of one edge among the circuits of its board.</summary>
@@ -32,18 +36,26 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
     /// </summary>
     private readonly record struct Band(double Left, double Right, bool FansOut);
 
+    /// <summary>
+    /// One way of a board with the nodes placed below it: several for a circuit with several loads,
+    /// none when what it feeds is placed below another board. Way is null below a plain box.
+    /// </summary>
+    private readonly record struct Column(string? Way, List<string> Nodes);
+
     public Placement Place(SystemGraph graph, IReadOnlyDictionary<string, (double Width, double Height)> sizes)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(sizes);
 
-        var (roots, children) = BuildForest(graph);
+        var (roots, columns) = BuildForest(graph);
+        var unused = graph.Edges.Where(OneLineView.IsUnusedWay).Select(e => e.TargetId).ToHashSet();
 
-        var tallest = children.Keys.Select(id => sizes[id].Height).DefaultIfEmpty(0).Max();
+        var tallest = columns.Keys.Select(id => sizes[id].Height).DefaultIfEmpty(0).Max();
         var rowStep = Math.Max(_options.RowSpacing, tallest + _options.MinClearance);
 
         var bands = new Dictionary<string, Band>();
         var offsets = new Dictionary<string, double>();
+        var ways = new Dictionary<string, IReadOnlyDictionary<string, double>>();
         var placed = new List<PlacedNode>(graph.Nodes.Count);
         double right = 0;
         foreach (var root in roots)
@@ -55,48 +67,100 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
         }
 
         StackUnconnected();
-        return new Placement(placed, []);
+        return new Placement(placed, []) { Ways = ways };
 
-        // Children are laid out from zero, then expressed relative to the parent, which goes
+        // Columns are laid out from zero, then expressed relative to the parent, which goes
         // midway between the first and the last of them.
         Band Measure(string id)
         {
-            var half = sizes[id].Width / 2;
-            var below = children[id];
+            var board = Boards.GetValueOrDefault(id);
+            var below = columns[id];
             if (below.Count == 0)
-                return bands[id] = new Band(half, half, false);
+                return bands[id] = new Band(sizes[id].Width / 2, sizes[id].Width / 2, false);
 
+            var at = new double[below.Count];
             double edge = 0;
             var fansOut = below.Count > 1;
+            var previousFansOut = false;
             for (var i = 0; i < below.Count; i++)
             {
-                var band = Measure(below[i]);
-                fansOut |= band.FansOut;
+                var (way, nodes) = below[i];
+                var band = MeasureColumn(nodes);
+                if (way is not null)
+                {
+                    var (left, right) = board!.Reach(way);
+                    band = band with { Left = Math.Max(band.Left, left), Right = Math.Max(band.Right, right) };
+                }
+
                 if (i > 0)
-                    edge += _options.SlotSpacing
-                        + (band.FansOut || bands[below[i - 1]].FansOut ? _options.SubtreeGap : 0);
-                offsets[below[i]] = edge + band.Left;
+                    edge += (board is null ? _options.SlotSpacing : _options.WaySpacing)
+                        + (band.FansOut || previousFansOut ? _options.SubtreeGap : 0);
+                at[i] = edge + band.Left;
                 edge += band.Left + band.Right;
+                fansOut |= band.FansOut;
+                previousFansOut = band.FansOut;
             }
 
-            var centre = (offsets[below[0]] + offsets[below[^1]]) / 2;
-            foreach (var child in below)
-                offsets[child] -= centre;
+            var centre = (at[0] + at[^1]) / 2;
+            for (var i = 0; i < below.Count; i++)
+            {
+                at[i] -= centre;
+                foreach (var node in below[i].Nodes)
+                    offsets[node] += at[i];
+            }
+
+            var half = sizes[id].Width / 2;
+            if (board is not null)
+            {
+                var placedWays = below.Select((c, i) => (Way: c.Way!, At: at[i])).ToDictionary(w => w.Way, w => w.At);
+                ways[id] = placedWays;
+                half = board.HalfWidth(placedWays);
+            }
 
             return bands[id] = new Band(Math.Max(half, centre), Math.Max(half, edge - centre), fansOut);
         }
 
-        void Assign(string id, double x, int row)
+        // The nodes of one column, relative to its line, which comes down midway between them.
+        Band MeasureColumn(List<string> nodes)
         {
-            placed.Add(new PlacedNode(id, x, -row * rowStep));
-            foreach (var child in children[id])
-                Assign(child, x + offsets[child], row + 1);
+            if (nodes.Count == 0) return default;
+
+            double edge = 0;
+            var fansOut = nodes.Count > 1;
+            for (var i = 0; i < nodes.Count; i++)
+            {
+                var band = Measure(nodes[i]);
+                fansOut |= band.FansOut;
+                if (i > 0)
+                    edge += _options.SlotSpacing
+                        + (band.FansOut || bands[nodes[i - 1]].FansOut ? _options.SubtreeGap : 0);
+                offsets[nodes[i]] = edge + band.Left;
+                edge += band.Left + band.Right;
+            }
+
+            var line = (offsets[nodes[0]] + offsets[nodes[^1]]) / 2;
+            foreach (var node in nodes)
+                offsets[node] -= line;
+            return new Band(line, edge - line, fansOut);
+        }
+
+        void Assign(string id, double x, double y)
+        {
+            placed.Add(new PlacedNode(id, x, y));
+            var hasWays = Boards.ContainsKey(id);
+            foreach (var child in columns[id].SelectMany(c => c.Nodes))
+            {
+                var drop = hasWays && unused.Contains(child)
+                    ? (sizes[id].Height + sizes[child].Height) / 2 + _options.SpareGap
+                    : rowStep;
+                Assign(child, x + offsets[child], y - drop);
+            }
         }
 
         // Nodes on no circuit at all: one column to the right, centred on the height of the rest.
         void StackUnconnected()
         {
-            var rest = Ordered(graph.Nodes.Where(n => !children.ContainsKey(n.Id))).ToList();
+            var rest = Ordered(graph.Nodes.Where(n => !columns.ContainsKey(n.Id))).ToList();
             if (rest.Count == 0) return;
 
             var left = placed.Count > 0 ? right + _options.RootGap : 0;
@@ -117,7 +181,7 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
     /// drawing, so a node is always below everything that feeds it; feeds that close a cycle do
     /// not count. The remaining feeds are only lines.
     /// </summary>
-    private (List<string> Roots, Dictionary<string, List<string>> Children) BuildForest(SystemGraph graph)
+    private (List<string> Roots, Dictionary<string, List<Column>> Columns) BuildForest(SystemGraph graph)
     {
         var nodes = graph.Nodes.ToDictionary(n => n.Id);
         var edges = graph.Edges
@@ -161,9 +225,26 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
 
         return (
             Ordered(finished.Where(id => !parent.ContainsKey(id)).Select(id => nodes[id])).Select(n => n.Id).ToList(),
-            finished.ToDictionary(id => id, id => Fed(id).Where(c => parent.GetValueOrDefault(c) == id).ToList()));
+            finished.ToDictionary(id => id, ColumnsOf));
 
-        List<string> Fed(string id) => fedBy.GetValueOrDefault(id) ?? [];
+        List<string> Fed(string id) => (fedBy.GetValueOrDefault(id) ?? []).Select(e => e.TargetId).Distinct().ToList();
+
+        List<Column> ColumnsOf(string id)
+        {
+            if (!Boards.ContainsKey(id))
+                return Fed(id).Where(c => parent.GetValueOrDefault(c) == id).Select(c => new Column(null, [c])).ToList();
+
+            // A load on two circuits of the board goes below the first of them; the other way stays empty.
+            var taken = new HashSet<string>();
+            return (fedBy.GetValueOrDefault(id) ?? [])
+                .GroupBy(Switchboard.KeyOf)
+                .Select(way => new Column(
+                    way.Key,
+                    way.Select(e => e.TargetId).Where(c => IsBelow(c) && taken.Add(c)).ToList()))
+                .ToList();
+
+            bool IsBelow(string child) => parent.GetValueOrDefault(child) == id;
+        }
 
         void Visit(string id)
         {
@@ -183,9 +264,9 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
         }
     }
 
-    /// <summary>What one board feeds, left to right. A node on several circuits takes the first of them.</summary>
-    private List<string> InSlotOrder(IEnumerable<SysEdge> edges, Dictionary<string, SysNode> nodes) =>
-        edges.Select(e => (Node: nodes[e.TargetId], Slot: SlotOf(e, nodes[e.TargetId])))
+    /// <summary>The lines leaving one board, left to right.</summary>
+    private List<SysEdge> InSlotOrder(IEnumerable<SysEdge> edges, Dictionary<string, SysNode> nodes) =>
+        edges.Select(e => (Edge: e, Node: nodes[e.TargetId], Slot: SlotOf(e, nodes[e.TargetId])))
             .OrderBy(s => s.Slot.Tier)
             .ThenBy(s => _options.SlotOrder == SlotOrder.OddEven && s.Slot.Number % 2 == 0)
             .ThenBy(s => s.Slot.Number)
@@ -194,8 +275,7 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
             // A summary borrows the element id of whichever member came first, so only its own id is stable.
             .ThenBy(s => IsSummary(s.Slot.Tier) ? 0 : s.Node.ElementId)
             .ThenBy(s => s.Node.Id, StringComparer.Ordinal)
-            .Select(s => s.Node.Id)
-            .Distinct()
+            .Select(s => s.Edge)
             .ToList();
 
     private static bool IsSummary(Tier tier) => tier is Tier.GroupedLoads or Tier.CountNote;
@@ -205,8 +285,7 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
         // A spare or space says so in its metadata; the summaries of OneLineView do not.
         if (target.Kind == NodeKind.CircuitSummary && !target.Metadata.ContainsKey(OneLineView.CircuitKindKey))
         {
-            var unusedWays = edge.InlineComponents.Any(c => c.Kind == NodeKind.CircuitSummary);
-            return new Slot(unusedWays ? Tier.CountNote : Tier.GroupedLoads, 0, "", 0);
+            return new Slot(OneLineView.IsUnusedWay(edge) ? Tier.CountNote : Tier.GroupedLoads, 0, "", 0);
         }
 
         var text = Text(edge, CircuitNumberKey) ?? "";

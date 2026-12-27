@@ -10,6 +10,9 @@ A symbol is one `.json` file in the symbol folder. Its file name is its name: `A
 To use a symbol, add a component rule that matches the family, type or category and pick the symbol. A file named
 after a built-in symbol, such as `Pump.json`, replaces that symbol everywhere without a rule.
 
+The breakers inside electrical boards are symbols too: `CircuitBreaker.json` replaces them everywhere, and any other
+file can be picked as the Breaker symbol of the one-line. Draw them with the supply on the left; boards turn them.
+
 ## Example
 
 ```json

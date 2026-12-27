@@ -71,6 +71,8 @@ public static class SymbolResolver
 
         return node.Kind switch
         {
+            NodeKind.Panel => ElectricalEquipment(node, text),
+            NodeKind.Equipment or NodeKind.Apparatus when Has(category, "Electrical Equipment") => ElectricalEquipment(node, text),
             NodeKind.Segment => SymbolKind.Run,
             NodeKind.Junction or NodeKind.InlineComponent => Fitting(node, text),
             NodeKind.Terminal => Terminal(node, category, text),
@@ -205,6 +207,23 @@ public static class SymbolResolver
         return Has(node.Category ?? "", "Mechanical") ? SymbolKind.Equipment : SymbolKind.Plain;
     }
 
+    private static SymbolKind ElectricalEquipment(SysNode node, string text)
+    {
+        if (Has(text, "transfer switch") || TransferWord.IsMatch(text)) return SymbolKind.TransferSwitch;
+        switch (Meta(node, PartTypeKey))
+        {
+            case "Transformer": return SymbolKind.Transformer;
+            case "EquipmentSwitch": return SymbolKind.DisconnectSwitch;
+            case "PanelBoard" or "SwitchBoard" or "OtherPanel": return SymbolKind.Switchboard;
+        }
+
+        if (Has(text, "transformer", "xfmr")) return SymbolKind.Transformer;
+        if (Has(text, "disconnect", "safety switch")) return SymbolKind.DisconnectSwitch;
+        if (Has(text, "generator", "genset")) return SymbolKind.Generator;
+        if (Has(text, "breaker") && !Has(text, "panel", "board")) return SymbolKind.CircuitBreaker;
+        return SymbolKind.Switchboard;
+    }
+
     private static bool Matches(ComponentRule rule, SysNode node)
     {
         var match = rule.Match?.Trim();
@@ -236,6 +255,8 @@ public static class SymbolResolver
     private static readonly Regex FanWord = new("(?<![A-Za-z])[Ff]an(?![a-z])|(?<=[a-z])Fan(?![a-z])|FAN", RegexOptions.Compiled);
 
     private static readonly Regex AirUnitWord = new("(?<![A-Za-z])(FCU|RTU|MAU|DOAS|ERV|HRV)(?![a-z])", RegexOptions.Compiled);
+
+    private static readonly Regex TransferWord = new("(?<![A-Za-z])(ATS|MTS)(?![A-Za-z])", RegexOptions.Compiled);
 
     private static readonly Regex MeterWord = new("(?<!dia|para|peri)meter", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 }

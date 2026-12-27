@@ -62,4 +62,15 @@ public enum SymbolKind
     SupplyDiffuser,
     ReturnGrille,
     Sprinkler,
+
+    // Electrical
+    /// <summary>A panel or switchboard, drawn with its main, bus and circuits by <see cref="Switchboard"/>.</summary>
+    Switchboard,
+    CircuitBreaker,
+    CircuitBreakerSquare,
+    Lugs,
+    DisconnectSwitch,
+    TransferSwitch,
+    Transformer,
+    Generator,
 }

@@ -57,6 +57,8 @@ public sealed class ConstructivePlan
         var placement = Placer.Place(Graph, sizes);
         foreach (var node in placement.Nodes)
             graph.FindNode(node.NodeId).GeometryNode.Center = new Point(node.X, node.Y);
+        foreach (var (id, ways) in placement.Ways)
+            SymbolPlacement.Of(graph.FindNode(id))!.ArrangeBoard(ways);
 
         _placedFloors = placement.Floors;
         _nameWidth = _placedFloors.Select(f => measure(f.Name, RiserDiagram.FloorTextHeight).Width).DefaultIfEmpty(0).Max();

@@ -26,6 +26,10 @@ The settings are in the flyout for electrical graphs:
 |---|---|---|
 | `ArrangeByCircuit` | Arrange by circuit number | on |
 | `SlotOrder` | Circuit order | `Numeric` |
+| `Detail` | Detail | `Protection` |
+| `Outline` | Board outline | `Solid` |
+| `Breaker` | Breaker symbol | `CircuitBreaker` (arc); `CircuitBreakerSquare` or a symbol file |
+| `BreakerLabel` | Breaker label | `{Rating}` |
 
 Compact layout changes nothing here. `GraphCompactor` folds only pipe and duct segments and inline
 fittings, and electrical graphs have none, so feeds and circuit numbers reach the placer unchanged.
@@ -41,6 +45,32 @@ Edges run from the feeding board to what it feeds.
 | Edge metadata `CircuitId` (`OneLineView.CircuitIdKey`) | Keeps loads of one circuit together when numbers are missing or repeated | The same |
 | Node metadata `CircuitKind` (`OneLineView.CircuitKindKey`) | Tells a spare or space from a summary; both are `NodeKind.CircuitSummary` | `ElectricalGraphAssembler`, on the node and its edge |
 | Edge `InlineComponents` | Tells a count note (its members are spares and spaces) from grouped loads | `OneLineView` |
+
+| Edge metadata `BreakerCount` (`OneLineView.BreakerCountKey`) | How many breakers a summary stands for | `OneLineView` |
+| Edge metadata `Rating`, `ConnectionType`; node metadata `MainsType`, `MainBreakerRating`, `Family`, `PartType` | What sits on each way, the main, and what the equipment is | `ElectricalExtractor` |
+
+## Boards
+
+With `Detail = Protection`, `Switchboard` (`src/SbPlus.Core/Symbols/`) draws each board as its main, its bus
+and one way per circuit. `Connections` keeps plain boxes.
+
+- **One way per circuit**, however many loads it has. A summary is one way with its count in brackets.
+- **On a way**: a breaker with its label, lugs for `FeedThruLugs`, or a gap for a space. A line that is not a
+  power circuit goes straight through.
+- **Main**: lugs when `MainsType` says MLO or lugs, else a breaker when there is a rating or the type says MCB or
+  breaker, else only a line.
+- A board that feeds nothing on the drawing shows its main above its name. Without a main it stays a plain box.
+- A way is directly above what it feeds, so the bus is as long as the drawing needs. `OneLineLayout` returns the
+  positions in `Placement.Ways` and the board is drawn again with them.
+- Every line is tied to its own way by connection point name (`LineEnd.Port`), never by direction.
+- Spares and spaces hang `SpareGap` below the board, without the rating in their name and without a flow arrow.
+  With `StopAtPanels`, a fed board whose circuits are all left out does not show its spares either.
+- A second feed arrives beside the first and joins it above the main. Revit does not say which source is the
+  normal one, so on a transfer switch it is the feed that comes from straightest above.
+- Every device is a catalog symbol: a file named `CircuitBreaker.json` or `Lugs.json` replaces it in every board, and
+  `Switchboard.json` replaces whole boards.
+- What equipment is (`SymbolResolver.ElectricalEquipment`) comes from the Revit part type, then the family name:
+  transformer, transfer switch, disconnect, generator, breaker, otherwise a board.
 
 ## Rules
 
@@ -77,16 +107,19 @@ board takes the first of them.
   widest part, counting a board that is wider than its circuits.
 - Neighbours are `SlotSpacing` apart, plus `SubtreeGap` if either fans out. Separate sources stand
   side by side, `RootGap` apart, by `ElementId`.
+- Below a board drawn with its breakers a column is one way, `WaySpacing` from the next. The loads of one
+  circuit share it, and it is empty when what it feeds is placed below another board. The board is midway
+  between its first and last way.
 - Nodes on no circuit at all are stacked in a column to the right.
 
 ## Limits
 
 - Every load of a circuit has its own column, so a full panel in `LoadDepth.EveryCircuit` is very wide.
-- The lines of a full panel share the narrow space below the board, so many of them lie on top of each
-  other and read as one bus.
+- With `Connections`, the lines of a full panel share the narrow space below the board, so many of them lie on
+  top of each other and read as one bus.
 - The second feed of a node may cross other lines. Placement does not try to avoid that.
 - A graph merged from several systems keeps one edge per pair of nodes (`GraphMerger`), so a load on
-  two circuits is ordered by whichever circuit was kept.
+  two circuits is ordered by whichever circuit was kept, and the other breaker is missing.
 - A panel prefix that ends in a digit, with no separator, is read as part of the number: `"LP110"` is 110.
 - The walk recurses once per level of boards.
 - It has only run on graphs built in tests, never on a Revit model. Live checklist:

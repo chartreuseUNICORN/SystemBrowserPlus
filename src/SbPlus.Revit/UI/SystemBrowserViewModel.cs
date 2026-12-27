@@ -314,6 +314,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private SpareDisplay _selectedSpareDisplay;
     [ObservableProperty] private bool _arrangeByCircuit = true;
     [ObservableProperty] private SlotOrder _selectedSlotOrder;
+    [ObservableProperty] private OneLineDetail _selectedOneLineDetail;
+    [ObservableProperty] private BoardOutline _selectedBoardOutline;
+    [ObservableProperty] private string _selectedBreaker = "";
+    [ObservableProperty] private IReadOnlyList<string> _breakers = [];
+    [ObservableProperty] private string _breakerLabel = "";
     [ObservableProperty] private ObservableCollection<CategorySettingsItemViewModel> _categorySettings = [];
 
     public IReadOnlyList<ColorSchemeMode> ColorSchemeModes { get; } = Enum.GetValues<ColorSchemeMode>().ToList();
@@ -324,6 +329,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             or LayoutDirection.DuctTree)).ToList();
     public IReadOnlyList<LoadDepth> LoadDepths { get; } = Enum.GetValues<LoadDepth>().ToList();
     public IReadOnlyList<SpareDisplay> SpareDisplays { get; } = Enum.GetValues<SpareDisplay>().ToList();
+    public IReadOnlyList<OneLineDetail> OneLineDetails { get; } = Enum.GetValues<OneLineDetail>().ToList();
+    public IReadOnlyList<BoardOutline> BoardOutlines { get; } = Enum.GetValues<BoardOutline>().ToList();
     public IReadOnlyList<SlotOrder> SlotOrders { get; } = Enum.GetValues<SlotOrder>().ToList();
 
     private readonly SystemSelectionSet _selection = new([]);
@@ -920,6 +927,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                     Spares = SelectedSpareDisplay,
                     ArrangeByCircuit = ArrangeByCircuit,
                     SlotOrder = SelectedSlotOrder,
+                    Detail = SelectedOneLineDetail,
+                    Outline = SelectedBoardOutline,
+                    Breaker = SelectedBreaker is { Length: > 0 } breaker ? breaker : ds.OneLine.Breaker,
+                    BreakerLabel = BreakerLabel ?? "",
                 },
             };
             var disciplines = new Dictionary<Discipline, DisciplineSettings>(_userSettings.Disciplines)
@@ -990,6 +1001,13 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         SelectedSpareDisplay = ds.OneLine.Spares;
         ArrangeByCircuit = ds.OneLine.ArrangeByCircuit;
         SelectedSlotOrder = ds.OneLine.SlotOrder;
+        SelectedOneLineDetail = ds.OneLine.Detail;
+        SelectedBoardOutline = ds.OneLine.Outline;
+        // The chosen one stays listed when its file is missing, so that Apply does not forget it.
+        Breakers = new[] { nameof(SymbolKind.CircuitBreaker), nameof(SymbolKind.CircuitBreakerSquare), ds.OneLine.Breaker }
+            .Concat(Symbols.CustomNames).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        SelectedBreaker = ds.OneLine.Breaker;
+        BreakerLabel = ds.OneLine.BreakerLabel;
         SelectedColorScheme = _userSettings.ColorScheme;
 
         // Categories come from the SOURCE graph: in compact mode the pipe/fitting nodes are
@@ -1630,7 +1648,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private (SystemGraph Reduced, SystemGraph Display, bool IsRiser) DeriveDisplayGraph(SystemGraph source)
     {
         var ds = _userSettings?.GetDiscipline(source.Discipline);
-        var reduced = OneLineView.Apply(source, ds?.OneLine ?? new OneLineSettings());
+        var reduced = OneLineView.Apply(source, ds ?? new DisciplineSettings());
         // The riser drawing shows equipment, branches and valves; plain pipe and elbows are always folded.
         var isRiser = LayoutSelector.Resolve(reduced, ds ?? new DisciplineSettings()) == LayoutDirection.Riser;
         var display = isRiser || ds?.CompactLayout == true ? GraphCompactor.Compact(reduced) : reduced;

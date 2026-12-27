@@ -289,6 +289,25 @@
                                 <ComboBox ItemsSource="{Binding SlotOrders}" AutomationProperties.Name="Circuit order"
                                           SelectedItem="{Binding SelectedSlotOrder}"
                                           ToolTip="Numeric: 1, 2, 3, 4. OddEven: 1, 3, 2, 4, like the columns of a panel schedule." />
+                                <TextBlock Text="Detail" Margin="0,8,0,0"
+                                           Foreground="{DynamicResource SbTextForeground}" />
+                                <ComboBox ItemsSource="{Binding OneLineDetails}" AutomationProperties.Name="Detail"
+                                          SelectedItem="{Binding SelectedOneLineDetail}"
+                                          ToolTip="Protection draws the main, the bus and one breaker per circuit inside every board. Connections draws plain boxes." />
+                                <TextBlock Text="Board outline" Margin="0,8,0,0"
+                                           Foreground="{DynamicResource SbTextForeground}" />
+                                <ComboBox ItemsSource="{Binding BoardOutlines}" AutomationProperties.Name="Board outline"
+                                          SelectedItem="{Binding SelectedBoardOutline}" />
+                                <TextBlock Text="Breaker symbol" Margin="0,8,0,0"
+                                           Foreground="{DynamicResource SbTextForeground}" />
+                                <ComboBox ItemsSource="{Binding Breakers}" AutomationProperties.Name="Breaker symbol"
+                                          SelectedItem="{Binding SelectedBreaker}"
+                                          ToolTip="Symbols from your symbol folder are listed as well" />
+                                <TextBlock Text="Breaker label" Margin="0,8,0,0"
+                                           Foreground="{DynamicResource SbTextForeground}" />
+                                <TextBox Text="{Binding BreakerLabel, UpdateSourceTrigger=PropertyChanged}"
+                                         AutomationProperties.Name="Breaker label"
+                                         ToolTip="Circuit data in braces: {Rating}, {Frame}, {Poles}, {CircuitNumber}, {Voltage}, {Current}, {WireSize}. \n starts a new line." />
                             </StackPanel>
                         </StackPanel>
 

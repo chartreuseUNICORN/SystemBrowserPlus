@@ -184,6 +184,10 @@ public class SettingsSerializerRoundTripTests
             Spares = SpareDisplay.Count,
             ArrangeByCircuit = false,
             SlotOrder = SlotOrder.OddEven,
+            Detail = OneLineDetail.Connections,
+            Outline = BoardOutline.Dashed,
+            Breaker = "AcmeBreaker",
+            BreakerLabel = "{Rating}/{Poles}P",
         };
         var json = SettingsSerializer.Serialize(new UserSettings
         {
