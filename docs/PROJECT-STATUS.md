@@ -295,12 +295,15 @@ Next: draw the board as main, bus and one way per circuit, on top of the compone
 Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Moving, swapping and removing components follows insertion.
 A drop changes the model at once, as one undo step. In place: live refresh (`ModelChangeWatcher`), drop mapping
 (`src\SbPlus.Core\Editing\`), the pipe edit (`RunMeasurer`, `InlineInserter` in `src\SbPlus.Revit\Sync\`) and the
-palette (`SystemBrowserPane.Insert.cs`). Piping only; duct is next.
-**The edit has not been run in Revit.** A manual trial on 2026-12-26 found that after `BreakCurve` the new half has no
-`MEPSystem`, even once connected, and that `ConnectTo` does not trim. `InlineInserter.EnsureSystem` checks membership
-after commit, then tries reconnecting, then reassigning the system type, and rolls everything back if neither works; the
-debug log says which one did. Task: drop a butterfly valve on CHWS 1 and check trim, system, one-step undo and redraw,
-then repeat on a vertical pipe, the tapped pipe (HWS 4, 1340810), a parallel run and a run that is too short.
+palette (`SystemBrowserPane.Insert.cs`). Pipe and duct share one implementation, told apart by connector domain and shape.
+A point on a drawn line is a share of the real run between the two drawn nodes (`DropPoint`). Drawn lengths stay free:
+the drawing keeps the shape of the system, not its distances, so a short run may be drawn long.
+Seen in Revit 2025 on 2026-12-27: a control valve dropped on CHWS 1 was trimmed and connected on both sides and stayed
+in its system. It moved 9 in., because the drop fell on a pipe too short for it. A split leaves the new half without a
+`MEPSystem`; `InlineInserter.EnsureSystem` repairs that or rolls back, and the debug log (`Insert`) says what it did.
+Task: drop on the long riser of CHWS 1 and check that it lands at the same share of that run; one-step undo;
+a vertical pipe, the tapped pipe (HWS 4, 1340810), a parallel run and a run that is too short; then a damper on a round
+and on a rectangular duct, level and vertical. TechDemo has no duct accessories loaded, so load one first.
 Done when: each case behaves as the design says.
 
 ### 24. Building levels live check (human, ~10 min)

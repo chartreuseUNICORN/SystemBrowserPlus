@@ -1049,10 +1049,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return;
         }
 
-        if (_sourceGraph?.Discipline != Discipline.Piping)
+        if (_sourceGraph?.Discipline is not (Discipline.Piping or Discipline.Duct))
         {
             OnPropertyChanged(nameof(IsInsertOpen)); // un-press the toggle
-            StatusMessage = "Show a piping system first. Components can only be inserted into pipe for now.";
+            StatusMessage = "Show a piping or duct system first. Components go into pipe and duct.";
             return;
         }
 
@@ -1061,9 +1061,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             _insertableTypes = await _listInsertableEvent.RaiseAsync();
             FilterInsertableTypes();
             IsInsertOpen = true;
-            StatusMessage = _insertableTypes.Count > 0
-                ? "Drag a component onto a pipe run"
-                : "No pipe accessories or inline equipment are loaded in this model";
+            StatusMessage = ListedInsertableTypes.Count > 0 || InsertFilter.Length > 0
+                ? "Drag a component onto a line"
+                : "No accessories or inline equipment for this system are loaded in this model";
         }
         catch (Exception ex)
         {
@@ -1076,6 +1076,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     private void FilterInsertableTypes() =>
         ListedInsertableTypes = _insertableTypes
+            .Where(t => t.Discipline is null || t.Discipline == _sourceGraph?.Discipline)
             .Where(t => t.Display.Contains(InsertFilter.Trim(), StringComparison.OrdinalIgnoreCase))
             .ToList();
 
@@ -1109,14 +1110,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     public async Task InsertAsync(InsertableType type, DropCandidate drop)
     {
         if (_insertInFlight) return;
-        if (StopsOf(drop.Run) is not { } stops) return;
+        if (_sourceGraph is null || StopsOf(drop.Run) is not { } stops) return;
 
         _insertInFlight = true;
         StatusMessage = $"Inserting {type.Display}…";
         try
         {
             // The redraw follows from Revit's own change event, as for any other edit.
-            var result = await _insertEvent.RaiseAsync(new InsertRequest(stops, drop.At, type.TypeId));
+            var result = await _insertEvent.RaiseAsync(new InsertRequest(stops, drop.At, type.TypeId, _sourceGraph.Discipline));
             DebugLog.Write("Insert", $"{type.Display}: inserted={result.Inserted}, stale={result.IsStale}, {result.Message}");
             if (result.IsStale)
                 await ExtractAndDisplaySelectedAsync();
@@ -1479,6 +1480,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         var ds = _userSettings?.GetDiscipline(_sourceGraph.Discipline);
         (var reduced, _currentGraph, _) = DeriveDisplayGraph(_sourceGraph);
+        FilterInsertableTypes(); // another discipline takes other components
 
         _elementIdMap = ElementIdMap.Build(_currentGraph);
         _lastKnownSelection = [];

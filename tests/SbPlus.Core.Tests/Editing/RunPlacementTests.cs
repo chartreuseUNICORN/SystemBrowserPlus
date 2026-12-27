@@ -98,9 +98,25 @@ public class RunPlacementTests
     [Fact]
     public void DistanceAt_FollowsTheKindOfDrop()
     {
-        Assert.Equal(6.0, RunPlacement.DistanceAt(Run, new DropPoint.Fraction(0.5)), 9);
-        Assert.Equal(0.0, RunPlacement.DistanceAt(Run, new DropPoint.AfterNode(0)), 9);
-        Assert.Equal(3.2, RunPlacement.DistanceAt(Run, new DropPoint.AfterNode(2)), 9);
-        Assert.Equal(7.6, RunPlacement.DistanceAt(Run, new DropPoint.MiddleOfNode(3)), 9);
+        const int last = 4;
+        Assert.Equal(6.0, RunPlacement.DistanceAt(Run, new DropPoint.Fraction(0.5), last), 9);
+        Assert.Equal(7.6, RunPlacement.DistanceAt(Run, new DropPoint.MiddleOfNode(3), last), 9);
+        // From the start of the run to the middle of the first pipe, and from the last pipe to the end.
+        Assert.Equal(0.75, RunPlacement.DistanceAt(Run, new DropPoint.BetweenNodes(0, 0.5), last), 9);
+        Assert.Equal(9.8, RunPlacement.DistanceAt(Run, new DropPoint.BetweenNodes(3, 0.5), last), 9);
+    }
+
+    /// <summary>Moving along the drawing moves along the pipe: no jumps at an element, none skipped.</summary>
+    [Fact]
+    public void DistanceAt_CoversTheWholeRun_WithoutGaps()
+    {
+        var end = 0.0;
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(end, RunPlacement.DistanceAt(Run, new DropPoint.BetweenNodes(i, 0), 4), 9);
+            end = RunPlacement.DistanceAt(Run, new DropPoint.BetweenNodes(i, 1), 4);
+        }
+
+        Assert.Equal(12.0, end, 9);
     }
 }

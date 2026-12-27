@@ -1,4 +1,5 @@
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
 using SbPlus.Core.Editing;
 using SbPlus.Revit.Extraction;
@@ -12,12 +13,17 @@ public sealed record RunStop(long ElementId, int? TapConnectorId);
 /// <summary>A <see cref="RunPiece"/> with its place in the model. Offsets run from Start to End.</summary>
 public sealed record MeasuredPiece(RunPiece Piece, ElementId ElementId, XYZ Start, XYZ End);
 
-/// <summary>Measures a schematic run in the model by walking the connectors that join its elements.</summary>
-internal static class RunMeasurer
+/// <summary>Measures a schematic run of pipe or duct in the model by walking the connectors that join its
+/// elements. <paramref name="domain"/> keeps to one kind where equipment has both.</summary>
+internal sealed class RunMeasurer(Domain domain)
 {
     /// <summary>Null when the elements are gone or no longer connected in this order, which means the
     /// schematic is out of date.</summary>
-    public static List<MeasuredPiece>? Measure(Document doc, IReadOnlyList<RunStop> stops)
+    public static List<MeasuredPiece>? Measure(
+        Document doc, IReadOnlyList<RunStop> stops, Domain domain = Domain.DomainPiping) =>
+        new RunMeasurer(domain).Measure(doc, stops);
+
+    private List<MeasuredPiece>? Measure(Document doc, IReadOnlyList<RunStop> stops)
     {
         var elements = stops.Select(s => doc.GetElement(new ElementId(s.ElementId))).ToList();
         if (elements.Any(e => e is null)) return null;
@@ -58,7 +64,7 @@ internal static class RunMeasurer
                 {
                     AddEndToTap(pieces, i, element, only, reverse: entry is null);
                 }
-                else if (Ends(element).FirstOrDefault(c => c.Id != only.Id) is { } far)
+                else if (Ends(element, domain).FirstOrDefault(c => c.Id != only.Id) is { } far)
                 {
                     // A run that ends on a plain pipe, such as a dead-end stub, includes that pipe.
                     if (entry is null) Add(pieces, i, element, far.Origin, only.Origin);
@@ -72,7 +78,7 @@ internal static class RunMeasurer
         return pieces;
     }
 
-    public static IEnumerable<Connector> PipingConnectors(Element element)
+    public static IEnumerable<Connector> Connectors(Element element, Domain domain)
     {
         var connectors = element switch
         {
@@ -81,23 +87,23 @@ internal static class RunMeasurer
             _ => null,
         };
         return ConnectorIterator.Iterate(connectors)
-            .Where(c => c.Domain == Domain.DomainPiping && c.ConnectorType != ConnectorType.Logical);
+            .Where(c => c.Domain == domain && c.ConnectorType != ConnectorType.Logical);
     }
 
-    public static IEnumerable<Connector> Ends(Element element) =>
-        PipingConnectors(element).Where(c => c.ConnectorType == ConnectorType.End);
+    public static IEnumerable<Connector> Ends(Element element, Domain domain) =>
+        Connectors(element, domain).Where(c => c.ConnectorType == ConnectorType.End);
 
     /// <summary>The physical connectors joined to this one on other elements.</summary>
     public static List<Connector> Neighbours(Connector connector) =>
         ConnectorIterator.Iterate(connector.AllRefs)
             .Where(r => r.ConnectorType != ConnectorType.Logical
-                && r.Domain == Domain.DomainPiping
+                && r.Domain == connector.Domain
                 && r.Owner.Id != connector.Owner.Id)
             .ToList();
 
-    private static (Connector? Exit, Connector? NextEntry) Joint(Element element, Element next, Connector? entry)
+    private (Connector? Exit, Connector? NextEntry) Joint(Element element, Element next, Connector? entry)
     {
-        foreach (var connector in PipingConnectors(element))
+        foreach (var connector in Connectors(element, domain))
         {
             if (!connector.IsConnected || connector.Id == entry?.Id) continue;
             var match = Neighbours(connector).FirstOrDefault(r => r.Owner.Id == next.Id);
@@ -107,20 +113,20 @@ internal static class RunMeasurer
         return (null, null);
     }
 
-    private static bool HasTaps(Element element) => Taps(element).Any();
+    private bool HasTaps(Element element) => Taps(element).Any();
 
-    private static IEnumerable<Connector> Taps(Element element) =>
-        PipingConnectors(element).Where(c => c.ConnectorType != ConnectorType.End && c.IsConnected);
+    private IEnumerable<Connector> Taps(Element element) =>
+        Connectors(element, domain).Where(c => c.ConnectorType != ConnectorType.End && c.IsConnected);
 
-    private static Connector? Tap(Element element, int? connectorId) =>
-        PipingConnectors(element).FirstOrDefault(c => c.Id == connectorId);
+    private Connector? Tap(Element element, int? connectorId) =>
+        Connectors(element, domain).FirstOrDefault(c => c.Id == connectorId);
 
     /// <summary>
     /// On a tapped pipe, the stretch from an end to the nearest tap. The schematic hangs both ends of
     /// the pipe on its first tap when it closes a loop, so the tap is found here and not taken from it.
     /// Leaving through a tap covers no pipe.
     /// </summary>
-    private static void AddEndToTap(
+    private void AddEndToTap(
         List<MeasuredPiece> pieces, int nodeIndex, Element element, Connector end, bool reverse = false)
     {
         if (end.ConnectorType != ConnectorType.End) return;
@@ -135,9 +141,10 @@ internal static class RunMeasurer
 
     private static void Add(List<MeasuredPiece> pieces, int nodeIndex, Element element, XYZ start, XYZ end)
     {
-        // A tap's connector sits on the pipe wall, and a pipe can only be split on its centreline.
+        // A tap's connector sits on the pipe wall, and a pipe or duct can only be split on its centreline.
         (start, end) = (OnAxis(element, start), OnAxis(element, end));
-        var canSplit = element is Pipe { IsPlaceholder: false, Location: LocationCurve { Curve: Line } };
+        var canSplit = element is Pipe { IsPlaceholder: false } or Duct { IsPlaceholder: false }
+            && element.Location is LocationCurve { Curve: Line };
         pieces.Add(new MeasuredPiece(
             new RunPiece(nodeIndex, start.DistanceTo(end), canSplit), element.Id, start, end));
     }
