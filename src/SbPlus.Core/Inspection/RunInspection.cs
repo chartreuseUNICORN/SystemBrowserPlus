@@ -88,7 +88,7 @@ public static class RunInspection
     }
 
     private static double DistanceAt(RunReading run, DropPoint at) =>
-        RunPlacement.DistanceAt(run.Stretches.Select(s => s.Piece).ToList(), at);
+        RunPlacement.DistanceAt(run.Stretches.Select(s => s.Piece).ToList(), at, run.LastNode);
 
     private static string Summary(RunStretch? stretch)
     {

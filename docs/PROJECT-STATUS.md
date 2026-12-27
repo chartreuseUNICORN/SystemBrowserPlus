@@ -368,6 +368,22 @@ on a pipe and one Undo takes it back; critical path and Inspect show values; Sav
 settings survive a restart; the dark theme and the selection colour follow Revit. In 2026 also compare the wire size of
 a circuit with its Wire Size property, and check a circuit without one. Done when: each bullet observed in both years.
 
+### 30. Inspect on lines: live check (human, ~10 min)
+Inspect shows the flow behind a line for piping, duct and electrical (`RunInspector`, `CircuitInspector`). Pipe and duct
+lines use the same position mapping as Insert. Compiled for all three years; the Revit reads have not been run. In
+Inspect mode:
+
+- Move along a pipe line and a duct line: the type, flow, size and velocity match the Revit properties of the element at
+  that share of the run, and a change of size or flow along the run is listed.
+- On a tapped duct or pipe, check a line between two taps. Its flow must be the main's flow less the branches in
+  between (plus, on a return). This is worked out from the connectors (`TappedFlow`), not read from one parameter.
+- The tee at a tap shows the same flow as the line on its larger side, and the branch flow.
+- Repeat with Compact layout on and off, and on a line that stands for parallel runs.
+- On an electrical line: current, load and voltage match the circuit's properties. Where several circuits share a line,
+  and on grouped loads, all of them are listed. Repeat on a data or fire alarm panel.
+
+Done when: each bullet observed.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/
