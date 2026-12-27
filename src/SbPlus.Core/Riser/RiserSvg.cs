@@ -11,7 +11,7 @@ namespace SbPlus.Core.Riser;
 /// <summary>SVG for floor lines, crossings and pipe sizes, in the coordinates of <c>SvgGraphWriter</c>.</summary>
 public static class RiserSvg
 {
-    public const string FloorColor = "#B4BCC4";
+    public const string FloorColor = "#8A929A";
     public const string TextColor = "#404850";
 
     /// <summary>

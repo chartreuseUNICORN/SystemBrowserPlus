@@ -473,7 +473,16 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         graphCanvas.RenderTransform = System.Windows.Media.Transform.Identity;
         graphCanvas.UpdateLayout();
 
-        var contentBounds = VisualTreeHelper.GetDescendantBounds(graphCanvas);
+        // Not the bounds of the canvas: the viewer keeps an invisible rectangle on it, as large as the pane
+        // at some earlier zoom, which would add an empty margin that changes from one capture to the next.
+        var contentBounds = Rect.Empty;
+        foreach (UIElement child in graphCanvas.Children)
+        {
+            if (child is System.Windows.Shapes.Rectangle { Fill: null or SolidColorBrush { Color.A: 0 } }) continue;
+            var bounds = VisualTreeHelper.GetDescendantBounds(child);
+            if (!bounds.IsEmpty) contentBounds.Union(child.TransformToAncestor(graphCanvas).TransformBounds(bounds));
+        }
+
         if (contentBounds.IsEmpty || contentBounds.Width < 1 || contentBounds.Height < 1)
         {
             graphCanvas.RenderTransform = savedTransform;
