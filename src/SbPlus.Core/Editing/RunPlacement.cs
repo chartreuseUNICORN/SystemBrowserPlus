@@ -6,17 +6,24 @@ namespace SbPlus.Core.Editing;
 /// length but cannot take a component. <see cref="NodeIndex"/> is the entry of
 /// <see cref="ConductorRun.NodeIds"/> the piece belongs to. A tapped pipe contributes one piece per stretch between taps.
 /// </summary>
-public sealed record RunPiece(int NodeIndex, double Length, bool CanSplit);
+public sealed record RunPiece(int NodeIndex, double Length, bool CanSplit)
+{
+    /// <summary>Length at the start and end that a branch tapped into the side already takes up.</summary>
+    public double TakenAtStart { get; init; }
+
+    /// <inheritdoc cref="TakenAtStart"/>
+    public double TakenAtEnd { get; init; }
+}
 
 public enum PlacementOutcome
 {
     /// <summary>The component fits; see <see cref="Placement.PieceIndex"/> and offset.</summary>
     Placed,
 
-    /// <summary>The run has nothing that can be split.</summary>
-    NoStraightPiece,
+    /// <summary>The spot is on a fitting or something else that cannot be split.</summary>
+    NotStraight,
 
-    /// <summary>There are straight pieces, but none is long enough.</summary>
+    /// <summary>The straight piece at the spot is not long enough.</summary>
     TooShort,
 }
 
@@ -36,8 +43,8 @@ public sealed record Placement
     /// <summary>Shortest straight piece that would accept the component.</summary>
     public required double RequiredLength { get; init; }
 
-    /// <summary>Longest straight piece the run offers, or 0 when it has none.</summary>
-    public double LongestAvailable { get; init; }
+    /// <summary>Free length of the straight piece at the spot, or 0 when there is none.</summary>
+    public double AvailableLength { get; init; }
 }
 
 /// <summary>Turns a point on a schematic run into a place on a real pipe.</summary>
@@ -74,10 +81,10 @@ public static class RunPlacement
         + pieces.Where(p => p.NodeIndex == node).Sum(p => p.Length) / 2;
 
     /// <summary>
-    /// Finds the closest spot to <paramref name="distance"/> where a component of
-    /// <paramref name="componentLength"/> fits on one straight piece with at least
-    /// <paramref name="endClearance"/> of pipe left on both sides. Equal distances favour the
-    /// earlier piece.
+    /// Places a component of <paramref name="componentLength"/> on the straight piece at
+    /// <paramref name="distance"/>, moved along that piece just enough to leave
+    /// <paramref name="endClearance"/> on both sides. It never goes to another piece: when this one
+    /// has no room, the caller should say so. A spot where two pieces meet belongs to both.
     /// </summary>
     public static Placement Locate(
         IReadOnlyList<RunPiece> pieces,
@@ -90,56 +97,46 @@ public static class RunPlacement
 
         var margin = componentLength / 2 + endClearance;
         var required = 2 * margin;
-        var longest = 0.0;
+        var available = 0.0;
         var hasStraight = false;
-        var bestIndex = -1;
-        var bestOffset = 0.0;
-        var bestShift = double.PositiveInfinity;
+        Placement? best = null;
         var start = 0.0;
 
         for (var i = 0; i < pieces.Count; i++)
         {
             var piece = pieces[i];
-            if (piece.CanSplit && piece.Length > Tolerance)
+            var length = piece.Length;
+            var free = Math.Max(0, length - piece.TakenAtStart - piece.TakenAtEnd);
+            var isHere = distance >= start - Tolerance && distance <= start + length + Tolerance;
+            if (isHere && piece.CanSplit && length > Tolerance)
             {
                 hasStraight = true;
-                longest = Math.Max(longest, piece.Length);
-
-                if (piece.Length + Tolerance >= required)
+                available = Math.Max(available, free);
+                if (free + Tolerance >= required)
                 {
                     // Max guards the exact-fit case, where rounding can put the bounds out of order.
-                    var offset = Math.Clamp(distance - start, margin, Math.Max(margin, piece.Length - margin));
+                    var first = piece.TakenAtStart + margin;
+                    var offset = Math.Clamp(distance - start, first, Math.Max(first, length - piece.TakenAtEnd - margin));
                     var shift = start + offset - distance;
-                    if (Math.Abs(shift) + Tolerance < Math.Abs(bestShift))
+                    if (best is null || Math.Abs(shift) + Tolerance < Math.Abs(best.Shift))
                     {
-                        bestIndex = i;
-                        bestOffset = offset;
-                        bestShift = shift;
+                        best = new Placement
+                        {
+                            Outcome = PlacementOutcome.Placed, PieceIndex = i, OffsetInPiece = offset, Shift = shift,
+                            RequiredLength = required, AvailableLength = free,
+                        };
                     }
                 }
             }
 
-            start += piece.Length;
+            start += length;
         }
 
-        if (bestIndex < 0)
+        return best ?? new Placement
         {
-            return new Placement
-            {
-                Outcome = hasStraight ? PlacementOutcome.TooShort : PlacementOutcome.NoStraightPiece,
-                RequiredLength = required,
-                LongestAvailable = longest,
-            };
-        }
-
-        return new Placement
-        {
-            Outcome = PlacementOutcome.Placed,
-            PieceIndex = bestIndex,
-            OffsetInPiece = bestOffset,
-            Shift = bestShift,
+            Outcome = hasStraight ? PlacementOutcome.TooShort : PlacementOutcome.NotStraight,
             RequiredLength = required,
-            LongestAvailable = longest,
+            AvailableLength = available,
         };
     }
 }

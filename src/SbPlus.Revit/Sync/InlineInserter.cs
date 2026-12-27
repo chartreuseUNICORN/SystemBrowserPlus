@@ -25,7 +25,8 @@ public sealed record InsertResult(bool Inserted, string Message, bool IsStale = 
 /// <summary>
 /// Inserts an inline component into the pipe or duct run behind a schematic edge: split it, place and
 /// align the family, match its size, trim and connect both sides. Everything happens in one
-/// transaction group, so it is a single undo step, and any failure rolls all of it back.
+/// transaction group, so it is a single undo step, and any failure rolls all of it back. Nothing else
+/// may change: without room at the spot, or when Revit adjusts a neighbour, nothing is inserted.
 /// </summary>
 /// <remarks>Everything is told apart by connector domain and shape, never by family or system.</remarks>
 public static class InlineInserter
@@ -92,17 +93,18 @@ public static class InlineInserter
         Placement placement;
         string typeName;
         ElementId? systemId;
+        NetworkSnapshot before;
 
         using (var tx = Begin(doc, "Insert inline component"))
         {
             var corePieces = pieces.Select(p => p.Piece).ToList();
             var distance = RunPlacement.DistanceAt(corePieces, request.At, request.Run.Count - 1);
 
-            // Length and size are only known once the family is placed, so place it, measure, then
-            // decide where it fits. A first guess that ignores length picks the line to size against.
+            // Length and size are only known once the family is placed, so place it, measure, then see
+            // whether it fits. A first guess that ignores length picks the line to size against.
             var guess = RunPlacement.Locate(corePieces, distance, 0, EndClearance);
             if (guess.Outcome != PlacementOutcome.Placed)
-                throw Refuse(doc, guess);
+                throw Refuse(doc, symbol, guess);
 
             var nearest = (MEPCurve)doc.GetElement(pieces[guess.PieceIndex].ElementId);
             var instance = Place(doc, symbol, nearest, pieces[guess.PieceIndex].Start);
@@ -110,7 +112,7 @@ public static class InlineInserter
 
             placement = RunPlacement.Locate(corePieces, distance, length, EndClearance);
             if (placement.Outcome != PlacementOutcome.Placed)
-                throw Refuse(doc, placement);
+                throw Refuse(doc, symbol, placement);
 
             var piece = pieces[placement.PieceIndex];
             var line = (MEPCurve)doc.GetElement(piece.ElementId);
@@ -118,6 +120,7 @@ public static class InlineInserter
             if (placement.PieceIndex != guess.PieceIndex)
                 FitToLine(doc, instance, line);
 
+            before = new NetworkSnapshot(line, DomainOf(line));
             systemId = line.MEPSystem?.Id;
             var along = (piece.End - piece.Start).Normalize();
             var center = piece.Start + along * placement.OffsetInPiece;
@@ -145,9 +148,14 @@ public static class InlineInserter
 
         EnsureSystem(doc, DomainOf(request.Discipline), systemId, instanceId, halves);
 
+        // Checked last, because Revit can still adjust connected elements while it commits.
+        if (before.FirstChange(doc, halves) is { } changed)
+            throw new InsertRefusedException(
+                $"Not inserted: Revit would have changed something connected to it ({Describe(doc, changed)}). The model is unchanged.");
+
         var message = $"Inserted {typeName}.";
         if (Math.Abs(placement.Shift) > EndClearance)
-            message += $" Moved {Length(doc, Math.Abs(placement.Shift))} along the run to fit.";
+            message += $" It sits {Length(doc, Math.Abs(placement.Shift))} from where you dropped it, to clear the end.";
         return (instanceId, message);
     }
 
@@ -429,10 +437,13 @@ public static class InlineInserter
             throw new InsertRefusedException($"That {Noun(line)} is checked out by {owner}.");
     }
 
-    private static InsertRefusedException Refuse(Document doc, Placement placement) => new(
-        placement.Outcome == PlacementOutcome.NoStraightPiece
-            ? "This run has nothing straight to insert into."
-            : $"Nothing straight in this run is long enough: it needs {Length(doc, placement.RequiredLength)}, and the longest is {Length(doc, placement.LongestAvailable)}.");
+    private static InsertRefusedException Refuse(Document doc, FamilySymbol symbol, Placement placement) => new(
+        placement.Outcome == PlacementOutcome.NotStraight
+            ? "Not inserted: that spot is on a fitting or a flexible part. Drop it on a straight stretch."
+            : $"Not inserted: {symbol.FamilyName} doesn't fit there. It needs at least {Length(doc, placement.RequiredLength)} of straight length, and that stretch has {Length(doc, placement.AvailableLength)}.");
+
+    private static string Describe(Document doc, ElementId id) =>
+        doc.GetElement(id) is { } element ? $"{element.Category?.Name ?? element.Name}, id {id.Value}" : $"id {id.Value}";
 
     private static string Length(Document doc, double feet) =>
         UnitFormatUtils.Format(

@@ -300,7 +300,9 @@ Seen in Revit 2025 on 2026-12-27: a control valve dropped on CHWS 1 was trimmed 
 in its system. It moved 9 in., because the drop fell on a pipe too short for it. A split leaves the new half without a
 `MEPSystem`; `InlineInserter.EnsureSystem` repairs that or rolls back, and the debug log (`Insert`) says what it did.
 Task: drop on the long riser of CHWS 1 and check that it lands at the same share of that run; one-step undo;
-a vertical pipe, the tapped pipe (HWS 4, 1340810), a parallel run and a run that is too short; then a damper on a round
+a vertical pipe, the tapped pipe (HWS 4, 1340810) and a parallel run; a pipe that is too short and an elbow, where
+nothing may be added and the status line says why (`RunPlacement.Locate` never goes to another pipe); that no neighbour
+moves (`NetworkSnapshot` compares the network before and after, and rolls back on any change); then a damper on a round
 and on a rectangular duct, level and vertical. TechDemo has no duct accessories loaded, so load one first.
 Done when: each case behaves as the design says.
 
