@@ -283,6 +283,6 @@ public sealed class ElectricalExtractor : ISystemExtractor
             }
         }
 
-        return meta;
+        return ComponentMetadata.AddTo(meta, element);
     }
 }

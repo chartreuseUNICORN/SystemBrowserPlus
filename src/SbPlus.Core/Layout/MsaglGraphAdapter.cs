@@ -68,7 +68,9 @@ public static class MsaglGraphAdapter
 
         foreach (var node in systemGraph.Nodes)
         {
-            var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, ds, node.Role);
+            // With symbols on, a component looks the same in every discipline; roles exist on piping only.
+            var config = EffectiveConfigResolver.Resolve(
+                node.Kind, node.Category, ds, ds.UseComponentSymbols ? NodeRole.None : node.Role);
             var msaglNode = graph.AddNode(node.Id);
             msaglNode.LabelText = LabelResolver.Resolve(node, config.Label);
             if (effective == LayoutDirection.Riser)
@@ -197,7 +199,7 @@ public static class MsaglGraphAdapter
         }
     }
 
-    private static Color ToMsaglColor(SymbolColor c) => new(c.A, c.R, c.G, c.B);
+    internal static Color ToMsaglColor(SymbolColor c) => new(c.A, c.R, c.G, c.B);
 
     private static Shape MapShape(SymbolShape shape) => shape switch
     {

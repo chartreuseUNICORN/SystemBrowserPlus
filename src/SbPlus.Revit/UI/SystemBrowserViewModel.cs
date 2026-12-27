@@ -282,11 +282,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     public event Action<Graph?>? MsaglGraphUpdated;
     [ObservableProperty] private string _statusMessage = "Select Refresh to load systems";
-    [ObservableProperty] private HashSet<string>? _highlightedNodeIds;
-    /// <summary>Edges whose folded <see cref="InlineComponent"/>s contain a model-selected element.
-    /// Keys are the display graph's own (SourceId, TargetId); consumers match undirected because
-    /// the MSAGL adapter may re-orient an edge relative to its <see cref="SysEdge"/>.</summary>
-    [ObservableProperty] private HashSet<(string Source, string Target)>? _highlightedEdgeKeys;
+    /// <summary>What the drawing marks for the elements selected in Revit; null for nothing.</summary>
+    [ObservableProperty] private SelectionMarks? _markedSelection;
     internal static readonly Microsoft.Msagl.Drawing.Color DefaultSelectionColor = new(0, 59, 189);
     /// <summary>Revit's own selection colour, used for selected components and lines.</summary>
     [ObservableProperty] private Microsoft.Msagl.Drawing.Color _selectionColor = DefaultSelectionColor;
@@ -703,10 +700,13 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         try
         {
-            if (dlg.FileName.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
-                SaveAsSvg(dlg.FileName);
-            else
-                SaveAsPng(dlg.FileName);
+            WithoutSelection(() =>
+            {
+                if (dlg.FileName.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+                    SaveAsSvg(dlg.FileName);
+                else
+                    SaveAsPng(dlg.FileName);
+            });
 
             StatusMessage = $"Saved to {Path.GetFileName(dlg.FileName)}";
         }
@@ -767,12 +767,28 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         File.WriteAllBytes(path, bytes);
     }
 
+    /// <summary>Takes a picture with the selection marks off: they are for the screen only.</summary>
+    private void WithoutSelection(Action capture)
+    {
+        var marks = MarkedSelection;
+        MarkedSelection = null;
+        try
+        {
+            capture();
+        }
+        finally
+        {
+            MarkedSelection = marks;
+        }
+    }
+
     [RelayCommand]
     private async Task CaptureToSheetAsync()
     {
         if (MsaglGraph is null) return;
 
-        var bytes = CaptureGraphFunc?.Invoke(4);
+        byte[]? bytes = null;
+        WithoutSelection(() => bytes = CaptureGraphFunc?.Invoke(4));
         if (bytes is null)
         {
             StatusMessage = "No graph to capture.";
@@ -1326,32 +1342,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
             _lastKnownSelection = currentSelection;
 
-            if (currentSelection.Count == 0)
-            {
-                HighlightedNodeIds = null;
-                HighlightedEdgeKeys = null;
-                return;
-            }
-
-            var graphIds = _elementIdMap.GetGraphIds(currentSelection).ToHashSet();
-            HighlightedNodeIds = graphIds.Count > 0 ? graphIds : null;
-
-            // A selected element that was folded into a compact edge has no node to mark, so the
-            // containing edge is highlighted instead.
-            var edgeKeys = new HashSet<(string Source, string Target)>();
-            if (_currentGraph is not null)
-            {
-                foreach (var edge in _currentGraph.Edges)
-                {
-                    // Clicking a circuit's line selects the circuit, which has no node either.
-                    var isSelectedCircuit = edge.Metadata.TryGetValue(OneLineView.CircuitIdKey, out var circuit)
-                        && circuit is long circuitId && currentSelection.Contains(circuitId);
-                    if (isSelectedCircuit || edge.InlineComponents.Any(ic => graphIds.Contains(ic.Id)))
-                        edgeKeys.Add((edge.SourceId, edge.TargetId));
-                }
-            }
-
-            HighlightedEdgeKeys = edgeKeys.Count > 0 ? edgeKeys : null;
+            MarkedSelection = _currentGraph is null ? null : SelectionMarks.Find(_currentGraph, currentSelection);
         }
         catch
         {
@@ -1615,8 +1606,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _elementIdMap = ElementIdMap.Build(_currentGraph);
         ResetInspect();
         _lastKnownSelection = [];
-        HighlightedNodeIds = null;
-        HighlightedEdgeKeys = null;
+        MarkedSelection = null;
         var drawing = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, ds);
         SymbolComposer.Attach(drawing, _currentGraph, ds, _settingsStore?.Symbols);
         MsaglGraph = drawing;
@@ -1642,8 +1632,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         ResetInspect();
         _displayedIds = [];
         _lastKnownSelection = [];
-        HighlightedNodeIds = null;
-        HighlightedEdgeKeys = null;
+        MarkedSelection = null;
         MsaglGraph = null;
         MsaglGraphUpdated?.Invoke(null);
         StatusMessage = status;
@@ -1773,8 +1762,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         ShowCriticalPath = false;
         MsaglGraph = null;
         MsaglGraphUpdated?.Invoke(null);
-        HighlightedNodeIds = null;
-        HighlightedEdgeKeys = null;
+        MarkedSelection = null;
         _selectionDebounceTimer?.Stop();
         _extractRerunRequested = false;
         _loadRerunRequested = false;

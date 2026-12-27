@@ -11,6 +11,7 @@ using SbPlus.Core.Editing;
 using SbPlus.Core.Inspection;
 using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Riser;
+using SbPlus.Core.Selection;
 using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
 using SbPlus.Revit.UI.Controls;
@@ -19,8 +20,6 @@ namespace SbPlus.Revit.UI;
 
 public partial class SystemBrowserPane : IDockablePaneProvider
 {
-    private const double HighlightEdgeWidth = 3;
-
     private GraphViewer? _viewer;
     private SystemBrowserViewModel? _viewModel;
     private bool _initialLoadDone;
@@ -63,15 +62,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
 
         viewModel.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(SystemBrowserViewModel.HighlightedNodeIds))
-                UpdateNodeHighlighting(viewModel.HighlightedNodeIds);
-            else if (e.PropertyName == nameof(SystemBrowserViewModel.HighlightedEdgeKeys))
-                UpdateEdgeHighlighting(viewModel.HighlightedEdgeKeys);
-            else if (e.PropertyName == nameof(SystemBrowserViewModel.SelectionColor))
-            {
-                UpdateNodeHighlighting(viewModel.HighlightedNodeIds);
-                UpdateEdgeHighlighting(viewModel.HighlightedEdgeKeys);
-            }
+            if (e.PropertyName is nameof(SystemBrowserViewModel.MarkedSelection) or nameof(SystemBrowserViewModel.SelectionColor))
+                ShowSelection(viewModel.MarkedSelection);
             else if (e.PropertyName == nameof(SystemBrowserViewModel.IsInspectMode))
                 OnInspectModeChanged(viewModel.IsInspectMode);
             else if (e.PropertyName == nameof(SystemBrowserViewModel.CurrentInspectData))
@@ -329,15 +321,13 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     private void Redraw(Graph graph)
     {
         // Highlight colours sit on the graph itself; left on, they would be taken for its own.
-        UpdateNodeHighlighting(null);
-        UpdateEdgeHighlighting(null);
+        ShowSelection(null);
 
         var transform = _viewer!.Transform;
         OnMsaglGraphUpdated(graph);
         _viewer!.Transform = transform;
 
-        UpdateNodeHighlighting(_viewModel?.HighlightedNodeIds);
-        UpdateEdgeHighlighting(_viewModel?.HighlightedEdgeKeys);
+        ShowSelection(_viewModel?.MarkedSelection);
     }
 
     private Canvas? GraphCanvas() => GraphPanel.Children.OfType<Canvas>().FirstOrDefault();
@@ -385,31 +375,28 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         InspectOverlay.Visibility = System.Windows.Visibility.Visible;
     }
 
-    private void UpdateNodeHighlighting(HashSet<string>? highlightedIds)
-    {
-        _selectionOverlay?.Show(highlightedIds, SelectionColor);
-    }
-
     private Microsoft.Msagl.Drawing.Color SelectionColor =>
         _viewModel?.SelectionColor ?? SystemBrowserViewModel.DefaultSelectionColor;
 
-    private void UpdateEdgeHighlighting(HashSet<(string Source, string Target)>? keys)
+    /// <summary>The one selection effect of all disciplines: a border around components, colour on lines.</summary>
+    private void ShowSelection(SelectionMarks? marks)
     {
+        _selectionOverlay?.Show(marks, SelectionColor);
         if (_viewer?.Graph is null) return;
 
         foreach (var edge in _viewer.Graph.Edges)
         {
-            // Keys come from the SysEdge; the MSAGL adapter may re-orient it, so match undirected.
-            var highlighted = keys is not null
-                && (keys.Contains((edge.Source, edge.Target)) || keys.Contains((edge.Target, edge.Source)));
+            var hasOwn = false;
+            (Microsoft.Msagl.Drawing.Color Color, double LineWidth) style = default;
+            if (_defaultEdgeStyles is not null)
+                hasOwn = _defaultEdgeStyles.TryGetValue((edge.Source, edge.Target), out style);
 
-            if (highlighted)
+            if (marks?.HasLine(edge.Source, edge.Target) == true)
             {
                 edge.Attr.Color = SelectionColor;
-                edge.Attr.LineWidth = HighlightEdgeWidth;
+                edge.Attr.LineWidth = Math.Max(SelectionOverlay.LineWidth, style.LineWidth);
             }
-            else if (_defaultEdgeStyles is not null
-                     && _defaultEdgeStyles.TryGetValue((edge.Source, edge.Target), out var style))
+            else if (hasOwn)
             {
                 edge.Attr.Color = style.Color;
                 edge.Attr.LineWidth = style.LineWidth;
@@ -444,20 +431,6 @@ public partial class SystemBrowserPane : IDockablePaneProvider
 
         if (GraphCanvas() is not { } graphCanvas) return null;
 
-        // The selection border is for the screen, not for saved pictures and sheets.
-        graphCanvas.Children.Remove(_selectionOverlay);
-        try
-        {
-            return CaptureCanvasAsPng(graphCanvas, scale);
-        }
-        finally
-        {
-            if (_selectionOverlay is not null) graphCanvas.Children.Add(_selectionOverlay);
-        }
-    }
-
-    private static byte[]? CaptureCanvasAsPng(Canvas graphCanvas, int scale)
-    {
         var savedTransform = graphCanvas.RenderTransform;
         graphCanvas.RenderTransform = System.Windows.Media.Transform.Identity;
         graphCanvas.UpdateLayout();
