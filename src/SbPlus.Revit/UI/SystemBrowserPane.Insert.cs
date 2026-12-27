@@ -84,7 +84,7 @@ public partial class SystemBrowserPane
             candidates = _viewModel.ResolveDropOnEdge(spot.Edge!.Edge.Source, spot.Edge.Edge.Target, spot.Edge.Fraction);
 
         if (candidates.Count == 0)
-            _viewModel.StatusMessage = "There is no modeled pipe behind that line.";
+            _viewModel.StatusMessage = "There is no modeled pipe or duct behind that line.";
         else if (candidates.Count == 1)
             _ = _viewModel.InsertAsync(type, candidates[0]);
         else
