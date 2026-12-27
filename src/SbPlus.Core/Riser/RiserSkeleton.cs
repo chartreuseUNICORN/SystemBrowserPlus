@@ -1,3 +1,4 @@
+using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 
 namespace SbPlus.Core.Riser;
@@ -73,6 +74,15 @@ internal sealed class RiserSkeleton
 
     public SysNode Node(string id) => _nodes[id];
     public bool IsPump(string id) => _nodes[id].Role == NodeRole.Pump;
+
+    /// <summary>Whether two lines run straight through a tee, as far as the model says.</summary>
+    public bool IsRun(string at, SysEdge a, SysEdge b) =>
+        JunctionRun.Joins(_nodes[at], a, _nodes[Far(a, at)], b, _nodes[Far(b, at)]);
+
+    /// <summary>The same for the two lines that arrive at and leave a tee.</summary>
+    public bool IsRun(string at, Conductor a, Conductor b) => IsRun(at, EdgeAt(a, at), EdgeAt(b, at));
+
+    private static SysEdge EdgeAt(Conductor c, string id) => c.A == id ? c.Edges[0] : c.Edges[^1];
 
     /// <summary>Equipment ends a line; everything else lets the water through.</summary>
     public bool IsEquipment(string id) =>

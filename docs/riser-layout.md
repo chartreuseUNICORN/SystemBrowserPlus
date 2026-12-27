@@ -17,7 +17,15 @@ Code: `src/SbPlus.Core/Riser/`. Tests: `tests/SbPlus.Core.Tests/Riser/`.
 **Headers are drawn as installed**
 - Branches leave a header in the order they are connected, and pipe enters and leaves it at the end it does in the
   model. So direct return and reverse return look different, and reverse return on a riser shows as a third pipe.
-- A header is drawn as an even split only when its branch lengths match within 10 % (`RiserEqualLengthPercent`).
+- Where the model does not say which way a tee runs, a header is drawn as an even split only when its branch lengths
+  match within 10 % (`RiserEqualLengthPercent`).
+
+**Tees keep their shape, elbows do not matter**
+- At every tee the straight run is drawn straight and the branch leaves square to it, as in the model. So a header
+  runs in line up to its end cap, and a bullhead tee is entered from the side. Position and distance are not kept.
+- The run is the pair of opposite connectors (`JunctionRun`), or for a tap everything but the tap's own connector.
+  Connector numbers, Revit's primary and secondary flags, and flow do not tell.
+- Units on one floor are stacked in the order the riser reaches them from below.
 
 **Which turns are kept**
 - Kept: risers between floors, and vertical pipe at equipment longer than 3 ft (`RiserMinDrop`).
@@ -35,6 +43,7 @@ Code: `src/SbPlus.Core/Riser/`. Tests: `tests/SbPlus.Core.Tests/Riser/`.
 2. `RiserSkeleton` drops dead ends, joins edges into conductors, splits them into supply and return nets, and finds
    the circuits and the equipment that links them.
 3. `RiserLayout` gives every load a row, places each circuit from left to right and routes its headers and risers.
+   `TeeShape` then leads a line round to the free side of any tee whose run is not straight yet.
 4. `RiserEngine` writes the result as MSAGL geometry and adds floor lines, crossings and sizes to `RiserDiagram`,
    which travels as the drawing graph's `UserData`. `RiserOverlay` (pane) and `RiserSvg` (export) draw those.
 
@@ -49,6 +58,8 @@ levels all loads share one unnamed floor; without lengths no header counts as eq
 
 ## Limits
 
+- A tee keeps its default shape when the model gives no connector directions, or when there is no room beside it. The
+  second is rare: 2 % of tees in random systems where a third of the tees are connected at random, none otherwise.
 - A dragged component goes back to its place, because position has a meaning here.
 - Systems that are neither classified as hydronic supply or return, nor named "supply" or "return", count as supply.
 - Pipework in linked models is not read.

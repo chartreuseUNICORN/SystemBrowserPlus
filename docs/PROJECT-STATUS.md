@@ -271,7 +271,8 @@ the picture's quality and background); a `{Mark}` text slot follows a change of 
 
 ### 23. Riser layout live checklist (human, ~15 min)
 Built, compiled and unit-tested without Revit; not yet seen in the pane. On CHWS 1 + CHWR 4: plant bottom left, floors
-named and in order, supply riser left of return, headers in the order they are piped, equipment labels with flow in
+named and in order, supply riser left of return, headers in the order they are piped, each tee's straight run
+drawn straight with its end cap in line and the branch square to it, equipment labels with flow in
 project units, sizes on supply lines, breaks where lines cross. Then: selecting a pipe in Revit highlights its line and
 the crossing pieces on it; dragging a component puts it back; critical path still colours runs; PNG, SVG and To Sheet
 include floor lines and sizes; settings "Riser layout", drop height and equal length apply and persist, and switching
