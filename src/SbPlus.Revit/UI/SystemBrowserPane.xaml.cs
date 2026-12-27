@@ -8,6 +8,7 @@ using Autodesk.Revit.UI;
 using Microsoft.Msagl.Drawing;
 using Microsoft.Msagl.WpfGraphControl;
 using SbPlus.Core.Inspection;
+using SbPlus.Core.Layout;
 using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Riser;
 using SbPlus.Core.Selection;
@@ -24,6 +25,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     private bool _initialLoadDone;
     private readonly Dictionary<string, SymbolVisual> _symbolVisuals = [];
     private RiserOverlay? _riserOverlay;
+    private FlowArrowOverlay? _flowArrows;
     private SelectionOverlay? _selectionOverlay;
     private Dictionary<string, Microsoft.Msagl.Core.Geometry.Point>? _nodeCenters;
     private Dictionary<(string Source, string Target), (Microsoft.Msagl.Drawing.Color Color, double LineWidth)>? _defaultEdgeStyles;
@@ -75,6 +77,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             Dispatcher.BeginInvoke(() =>
             {
                 ResnapMovedNodes();
+                _flowArrows?.InvalidateVisual();
                 _selectionOverlay?.InvalidateVisual();
             }, System.Windows.Threading.DispatcherPriority.Background);
         GraphPanel.MouseMove += OnGraphMouseMove;
@@ -122,6 +125,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
 
             GraphPanel.Children.Clear();
             _riserOverlay = null;
+            _flowArrows = null;
             _selectionOverlay = null;
             _viewer = new GraphViewer();
             _viewer.BindToPanel(GraphPanel);
@@ -137,6 +141,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                         _riserOverlay = RiserOverlay.AddTo(canvas, riser);
                     else if (ConstructivePlan.Of(graph) is { } plan)
                         _riserOverlay = RiserOverlay.AddTo(canvas, plan);
+                    _flowArrows = FlowArrowOverlay.AddTo(canvas, graph);
                     _selectionOverlay = SelectionOverlay.AddTo(canvas, _viewer, graph);
                 }
                 if (keepTransform is not null)
@@ -236,9 +241,12 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     {
         if (_viewModel is null || _viewer is null) return;
 
-        // The border follows a component while it is dragged.
-        if (e.LeftButton == MouseButtonState.Pressed && _selectionOverlay is { HasSelection: true })
-            _selectionOverlay.InvalidateVisual();
+        // Arrows and the border follow a component while it is dragged.
+        if (e.LeftButton == MouseButtonState.Pressed)
+        {
+            _flowArrows?.InvalidateVisual();
+            if (_selectionOverlay is { HasSelection: true }) _selectionOverlay.InvalidateVisual();
+        }
 
         var obj = _viewer.ObjectUnderMouseCursor;
 
@@ -390,12 +398,13 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             else
             {
                 edge.Attr.Color = Microsoft.Msagl.Drawing.Color.Black;
-                edge.Attr.LineWidth = 1;
+                edge.Attr.LineWidth = MsaglGraphAdapter.LineWidth;
             }
         }
 
         InvalidateViewerObjects(o => o is Microsoft.Msagl.Drawing.Edge);
         _riserOverlay?.InvalidateVisual();
+        _flowArrows?.InvalidateVisual();
     }
 
     /// <summary>Repaints every already-rendered viewer object whose drawing object matches.

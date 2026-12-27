@@ -295,10 +295,10 @@ public class RiserLayoutTests
     }
 
     [Fact]
-    public void MainsAreHeavier_AndLabelsCarryTagFlowAndSize()
+    public void EveryLineHasTheSameWeight_AndLabelsCarryTagFlowAndSize()
     {
         var graph = Plant.PrimarySecondary().Draw();
-        Assert.True(Line(graph, "s1", "s2").Attr.LineWidth > 2 * Line(graph, "s1", "AHU-1").Attr.LineWidth);
+        Assert.All(graph.Edges, e => Assert.Equal(MsaglGraphAdapter.LineWidth, e.Attr.LineWidth));
         Assert.Equal("AHU-1\n160 GPM", graph.FindNode("AHU-1").LabelText);
         Assert.Contains(RiserDiagram.Of(graph)!.Texts, t => t.Text == "4\"");
     }

@@ -705,6 +705,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         var svg = RiserSvg.InsertBehind(GraphSvg.Write(MsaglGraph!), MsaglGraph!);
         var labels = new StringBuilder(RiserDiagram.Of(MsaglGraph!) is { } riser ? RiserSvg.InFront(riser) : "");
+        labels.Append(FlowArrows.Svg(MsaglGraph!));
         labels.Append(SymbolSvg.Render(MsaglGraph!));
         foreach (var node in MsaglGraph!.Nodes)
         {

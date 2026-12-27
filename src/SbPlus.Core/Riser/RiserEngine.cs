@@ -10,15 +10,11 @@ using Node = Microsoft.Msagl.Drawing.Node;
 namespace SbPlus.Core.Riser;
 
 /// <summary>
-/// Turns a <see cref="RiserLayout"/> into MSAGL geometry: node centres, line routes and weights,
+/// Turns a <see cref="RiserLayout"/> into MSAGL geometry: node centres, line routes,
 /// and the floor lines, pipe sizes and crossings the pane and the SVG export draw on top.
 /// </summary>
 internal static class RiserEngine
 {
-    private const double MainWidth = 3;
-    private const double BranchWidth = 1.2;
-    private const double CriticalWidth = 4;
-
     /// <summary>A leg shorter than this is not visible as one.</summary>
     private const double ShortestLeg = 1;
 
@@ -37,7 +33,7 @@ internal static class RiserEngine
         var lines = LinesByEnds(graph);
         var pieces = new List<(Edge Edge, List<Pt> Route)>();
         foreach (var (conductor, route) in layout.Routes)
-            pieces.AddRange(Cut(graph, conductor, route, positions, lines, layout.Mains.Contains(conductor)));
+            pieces.AddRange(Cut(graph, conductor, route, positions, lines));
 
         PlaceLoose(skeleton, diagram.Graph, layout, positions);
         foreach (var (stub, parent, edge) in skeleton.Stubs)
@@ -110,7 +106,7 @@ internal static class RiserEngine
     /// <summary>Cuts a route at the valves and fittings on it and gives each piece to its line.</summary>
     private static IEnumerable<(Edge, List<Pt>)> Cut(
         Graph graph, Conductor conductor, List<Pt> route, Dictionary<string, Pt> positions,
-        Dictionary<(string, string), Queue<Edge>> lines, bool isMain)
+        Dictionary<(string, string), Queue<Edge>> lines)
     {
         var from = conductor.A;
         var index = 0;
@@ -131,10 +127,6 @@ internal static class RiserEngine
 
             if (lines.TryGetValue(Key(from, to), out var queue) && queue.TryDequeue(out var edge))
             {
-                // A critical path line stays the heaviest.
-                edge.Attr.LineWidth = edge.Attr.Color == MsaglGraphAdapter.CriticalPathColor
-                    ? CriticalWidth
-                    : isMain ? MainWidth : BranchWidth;
                 if (edge.Source != from) piece.Reverse();
                 yield return (edge, piece);
             }
@@ -271,10 +263,7 @@ internal static class RiserEngine
         positions[stub] = to;
         Turn(graph.FindNode(stub), at, to, false, line, parent);
         if (lines.TryGetValue(Key(stub, parent), out var queue) && queue.TryDequeue(out var drawn))
-        {
-            drawn.Attr.LineWidth = BranchWidth;
             yield return (drawn, drawn.Source == parent ? [at, to] : [to, at]);
-        }
 
         static (int, int) Heading(Pt a, Pt b) =>
             (Math.Abs(b.X - a.X) < 0.01 ? 0 : Math.Sign(b.X - a.X), Math.Abs(b.Y - a.Y) < 0.01 ? 0 : Math.Sign(b.Y - a.Y));

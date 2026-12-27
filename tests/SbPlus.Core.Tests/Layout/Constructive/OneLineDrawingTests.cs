@@ -74,8 +74,7 @@ public class OneLineDrawingTests
             Assert.All(curve.Segments.SelectMany(s => new[] { s.Start, s.End }),
                 p => Assert.True(double.IsFinite(p.X) && double.IsFinite(p.Y), $"{e.Source} to {e.Target} is not finite"));
             AssertTouches(e.SourceNode, curve.Start);
-            // The arrow points at what is fed, and its tip is the end of the line.
-            AssertTouches(e.TargetNode, route.TargetArrowhead!.TipPosition);
+            AssertTouches(e.TargetNode, curve.End);
         });
     }
 
@@ -126,7 +125,7 @@ public class OneLineDrawingTests
         Assert.All(graph.Edges, e =>
         {
             Assert.Equal(e.SourceNode.GeometryNode.BoundingBox.Bottom, e.GeometryEdge.Curve.Start.Y, 0.5);
-            Assert.Equal(e.TargetNode.GeometryNode.BoundingBox.Top, e.GeometryEdge.EdgeGeometry.TargetArrowhead!.TipPosition.Y, 0.5);
+            Assert.Equal(e.TargetNode.GeometryNode.BoundingBox.Top, e.GeometryEdge.Curve.End.Y, 0.5);
         });
     }
 

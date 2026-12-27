@@ -283,7 +283,7 @@ public class MsaglGraphAdapterTests
         var result = MsaglGraphAdapter.ToDrawingGraph(graph);
 
         var edge = Assert.Single(result.Edges);
-        Assert.Equal(3, edge.Attr.LineWidth);
+        Assert.Equal(MsaglGraphAdapter.LineWidth, edge.Attr.LineWidth);
         Assert.Equal(new Color(220, 50, 50), edge.Attr.Color);
     }
 
@@ -308,7 +308,7 @@ public class MsaglGraphAdapterTests
         var result = MsaglGraphAdapter.ToDrawingGraph(graph);
 
         var edge = Assert.Single(result.Edges);
-        Assert.NotEqual(3, edge.Attr.LineWidth);
+        Assert.Equal(MsaglGraphAdapter.LineWidth, edge.Attr.LineWidth);
         Assert.Equal(Color.Black, edge.Attr.Color);
     }
 
