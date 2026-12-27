@@ -35,6 +35,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     public event Action<bool>? ThemeChanged;
     public Func<int, byte[]?>? CaptureGraphFunc { get; set; }
 
+    /// <summary>Runs an action while the drawing has its paper colors: exports are black on white in every theme.</summary>
+    public Action<Action>? DrawOnPaper { get; set; }
+
     public SystemBrowserViewModel() { }
 
     public SystemBrowserViewModel(SettingsStore settingsStore, ThemeService themeService)
@@ -741,7 +744,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         try
         {
-            WithoutSelection(() =>
+            CaptureClean(() =>
             {
                 if (dlg.FileName.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
                     SaveAsSvg(dlg.FileName);
@@ -809,14 +812,15 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         File.WriteAllBytes(path, bytes);
     }
 
-    /// <summary>Takes a picture with the selection marks off: they are for the screen only.</summary>
-    private void WithoutSelection(Action capture)
+    /// <summary>Takes a picture with the selection marks and the dark theme off: they are for the screen only.</summary>
+    private void CaptureClean(Action capture)
     {
         var marks = MarkedSelection;
         MarkedSelection = null;
         try
         {
-            capture();
+            if (DrawOnPaper is { } onPaper) onPaper(capture);
+            else capture();
         }
         finally
         {
@@ -830,7 +834,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (MsaglGraph is null) return;
 
         byte[]? bytes = null;
-        WithoutSelection(() => bytes = CaptureGraphFunc?.Invoke(4));
+        CaptureClean(() => bytes = CaptureGraphFunc?.Invoke(4));
         if (bytes is null)
         {
             StatusMessage = "No graph to capture.";

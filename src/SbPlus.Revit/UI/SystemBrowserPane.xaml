@@ -5,70 +5,68 @@
              xmlns:converters="clr-namespace:SbPlus.Revit.UI.Converters"
              Background="{DynamicResource SbPanelBackground}">
     <UserControl.Resources>
-        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
-        <converters:StringToVisibilityConverter x:Key="StringToVisibility" />
+        <ResourceDictionary>
+            <!-- Every control takes its look from here; set no colors, padding or font size on one below. -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/SbPlus.Revit;component/UI/Themes/ControlStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+            <converters:StringToVisibilityConverter x:Key="StringToVisibility" />
+        </ResourceDictionary>
     </UserControl.Resources>
     <DockPanel>
         <!-- Toolbar: wraps onto more rows when the pane is narrow; Settings stays top right -->
         <DockPanel DockPanel.Dock="Top" Margin="4" Panel.ZIndex="10"
                    Background="{DynamicResource SbToolbarBackground}">
             <Button DockPanel.Dock="Right"
-                    Command="{Binding ToggleSettingsCommand}"
-                    Content="&#x2699;" FontSize="16" Padding="4,0"
+                    Command="{Binding ToggleSettingsCommand}" AutomationProperties.Name="Settings"
+                    Content="&#x2699;" Style="{StaticResource SbIconButton}"
                     VerticalAlignment="Top"
-                    Foreground="{DynamicResource SbTextForeground}"
                     ToolTip="Settings" />
 
             <WrapPanel>
-                <ComboBox ItemsSource="{Binding AvailableSystemTypes}"
+                <ComboBox ItemsSource="{Binding AvailableSystemTypes}" AutomationProperties.Name="System type"
                           SelectedItem="{Binding SelectedSystemType}"
                           MinWidth="120" Margin="0,0,4,4"
                           ToolTip="Filter by system type" />
 
-                <controls:MultiSelectDropDown ItemsSource="{Binding SelectionItems}"
+                <controls:MultiSelectDropDown AutomationProperties.Name="Systems to display" ItemsSource="{Binding SelectionItems}"
                                               HeaderText="{Binding SelectionSummary}"
                                               CheckAllCommand="{Binding CheckAllListedCommand}"
                                               ClearCommand="{Binding ClearSelectionCommand}"
                                               MinWidth="120" Margin="0,0,4,4"
                                               ToolTip="Check the systems to display (selection persists across the type filter)" />
 
-                <Button Command="{Binding RefreshCommand}"
-                        Content="&#x27F3;"
-                        FontSize="16" Padding="4,0" Margin="0,0,4,4"
+                <Button Command="{Binding RefreshCommand}" AutomationProperties.Name="Refresh"
+                        Content="&#x27F3;" Style="{StaticResource SbIconButton}" Margin="0,0,4,4"
                         ToolTip="Refresh" />
 
                 <Button Command="{Binding LoadSystemsCommand}"
-                        Content="Load"
-                        Padding="6,2" Margin="0,0,4,4"
+                        Content="Load" Margin="0,0,4,4"
                         ToolTip="Load systems from document" />
 
                 <ToggleButton x:Name="InspectToggle"
                               IsChecked="{Binding IsInspectMode, Mode=OneWay}"
                               Command="{Binding ToggleInspectModeCommand}"
-                              Content="Inspect"
-                              Padding="6,2" Margin="0,0,4,4"
+                              Content="Inspect" Margin="0,0,4,4"
                               ToolTip="Toggle inspect mode: hover a component or a line to see its flow or load" />
 
                 <ToggleButton IsChecked="{Binding ShowCriticalPath, Mode=OneWay}"
                               Command="{Binding ToggleCriticalPathCommand}"
-                              Content="Critical Path"
-                              Padding="6,2" Margin="0,0,4,4"
+                              Content="Critical Path" Margin="0,0,4,4"
                               ToolTip="Highlight critical pressure path (duct systems)" />
 
                 <ToggleButton IsChecked="{Binding IsInsertOpen, Mode=OneWay}"
                               Command="{Binding ToggleInsertCommand}"
-                              Content="Insert"
-                              Padding="6,2" Margin="0,0,4,4"
+                              Content="Insert" Margin="0,0,4,4"
                               ToolTip="Drag a valve or other inline component onto a pipe or duct run to add it to the model" />
 
                 <Button Command="{Binding CaptureToFileCommand}"
-                        Content="Save" Padding="6,2" Margin="0,0,4,4"
-                        Foreground="{DynamicResource SbTextForeground}"
+                        Content="Save" Margin="0,0,4,4"
                         ToolTip="Save graph as PNG or SVG" />
 
                 <Button Command="{Binding CaptureToSheetCommand}"
-                        Content="To Sheet" Padding="6,2" Margin="0,0,4,4"
-                        Foreground="{DynamicResource SbTextForeground}"
+                        Content="To Sheet" Margin="0,0,4,4"
                         ToolTip="Capture graph and insert on the active sheet view" />
             </WrapPanel>
         </DockPanel>
@@ -80,26 +78,27 @@
                    Panel.ZIndex="10"
                    Background="{DynamicResource SbPanelBackground}"
                    Foreground="{DynamicResource SbSecondaryText}"
-                   FontSize="11" />
+                   TextWrapping="Wrap" />
 
         <!-- Graph viewer host + inspect overlay -->
         <Grid x:Name="GraphHost">
-            <!-- Transparent, not empty, so a drop between lines still reaches the panel. -->
+            <!-- ApplyTheme sets the background; without one, a drop between lines would not reach the panel. -->
             <DockPanel x:Name="GraphPanel" ClipToBounds="True"
-                       Background="Transparent" AllowDrop="True"
+                       AllowDrop="True"
                        DragOver="OnComponentDragOver" DragLeave="OnComponentDragLeave" Drop="OnComponentDrop" />
 
             <Canvas x:Name="InspectCanvas" IsHitTestVisible="False">
                 <Border x:Name="InspectOverlay" Visibility="Collapsed"
                         Canvas.Left="0" Canvas.Top="0"
-                        Background="{DynamicResource SbInspectOverlayBackground}"
-                        BorderBrush="{DynamicResource SbBorderBrush}"
+                        Background="{DynamicResource SbPanelBackground}"
+                        BorderBrush="{DynamicResource SbControlBorder}"
+                        TextElement.Foreground="{DynamicResource SbTextForeground}"
                         BorderThickness="1" CornerRadius="4" Padding="8"
                         MaxWidth="280">
                     <StackPanel x:Name="InspectPanel" />
                 </Border>
                 <Ellipse x:Name="DropMarker" Visibility="Collapsed"
-                         Width="14" Height="14" Stroke="#FF8C00" StrokeThickness="3" Fill="#40FF8C00" />
+                         Width="14" Height="14" Stroke="#D06A00" StrokeThickness="3" Fill="#40D06A00" />
             </Canvas>
 
             <!-- Component palette -->
@@ -115,17 +114,15 @@
                                FontWeight="SemiBold" Margin="0,0,0,4"
                                Foreground="{DynamicResource SbTextForeground}" />
                     <TextBox DockPanel.Dock="Top" Margin="0,0,0,4"
-                             Text="{Binding InsertFilter, UpdateSourceTrigger=PropertyChanged}"
+                             Text="{Binding InsertFilter, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Filter components"
                              ToolTip="Filter by family or type name" />
-                    <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0"
+                    <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" Margin="0,4,0,0"
                                Foreground="{DynamicResource SbSecondaryText}"
                                Text="The size follows the pipe. One undo in Revit removes the component." />
-                    <ListBox x:Name="ComponentList"
+                    <ListBox x:Name="ComponentList" AutomationProperties.Name="Components"
                              ItemsSource="{Binding ListedInsertableTypes}"
                              DisplayMemberPath="Display"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             Background="{DynamicResource SbPanelBackground}"
-                             Foreground="{DynamicResource SbTextForeground}"
                              PreviewMouseLeftButtonDown="OnComponentMouseDown"
                              PreviewMouseMove="OnComponentMouseMove" />
                 </DockPanel>
@@ -149,47 +146,43 @@
                         <TextBlock Text="Color Scheme" FontWeight="SemiBold"
                                    Foreground="{DynamicResource SbTextForeground}"
                                    Margin="0,0,0,4" />
-                        <ComboBox ItemsSource="{Binding ColorSchemeModes}"
+                        <ComboBox ItemsSource="{Binding ColorSchemeModes}" AutomationProperties.Name="Color scheme"
                                   SelectedItem="{Binding SelectedColorScheme}"
                                   Margin="0,0,0,12" />
 
                         <TextBlock Text="Layout Direction" FontWeight="SemiBold"
                                    Foreground="{DynamicResource SbTextForeground}"
                                    Margin="0,0,0,4" />
-                        <ComboBox ItemsSource="{Binding LayoutDirections}"
+                        <ComboBox ItemsSource="{Binding LayoutDirections}" AutomationProperties.Name="Layout direction"
                                   SelectedItem="{Binding SelectedLayoutDirection}"
                                   Margin="0,0,0,0" />
                         <CheckBox Content="Auto process layout for hydronic systems"
                                   IsChecked="{Binding AutoProcessLayout}"
-                                  Margin="0,4,0,4"
-                                  Foreground="{DynamicResource SbTextForeground}" />
+                                  Margin="0,4,0,4" />
                         <CheckBox Content="Riser layout"
                                   IsChecked="{Binding RiserLayout}"
                                   Margin="0,0,0,4"
-                                  Foreground="{DynamicResource SbTextForeground}"
                                   ToolTip="Draw piping by floor. Hydronic systems, when their layout is automatic: the plant at the bottom left, supply and return risers side by side. Plumbing, vent and fire protection: every component on its own level. Needs component symbols. Switch off for the process loop layout, or the layout direction above for plumbing." />
                         <StackPanel Margin="20,0,0,4"
                                     IsEnabled="{Binding RiserLayout}">
                             <TextBlock Text="Show drops at equipment over (ft)"
                                        Foreground="{DynamicResource SbTextForeground}" />
-                            <TextBox Text="{Binding RiserMinDrop}"
+                            <TextBox Text="{Binding RiserMinDrop}" AutomationProperties.Name="Show drops at equipment over, feet"
                                      Margin="0,0,0,4"
                                      ToolTip="Vertical pipe at equipment is drawn when it is longer than this" />
                             <TextBlock Text="Equal header lengths within (%)"
                                        Foreground="{DynamicResource SbTextForeground}" />
-                            <TextBox Text="{Binding RiserEqualLengthPercent}"
+                            <TextBox Text="{Binding RiserEqualLengthPercent}" AutomationProperties.Name="Equal header lengths within, percent"
                                      Margin="0,0,0,4"
                                      ToolTip="Header branches this close in length are drawn as an even split" />
                         </StackPanel>
                         <CheckBox Content="Keep straight duct in line"
                                   IsChecked="{Binding StraightDucts}"
                                   Margin="0,0,0,4"
-                                  Foreground="{DynamicResource SbTextForeground}"
                                   ToolTip="Draw duct systems with the straight duct in line at every junction and branches turning off to the side they are on in plan. Needs component symbols." />
                         <CheckBox Content="Compact layout"
                                   IsChecked="{Binding CompactLayout}"
                                   Margin="0,0,0,12"
-                                  Foreground="{DynamicResource SbTextForeground}"
                                   ToolTip="Collapse runs of pipe/duct and 2-port fittings into single edges (P&amp;ID style). Clicking an edge selects the whole run." />
 
                         <TextBlock Text="Component Symbols" FontWeight="SemiBold"
@@ -198,18 +191,17 @@
                         <CheckBox Content="Draw components as symbols"
                                   IsChecked="{Binding UseComponentSymbols}"
                                   Margin="0,0,0,4"
-                                  Foreground="{DynamicResource SbTextForeground}"
                                   ToolTip="Draw valves, fittings and equipment as schematic symbols and route lines to their connection points" />
                         <StackPanel IsEnabled="{Binding UseComponentSymbols}">
                             <TextBlock Text="Lines snap to"
                                        Foreground="{DynamicResource SbTextForeground}" />
-                            <ComboBox ItemsSource="{Binding SnapModes}"
+                            <ComboBox ItemsSource="{Binding SnapModes}" AutomationProperties.Name="Lines snap to"
                                       SelectedItem="{Binding SelectedSnapMode}"
                                       Margin="0,0,0,4"
                                       ToolTip="ConnectionPoints: the symbol's own connections. SideCenters: middle of the facing side. AnywhereOnSide: wherever gives the straightest line." />
                             <TextBlock Text="Run-in length"
                                        Foreground="{DynamicResource SbTextForeground}" />
-                            <TextBox Text="{Binding RunInLength}"
+                            <TextBox Text="{Binding RunInLength}" AutomationProperties.Name="Run-in length"
                                      Margin="0,0,0,8"
                                      ToolTip="Straight approach into a connection point, 0 to 200 diagram units" />
 
@@ -234,20 +226,20 @@
                                                     <RowDefinition Height="Auto" />
                                                 </Grid.RowDefinitions>
                                                 <TextBlock Text="Name has" Foreground="{DynamicResource SbTextForeground}" />
-                                                <TextBox Grid.Column="1" Text="{Binding Match}" Margin="0,0,0,2"
+                                                <TextBox Grid.Column="1" Text="{Binding Match}" AutomationProperties.Name="Name has" Margin="0,0,0,2"
                                                          ToolTip="Matches any part of the family, type, category or part type name" />
                                                 <TextBlock Grid.Row="1" Text="Symbol" Foreground="{DynamicResource SbTextForeground}" />
                                                 <ComboBox Grid.Row="1" Grid.Column="1" Margin="0,0,0,2"
-                                                          ItemsSource="{Binding AvailableSymbols}"
+                                                          ItemsSource="{Binding AvailableSymbols}" AutomationProperties.Name="Symbol"
                                                           SelectedItem="{Binding Symbol}" />
                                                 <TextBlock Grid.Row="2" Text="Snap to" Foreground="{DynamicResource SbTextForeground}" />
                                                 <ComboBox Grid.Row="2" Grid.Column="1" Margin="0,0,0,2"
-                                                          ItemsSource="{Binding AvailableSnapModes}"
+                                                          ItemsSource="{Binding AvailableSnapModes}" AutomationProperties.Name="Snap to"
                                                           SelectedItem="{Binding Snap}" />
                                                 <TextBlock Grid.Row="3" Text="Run-in" Foreground="{DynamicResource SbTextForeground}" />
-                                                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding RunIn}" Margin="0,0,0,2" />
+                                                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding RunIn}" AutomationProperties.Name="Run-in" Margin="0,0,0,2" />
                                                 <Button Grid.Row="4" Grid.Column="1" Content="Remove"
-                                                        HorizontalAlignment="Right" Padding="6,1"
+                                                        HorizontalAlignment="Right"
                                                         Command="{Binding DataContext.RemoveComponentRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding}" />
                                             </Grid>
@@ -256,46 +248,45 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                             <Button Content="Add rule" Command="{Binding AddComponentRuleCommand}"
-                                    HorizontalAlignment="Left" Padding="6,2" Margin="0,2,0,8" />
+                                    HorizontalAlignment="Left" Margin="0,2,0,8" />
 
                             <TextBlock Text="Your symbol folder"
                                        Foreground="{DynamicResource SbTextForeground}" />
                             <DockPanel Margin="0,0,0,2">
-                                <Button DockPanel.Dock="Right" Content="Open" Padding="6,1" Margin="4,0,0,0"
+                                <Button DockPanel.Dock="Right" Content="Open" Margin="4,0,0,0"
                                         Command="{Binding OpenSymbolFolderCommand}"
                                         ToolTip="Open the folder in use; an example is added when it is empty" />
-                                <TextBox Text="{Binding SymbolFolder}"
+                                <TextBox Text="{Binding SymbolFolder}" AutomationProperties.Name="Your symbol folder"
                                          ToolTip="Blank uses your own profile. Point it at a network folder to share symbols. Apply also reloads changed files." />
                             </DockPanel>
                             <TextBlock Text="{Binding SymbolProblems}" TextWrapping="Wrap"
                                        Visibility="{Binding SymbolProblems, Converter={StaticResource StringToVisibility}}"
-                                       Foreground="#D32F2F" FontSize="11" Margin="0,0,0,8" />
+                                       Foreground="{DynamicResource SbErrorText}" Margin="0,0,0,8" />
                         </StackPanel>
 
                         <StackPanel Visibility="{Binding IsElectricalGraph, Converter={StaticResource BoolToVisibility}}">
                             <TextBlock Text="Loads" FontWeight="SemiBold"
                                        Foreground="{DynamicResource SbTextForeground}"
                                        Margin="0,0,0,4" />
-                            <ComboBox ItemsSource="{Binding LoadDepths}"
+                            <ComboBox ItemsSource="{Binding LoadDepths}" AutomationProperties.Name="Loads"
                                       SelectedItem="{Binding SelectedLoadDepth}"
                                       Margin="0,0,0,12"
                                       ToolTip="How far below the panels to draw power circuits" />
                             <TextBlock Text="Spares and Spaces" FontWeight="SemiBold"
                                        Foreground="{DynamicResource SbTextForeground}"
                                        Margin="0,0,0,4" />
-                            <ComboBox ItemsSource="{Binding SpareDisplays}"
+                            <ComboBox ItemsSource="{Binding SpareDisplays}" AutomationProperties.Name="Spares and spaces"
                                       SelectedItem="{Binding SelectedSpareDisplay}"
                                       Margin="0,0,0,12" />
                             <CheckBox Content="Arrange by circuit number"
                                       IsChecked="{Binding ArrangeByCircuit}"
                                       Margin="0,0,0,4"
-                                      Foreground="{DynamicResource SbTextForeground}"
                                       ToolTip="Draw every board centred over what it feeds, with its circuits left to right by number. Needs component symbols. Switch off for the layout direction above." />
                             <StackPanel Margin="20,0,0,12"
                                         IsEnabled="{Binding ArrangeByCircuit}">
                                 <TextBlock Text="Circuit order"
                                            Foreground="{DynamicResource SbTextForeground}" />
-                                <ComboBox ItemsSource="{Binding SlotOrders}"
+                                <ComboBox ItemsSource="{Binding SlotOrders}" AutomationProperties.Name="Circuit order"
                                           SelectedItem="{Binding SelectedSlotOrder}"
                                           ToolTip="Numeric: 1, 2, 3, 4. OddEven: 1, 3, 2, 4, like the columns of a panel schedule." />
                             </StackPanel>
@@ -307,19 +298,18 @@
                         <ItemsControl ItemsSource="{Binding CategorySettings}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Expander Header="{Binding CategoryName}" Margin="0,0,0,4"
-                                              Foreground="{DynamicResource SbTextForeground}">
+                                    <Expander Header="{Binding CategoryName}" Margin="0,0,0,4">
                                         <StackPanel Margin="12,4,0,0">
                                             <TextBlock Text="Shape"
                                                        Foreground="{DynamicResource SbTextForeground}" />
-                                            <ComboBox ItemsSource="{Binding AvailableShapes}"
+                                            <ComboBox ItemsSource="{Binding AvailableShapes}" AutomationProperties.Name="Shape"
                                                       SelectedItem="{Binding SelectedShape}"
                                                       ToolTip="Used for components that have no symbol. To draw a component as a plain shape instead of its symbol, add a component rule with the symbol Plain."
                                                       Margin="0,0,0,4" />
 
                                             <TextBlock Text="Label Pattern"
                                                        Foreground="{DynamicResource SbTextForeground}" />
-                                            <TextBox Text="{Binding LabelFormat, UpdateSourceTrigger=PropertyChanged}"
+                                            <TextBox Text="{Binding LabelFormat, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Label pattern"
                                                      Margin="0,0,0,2">
                                                 <TextBox.ToolTip>
                                                     <TextBlock>
@@ -331,11 +321,11 @@
                                                     </TextBlock>
                                                 </TextBox.ToolTip>
                                                 <TextBox.Style>
-                                                    <Style TargetType="TextBox">
+                                                    <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsLabelFormatValid}" Value="False">
                                                                 <Setter Property="FontStyle" Value="Italic" />
-                                                                <Setter Property="Foreground" Value="#D32F2F" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource SbErrorText}" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
@@ -343,12 +333,12 @@
                                             </TextBox>
                                             <TextBlock Text="{Binding LabelFormatError}"
                                                        Visibility="{Binding LabelFormatError, Converter={StaticResource StringToVisibility}}"
-                                                       Foreground="#D32F2F" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource SbErrorText}" TextWrapping="Wrap"
                                                        Margin="0,0,0,4" />
 
                                             <TextBlock Text="Inspect Pattern"
                                                        Foreground="{DynamicResource SbTextForeground}" />
-                                            <TextBox Text="{Binding InspectFormat, UpdateSourceTrigger=PropertyChanged}"
+                                            <TextBox Text="{Binding InspectFormat, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Inspect pattern"
                                                      Margin="0,0,0,2">
                                                 <TextBox.ToolTip>
                                                     <TextBlock>
@@ -360,11 +350,11 @@
                                                     </TextBlock>
                                                 </TextBox.ToolTip>
                                                 <TextBox.Style>
-                                                    <Style TargetType="TextBox">
+                                                    <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding IsInspectFormatValid}" Value="False">
                                                                 <Setter Property="FontStyle" Value="Italic" />
-                                                                <Setter Property="Foreground" Value="#D32F2F" />
+                                                                <Setter Property="Foreground" Value="{DynamicResource SbErrorText}" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
@@ -372,7 +362,7 @@
                                             </TextBox>
                                             <TextBlock Text="{Binding InspectFormatError}"
                                                        Visibility="{Binding InspectFormatError, Converter={StaticResource StringToVisibility}}"
-                                                       Foreground="#D32F2F" FontSize="11" TextWrapping="Wrap"
+                                                       Foreground="{DynamicResource SbErrorText}" TextWrapping="Wrap"
                                                        Margin="0,0,0,4" />
                                         </StackPanel>
                                     </Expander>
@@ -381,7 +371,7 @@
                         </ItemsControl>
 
                         <Button Content="Apply" Command="{Binding ApplySettingsCommand}"
-                                HorizontalAlignment="Stretch" Margin="0,12,0,0" Padding="0,6" />
+                                HorizontalAlignment="Stretch" Margin="0,12,0,0" />
                     </StackPanel>
                 </ScrollViewer>
             </Border>

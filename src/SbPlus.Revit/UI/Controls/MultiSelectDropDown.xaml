@@ -4,26 +4,14 @@
              x:Name="Root">
     <Grid>
         <ToggleButton x:Name="PART_Toggle"
-                      Padding="6,2"
-                      HorizontalContentAlignment="Stretch"
-                      Background="{DynamicResource SbComboBoxBackground}"
-                      Foreground="{DynamicResource SbTextForeground}"
-                      BorderBrush="{DynamicResource SbBorderBrush}"
+                      Style="{DynamicResource SbDropDownToggle}"
+                      AutomationProperties.Name="{Binding (AutomationProperties.Name), ElementName=Root}"
+                      AutomationProperties.HelpText="{Binding HeaderText, ElementName=Root}"
                       IsChecked="{Binding IsDropDownOpen, ElementName=Root, Mode=TwoWay}"
                       Checked="OnToggleChecked"
                       PreviewKeyDown="OnKeyDownClose">
-            <DockPanel LastChildFill="True">
-                <TextBlock DockPanel.Dock="Right"
-                           Text="&#x25BE;"
-                           Margin="6,0,0,0"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource SbTextForeground}" />
-                <TextBlock Text="{Binding HeaderText, ElementName=Root}"
-                           TextTrimming="CharacterEllipsis"
-                           VerticalAlignment="Center"
-                           HorizontalAlignment="Left"
-                           Foreground="{DynamicResource SbTextForeground}" />
-            </DockPanel>
+            <TextBlock Text="{Binding HeaderText, ElementName=Root}"
+                       TextTrimming="CharacterEllipsis" />
         </ToggleButton>
 
         <Popup x:Name="PART_Popup"
@@ -35,7 +23,7 @@
                Focusable="False"
                Closed="OnPopupClosed">
             <Border Background="{DynamicResource SbPanelBackground}"
-                    BorderBrush="{DynamicResource SbBorderBrush}"
+                    BorderBrush="{DynamicResource SbControlBorder}"
                     BorderThickness="1"
                     MinWidth="{Binding ActualWidth, ElementName=PART_Toggle}"
                     Padding="4"
@@ -46,17 +34,9 @@
                                 Margin="0,0,0,4">
                         <Button Content="Check all listed"
                                 Command="{Binding CheckAllCommand, ElementName=Root}"
-                                Padding="6,2"
-                                Margin="0,0,4,0"
-                                Background="{DynamicResource SbButtonBackground}"
-                                Foreground="{DynamicResource SbButtonForeground}"
-                                BorderBrush="{DynamicResource SbBorderBrush}" />
+                                Margin="0,0,4,0" />
                         <Button Content="Clear"
-                                Command="{Binding ClearCommand, ElementName=Root}"
-                                Padding="6,2"
-                                Background="{DynamicResource SbButtonBackground}"
-                                Foreground="{DynamicResource SbButtonForeground}"
-                                BorderBrush="{DynamicResource SbBorderBrush}" />
+                                Command="{Binding ClearCommand, ElementName=Root}" />
                     </StackPanel>
 
                     <Grid>
@@ -69,9 +49,7 @@
                                     <DataTemplate>
                                         <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}"
                                                   Content="{Binding Name}"
-                                                  ToolTip="{Binding SystemTypeName}"
-                                                  Padding="4,2"
-                                                  Foreground="{DynamicResource SbTextForeground}" />
+                                                  ToolTip="{Binding SystemTypeName}" />
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
