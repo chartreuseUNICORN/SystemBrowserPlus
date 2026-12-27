@@ -19,6 +19,12 @@ public static class MsaglGraphAdapter
     // this floor anyway, so lowering it only affects symbol-only/hidden-label nodes.
     private const double MinSymbolNodeSize = 3;
 
+    /// <summary>
+    /// The one weight every line is drawn at, in every discipline and layout. Colour, not weight,
+    /// sets the critical path apart.
+    /// </summary>
+    public const double LineWidth = 1.2;
+
     public static Graph ToDrawingGraph(SystemGraph systemGraph, DisciplineSettings? settings = null)
     {
         var graph = new Graph(systemGraph.SystemTypeName);
@@ -82,18 +88,11 @@ public static class MsaglGraphAdapter
             }
         }
 
-        var passThroughNodes = systemGraph.Discipline == Discipline.Electrical
-            ? null
-            : FindPassThroughNodes(systemGraph);
-
+        var lines = new List<(Edge Drawn, SysEdge Line)>(edges.Count);
         foreach (var edge in edges)
         {
             var msaglEdge = graph.AddEdge(edge.SourceId, edge.TargetId);
-            if (passThroughNodes is not null)
-            {
-                ApplyFlowArrow(msaglEdge, edge, passThroughNodes);
-            }
-
+            msaglEdge.Attr.LineWidth = LineWidth;
             if (edge.Kind == EdgeKind.Logical)
             {
                 msaglEdge.Attr.AddStyle(Style.Dashed);
@@ -108,11 +107,12 @@ public static class MsaglGraphAdapter
                 && IsCriticalPathEdge(edge, nodeElementMap, systemGraph.CriticalPath!))
             {
                 msaglEdge.Attr.Color = CriticalPathColor;
-                msaglEdge.Attr.LineWidth = 3;
             }
 
-            msaglEdge.UserData = edge;
+            lines.Add((msaglEdge, edge));
         }
+
+        FlowArrows.Assign(lines, systemGraph);
 
         if (effective == LayoutDirection.ProcessLoop)
         {
@@ -130,42 +130,6 @@ public static class MsaglGraphAdapter
         graph.LayoutAlgorithmSettings = sugiyamaSettings;
 
         return graph;
-    }
-
-    /// <summary>
-    /// Puts the arrowhead at the end the fluid actually flows to. MSAGL draws a head at every
-    /// edge's target unless told otherwise, and edges point away from the root rather than along
-    /// the flow, so both ends are always set explicitly; unknown flow gets no arrow at all.
-    /// Edges flowing into plain pipe or a two-port fitting get none either, which leaves one
-    /// arrow per run whether or not the graph is compacted.
-    /// </summary>
-    private static void ApplyFlowArrow(Edge msaglEdge, SysEdge edge, HashSet<string> passThroughNodes)
-    {
-        var flow = EdgeFlow.Get(edge);
-        msaglEdge.Attr.ArrowheadAtTarget =
-            flow == FlowSense.Forward && !passThroughNodes.Contains(edge.TargetId)
-                ? ArrowStyle.Normal
-                : ArrowStyle.None;
-        msaglEdge.Attr.ArrowheadAtSource =
-            flow == FlowSense.Reverse && !passThroughNodes.Contains(edge.SourceId)
-                ? ArrowStyle.Normal
-                : ArrowStyle.None;
-    }
-
-    private static HashSet<string> FindPassThroughNodes(SystemGraph graph)
-    {
-        var degree = new Dictionary<string, int>();
-        foreach (var edge in graph.Edges)
-        {
-            degree[edge.SourceId] = degree.GetValueOrDefault(edge.SourceId) + 1;
-            degree[edge.TargetId] = degree.GetValueOrDefault(edge.TargetId) + 1;
-        }
-
-        return graph.Nodes
-            .Where(n => n.Kind is NodeKind.Segment or NodeKind.InlineComponent
-                && degree.GetValueOrDefault(n.Id) == 2)
-            .Select(n => n.Id)
-            .ToHashSet();
     }
 
     private static DisciplineSettings DefaultSettingsFor(Discipline discipline) =>

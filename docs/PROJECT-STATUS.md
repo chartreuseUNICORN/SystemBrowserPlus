@@ -145,8 +145,10 @@ Implemented for piping and duct. Edges still point away from the root for layout
 in `SysEdge.Metadata["FlowReversed"]` (`EdgeFlow`: true = target to source, false = known forward, absent =
 unknown). `FlowReader` reads it from the connector directions on both sides of each connection,
 `FlowInference` fills gaps by continuity through pipes, fittings, tees and valves, and `GraphCompactor` carries
-it onto compact edges. `MsaglGraphAdapter` draws one arrowhead per run at the downstream end and none where
-the direction is unknown. Electrical arrows are unchanged.
+it onto compact edges. `FlowArrows` draws one arrow per run in the middle of its line, off corners, in every
+discipline and layout, and none where the direction is unknown; circuits point to what they feed. The pane draws
+them with `FlowArrowOverlay`, the SVG export with `FlowArrows.Svg`; MSAGL's own arrowheads are off. Every line has
+the one weight `MsaglGraphAdapter.LineWidth`; the critical path is set apart by colour only.
 Task: on CHWS 1 + CHWR 4 confirm that return arrows point toward the chillers and supply arrows away from them,
 through the pumps to the AHU, with Compact layout on and off; then one supply and one return duct system. Read
 the `Flow (full)` / `Flow (compact)` lines in `Extract_summary_*.txt` for the unknown count. Also check a tapped

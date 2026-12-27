@@ -56,7 +56,7 @@ public static class SymbolComposer
                 RunIn = style.RunIn,
                 Stroke = stroke,
                 Fill = msagl.Attr.FillColor,
-                LineWidth = onCriticalPath ? 3 : glyph.IsLine ? 1 : 1.5,
+                LineWidth = glyph.IsLine ? MsaglGraphAdapter.LineWidth : onCriticalPath ? 3 : 1.5,
                 ShowLabel = label.Visible && (userLabel || !glyph.HideDefaultLabel),
                 TypeImage = typeImage,
                 WideConnector = node.Metadata.GetValueOrDefault(SymbolResolver.WideConnectorKey) as int?,

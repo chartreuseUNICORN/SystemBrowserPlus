@@ -1,8 +1,10 @@
+using Microsoft.Msagl.Core.Geometry.Curves;
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 using SbPlus.Core.Serialization;
 using Xunit;
+using Point = Microsoft.Msagl.Core.Geometry.Point;
 
 namespace SbPlus.Core.Tests.Layout;
 
@@ -62,60 +64,76 @@ public class FlowDirectionTests
     }
 
     [Theory]
-    [InlineData(FlowSense.Forward, ArrowStyle.None, ArrowStyle.Normal)]
-    [InlineData(FlowSense.Reverse, ArrowStyle.Normal, ArrowStyle.None)]
-    [InlineData(FlowSense.Unknown, ArrowStyle.None, ArrowStyle.None)]
-    public void Adapter_PutsArrowAtTheDownstreamEnd(FlowSense sense, ArrowStyle atSource, ArrowStyle atTarget)
+    [InlineData(FlowSense.Forward, "B")]
+    [InlineData(FlowSense.Reverse, "A")]
+    [InlineData(FlowSense.Unknown, null)]
+    public void Arrow_SitsHalfwayAndPointsDownstream(FlowSense sense, string? towards)
     {
         var graph = Build([("A", NodeKind.Equipment), ("B", NodeKind.Equipment)], [("A", "B", sense)]);
 
-        var edge = Assert.Single(MsaglGraphAdapter.ToDrawingGraph(graph).Edges);
+        var drawn = LayOut(graph);
 
-        Assert.Equal("A", edge.Source);
-        Assert.Equal(atSource, edge.Attr.ArrowheadAtSource);
-        Assert.Equal(atTarget, edge.Attr.ArrowheadAtTarget);
+        Assert.All(drawn.Edges, e => Assert.False(e.Attr.ArrowAtSource || e.Attr.ArrowAtTarget));
+        Assert.Equal(towards is null ? [] : [towards], Heads(drawn));
+        foreach (var arrow in FlowArrows.Of(drawn))
+        {
+            var curve = arrow.Edge.GeometryEdge.Curve;
+            Assert.True((Center(arrow) - (curve.Start + curve.End) / 2).Length < 0.01);
+        }
     }
 
     [Fact]
-    public void Adapter_KeepsFlowWhenItReorientsAnEdge()
+    public void Arrow_KeepsFlowWhenTheAdapterReorientsAnEdge()
     {
         // No root: the adapter re-orients away from the busiest equipment node (B).
         var graph = Build(
             [("A", NodeKind.Terminal), ("B", NodeKind.Equipment), ("C", NodeKind.Terminal)],
             [("A", "B", F), ("B", "C", F)]) with { RootNodeId = null };
 
-        var edges = MsaglGraphAdapter.ToDrawingGraph(graph).Edges.ToList();
-
-        var flipped = Assert.Single(edges, e => e.Target == "A");
-        Assert.Equal(ArrowStyle.Normal, flipped.Attr.ArrowheadAtSource);
-        Assert.Equal(ArrowStyle.None, flipped.Attr.ArrowheadAtTarget);
+        Assert.Equal(["B", "C"], Heads(LayOut(graph)).Order());
     }
 
     [Theory]
     [InlineData(FlowSense.Forward)]
     [InlineData(FlowSense.Reverse)]
-    public void Run_ShowsOneArrowAtTheSameEnd_FullAndCompact(FlowSense sense)
+    public void Run_ShowsOneArrow_FullAndCompact(FlowSense sense)
     {
         var graph = Build(
-            [("A", NodeKind.Equipment), ("s1", NodeKind.Segment), ("f", NodeKind.InlineComponent),
-             ("s2", NodeKind.Segment), ("B", NodeKind.Equipment)],
-            [("A", "s1", sense), ("s1", "f", sense), ("f", "s2", sense), ("s2", "B", sense)]);
-        var downstream = sense == F ? "B" : "A";
+            [("A", NodeKind.Equipment), ("s1", NodeKind.Segment), ("f", NodeKind.InlineComponent), ("B", NodeKind.Equipment)],
+            [("A", "s1", sense), ("s1", "f", sense), ("f", "B", sense)]);
 
-        foreach (var g in new[] { graph, GraphCompactor.Compact(graph) })
-        {
-            var heads = MsaglGraphAdapter.ToDrawingGraph(g).Edges.SelectMany(Heads).ToList();
-            Assert.Equal([downstream], heads);
-        }
+        Assert.Equal([sense == F ? "f" : "s1"], Heads(LayOut(graph)));
+        Assert.Equal([sense == F ? "B" : "A"], Heads(LayOut(GraphCompactor.Compact(graph))));
     }
 
     [Fact]
-    public void Electrical_KeepsItsExistingArrows()
+    public void Electrical_PointsToWhatIsFed()
     {
         var graph = Build([("P", NodeKind.Panel), ("B", NodeKind.Equipment)], [("P", "B", U)])
             with { Discipline = Discipline.Electrical };
 
-        Assert.True(Assert.Single(MsaglGraphAdapter.ToDrawingGraph(graph).Edges).Attr.ArrowAtTarget);
+        Assert.Equal(["B"], Heads(LayOut(graph)));
+    }
+
+    [Theory]
+    // Halfway is on the second leg.
+    [InlineData(new double[] { 0, 0, 20, 0, 20, 100 }, 20, 40)]
+    // Halfway is the corner itself: the arrow slides clear of it.
+    [InlineData(new double[] { 0, 0, 50, 0, 50, 50 }, 44.5, 0)]
+    // Halfway is on a jog too short for an arrow.
+    [InlineData(new double[] { 0, 0, 40, 0, 40, 4, 82, 4 }, 61, 4)]
+    public void Arrow_LiesOnAStraightLeg(double[] route, double x, double y)
+    {
+        var drawn = LayOut(Build([("A", NodeKind.Equipment), ("B", NodeKind.Equipment)], [("A", "B", F)]));
+        var curve = new Curve();
+        for (var i = 2; i < route.Length; i += 2)
+            curve.AddSegment(new LineSegment(new Point(route[i - 2], route[i - 1]), new Point(route[i], route[i + 1])));
+        Assert.Single(drawn.Edges).GeometryEdge.EdgeGeometry.Curve = curve;
+
+        var arrow = Assert.Single(FlowArrows.Of(drawn));
+
+        Assert.True((Center(arrow) - new Point(x, y)).Length < 0.01, $"arrow at {Center(arrow)}");
+        Assert.Contains("<path", FlowArrows.Svg(drawn));
     }
 
     [Fact]
@@ -157,11 +175,24 @@ public class FlowDirectionTests
         Assert.Equal([F, R, U], Senses(SystemGraphSerializer.Deserialize(SystemGraphSerializer.Serialize(graph))));
     }
 
-    private static IEnumerable<string> Heads(Edge e)
+    private static Graph LayOut(SystemGraph graph)
     {
-        if (e.Attr.ArrowAtSource) yield return e.Source;
-        if (e.Attr.ArrowAtTarget) yield return e.Target;
+        var drawn = MsaglGraphAdapter.ToDrawingGraph(graph);
+        drawn.CreateGeometryGraph();
+        foreach (var node in drawn.Nodes)
+            node.GeometryNode.BoundaryCurve = CurveFactory.CreateRectangle(30, 20, new Point());
+        Microsoft.Msagl.Miscellaneous.LayoutHelpers.CalculateLayout(drawn.GeometryGraph, drawn.LayoutAlgorithmSettings, null);
+        return drawn;
     }
+
+    /// <summary>The component each arrow points at.</summary>
+    private static List<string> Heads(Graph graph) => FlowArrows.Of(graph)
+        .Select(a => (a.Tip - Center(a)) * (a.Edge.TargetNode.GeometryNode.Center - a.Edge.SourceNode.GeometryNode.Center) > 0
+            ? a.Edge.Target
+            : a.Edge.Source)
+        .ToList();
+
+    private static Point Center(FlowArrow arrow) => (arrow.Tip + (arrow.Left + arrow.Right) / 2) / 2;
 
     private static IEnumerable<FlowSense> Senses(SystemGraph graph) => graph.Edges.Select(EdgeFlow.Get);
 
