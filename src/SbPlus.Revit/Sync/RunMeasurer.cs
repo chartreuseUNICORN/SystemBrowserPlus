@@ -42,7 +42,7 @@ internal sealed class RunMeasurer(Domain domain)
                 var from = Tap(element, stops[i].TapConnectorId);
                 var to = Tap(element, stops[i + 1].TapConnectorId);
                 if (from is null || to is null) return null;
-                Add(pieces, i, element, from.Origin, to.Origin);
+                Add(pieces, i, element, from.Origin, to.Origin, HalfWidth(from), HalfWidth(to));
                 continue;
             }
 
@@ -130,22 +130,33 @@ internal sealed class RunMeasurer(Domain domain)
         List<MeasuredPiece> pieces, int nodeIndex, Element element, Connector end, bool reverse = false)
     {
         if (end.ConnectorType != ConnectorType.End) return;
-        var tap = Taps(element).Select(t => t.Origin).OrderBy(p => p.DistanceTo(end.Origin)).FirstOrDefault();
+        var tap = Taps(element).OrderBy(t => t.Origin.DistanceTo(end.Origin)).FirstOrDefault();
         if (tap is null) return;
-        if (reverse) Add(pieces, nodeIndex, element, tap, end.Origin);
-        else Add(pieces, nodeIndex, element, end.Origin, tap);
+        if (reverse) Add(pieces, nodeIndex, element, tap.Origin, end.Origin, takenAtStart: HalfWidth(tap));
+        else Add(pieces, nodeIndex, element, end.Origin, tap.Origin, takenAtEnd: HalfWidth(tap));
     }
 
     private static XYZ OnAxis(Element element, XYZ point) =>
         element.Location is LocationCurve { Curve: { } curve } ? curve.Project(point)?.XYZPoint ?? point : point;
 
-    private static void Add(List<MeasuredPiece> pieces, int nodeIndex, Element element, XYZ start, XYZ end)
+    /// <summary>How far a branch reaches along the line from its centre; the larger side of a
+    /// rectangular one, because it may be turned either way.</summary>
+    private static double HalfWidth(Connector tap) =>
+        tap.Shape == ConnectorProfileType.Round ? tap.Radius : Math.Max(tap.Width, tap.Height) / 2;
+
+    private static void Add(
+        List<MeasuredPiece> pieces, int nodeIndex, Element element, XYZ start, XYZ end,
+        double takenAtStart = 0, double takenAtEnd = 0)
     {
         // A tap's connector sits on the pipe wall, and a pipe or duct can only be split on its centreline.
         (start, end) = (OnAxis(element, start), OnAxis(element, end));
         var canSplit = element is Pipe { IsPlaceholder: false } or Duct { IsPlaceholder: false }
             && element.Location is LocationCurve { Curve: Line };
         pieces.Add(new MeasuredPiece(
-            new RunPiece(nodeIndex, start.DistanceTo(end), canSplit), element.Id, start, end));
+            new RunPiece(nodeIndex, start.DistanceTo(end), canSplit)
+            {
+                TakenAtStart = takenAtStart, TakenAtEnd = takenAtEnd,
+            },
+            element.Id, start, end));
     }
 }

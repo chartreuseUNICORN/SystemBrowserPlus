@@ -42,40 +42,43 @@ public class RunPlacementTests
         Assert.Equal(0.3, result.Shift, 9);
     }
 
-    [Theory]
-    [InlineData(3.05, 0, 2.7, -0.35)]
-    [InlineData(3.15, 2, 0.3, 0.35)]
-    public void DropOnElbow_SlidesToTheNearerPipe(double distance, int piece, double offset, double shift)
+    [Fact]
+    public void DropOnElbow_IsRefused_AndNotMovedToAPipe()
     {
-        var result = RunPlacement.Locate(Run, distance, 0.4, 0.1);
+        var result = RunPlacement.Locate(Run, 3.1, 0.4, 0.1);
 
-        Assert.Equal(piece, result.PieceIndex);
-        Assert.Equal(offset, result.OffsetInPiece, 9);
-        Assert.Equal(shift, result.Shift, 9);
+        Assert.Equal(PlacementOutcome.NotStraight, result.Outcome);
+        Assert.Equal(-1, result.PieceIndex);
     }
 
     [Fact]
-    public void EqualDistances_FavourTheEarlierPiece() =>
-        Assert.Equal(0, RunPlacement.Locate(Run, 3.1, 0.4, 0.1).PieceIndex);
-
-    [Fact]
-    public void ShortPipe_IsSkippedForOneThatFits()
+    public void ShortPipe_IsRefused_EvenWhenTheNextOneHasRoom()
     {
         var result = RunPlacement.Locate(Run, 1.5, 4.0, 0.1);
 
-        Assert.Equal(2, result.PieceIndex);
-        Assert.Equal(2.1, result.OffsetInPiece, 9);
+        Assert.Equal(PlacementOutcome.TooShort, result.Outcome);
+        Assert.Equal(-1, result.PieceIndex);
+        Assert.Equal(4.2, result.RequiredLength, 9);
+        Assert.Equal(3.0, result.AvailableLength, 9);
     }
 
     [Fact]
-    public void NothingLongEnough_ReportsWhatWasNeeded()
+    public void WherePiecesMeet_TheOneWithRoomIsUsed()
     {
-        var result = RunPlacement.Locate(Run, 6.0, 10.0, 0.5);
+        Assert.Equal(1, RunPlacement.Locate([new(1, 0.2, true), new(2, 5, true)], 0.2, 0.4, 0.1).PieceIndex);
+        Assert.Equal(0, RunPlacement.Locate(Run, 3.0, 0.4, 0.1).PieceIndex);
+    }
 
-        Assert.Equal(PlacementOutcome.TooShort, result.Outcome);
-        Assert.Equal(-1, result.PieceIndex);
-        Assert.Equal(11.0, result.RequiredLength, 9);
-        Assert.Equal(8.8, result.LongestAvailable, 9);
+    [Fact]
+    public void ABranchTappedIntoTheSide_IsKeptClearOf()
+    {
+        RunPiece[] tapped = [new(0, 2, true) { TakenAtStart = 0.5, TakenAtEnd = 0.25 }];
+
+        Assert.Equal(0.8, RunPlacement.Locate(tapped, 0.0, 0.4, 0.1).OffsetInPiece, 9);
+        Assert.Equal(1.45, RunPlacement.Locate(tapped, 2.0, 0.4, 0.1).OffsetInPiece, 9);
+        var tooLong = RunPlacement.Locate(tapped, 1.0, 1.2, 0.1);
+        Assert.Equal(PlacementOutcome.TooShort, tooLong.Outcome);
+        Assert.Equal(1.25, tooLong.AvailableLength, 9);
     }
 
     [Fact]
@@ -88,11 +91,11 @@ public class RunPlacementTests
     }
 
     [Fact]
-    public void OnlyFittings_OrNothing_HasNoStraightPiece()
+    public void OnlyFittings_OrNothing_HasNothingStraight()
     {
-        Assert.Equal(PlacementOutcome.NoStraightPiece,
+        Assert.Equal(PlacementOutcome.NotStraight,
             RunPlacement.Locate([new(0, 5, false)], 1, 0.1, 0.1).Outcome);
-        Assert.Equal(PlacementOutcome.NoStraightPiece, RunPlacement.Locate([], 0, 0.1, 0.1).Outcome);
+        Assert.Equal(PlacementOutcome.NotStraight, RunPlacement.Locate([], 0, 0.1, 0.1).Outcome);
     }
 
     [Fact]
