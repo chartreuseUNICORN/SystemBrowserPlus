@@ -19,6 +19,9 @@ internal static class RiserEngine
     private const double BranchWidth = 1.2;
     private const double CriticalWidth = 4;
 
+    /// <summary>A leg shorter than this is not visible as one.</summary>
+    private const double ShortestLeg = 1;
+
     public static void Layout(Graph graph, RiserDiagram diagram, MeasureLabel measure)
     {
         var skeleton = new RiserSkeleton(diagram.Graph);
@@ -39,6 +42,16 @@ internal static class RiserEngine
         PlaceLoose(skeleton, diagram.Graph, layout, positions);
         foreach (var (stub, parent, edge) in skeleton.Stubs)
             pieces.AddRange(PlaceStub(graph, stub, parent, edge, positions, pieces, lines));
+
+        foreach (var (edge, route) in pieces)
+        {
+            DropJog(route, positions[edge.Target]);
+            route.Reverse();
+            DropJog(route, positions[edge.Source]);
+            route.Reverse();
+        }
+
+        TurnToLines(graph, pieces);
 
         foreach (var id in layout.PumpsAboveReturn)
         {
@@ -150,6 +163,58 @@ internal static class RiserEngine
         SetBox(node, placement);
     }
 
+    /// <summary>
+    /// Removes a last leg too short to see, which would pass for the side the line arrives from.
+    /// The leg before it slides into line.
+    /// </summary>
+    private static void DropJog(List<Pt> route, Pt end)
+    {
+        for (var i = route.Count - 1; i > 0; i--)
+            if (Same(route[i], route[i - 1])) route.RemoveAt(i);
+        if (route.Count < 3 || !Same(route[^1], end)) return;
+        Pt corner = route[^2], before = route[^3];
+        double dx = end.X - corner.X, dy = end.Y - corner.Y;
+        if (Math.Abs(dx) + Math.Abs(dy) >= ShortestLeg) return;
+        route[^3] = new Pt(before.X + dx, before.Y + dy);
+        route.RemoveAt(route.Count - 2);
+
+        static bool Same(Pt a, Pt b) => Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y) < 0.01;
+    }
+
+    /// <summary>
+    /// Turns tees and other symbols with three or more connection points so that each drawn line
+    /// meets one of them. Only the lines count, whichever of them the layout treats as the branch.
+    /// </summary>
+    private static void TurnToLines(Graph graph, List<(Edge Edge, List<Pt> Route)> pieces)
+    {
+        var ends = new Dictionary<Node, List<LineEnd>>();
+        foreach (var (edge, route) in pieces)
+        {
+            if (route.Count < 2) continue;
+            var flow = edge.UserData is SysEdge line ? EdgeFlow.Get(line) : FlowSense.Unknown;
+            Add(edge.SourceNode, route, flow, FlowSense.Reverse);
+            Add(edge.TargetNode, Enumerable.Reverse(route).ToList(), flow, FlowSense.Forward);
+        }
+
+        foreach (var (node, lines) in ends)
+        {
+            var placement = SymbolPlacement.Of(node)!;
+            var glyph = placement.Glyph!;
+            var (turns, attached) = PortAssigner.Assign(glyph, glyph.Width, glyph.Height, placement.Snap, lines, true);
+            placement.QuarterTurns = turns;
+            placement.LabelSide = SchematicLayoutEngine.FreeSide(attached, true);
+            SetBox(node, placement);
+        }
+
+        void Add(Node node, List<Pt> route, FlowSense sense, FlowSense inwards)
+        {
+            if (SymbolPlacement.Of(node)?.Glyph is not { Rotates: true, Ports.Count: > 2 }) return;
+            var next = route.FirstOrDefault(p => Math.Abs(p.X - route[0].X) + Math.Abs(p.Y - route[0].Y) > 0.01, route[0]);
+            if (!ends.TryGetValue(node, out var lines)) ends[node] = lines = [];
+            lines.Add(new LineEnd(next.X - route[0].X, next.Y - route[0].Y, sense == FlowSense.Unknown ? null : sense == inwards));
+        }
+    }
+
     private static void SetBox(Node node, SymbolPlacement placement) =>
         node.GeometryNode.BoundaryCurve = CurveFactory.CreateRectangle(placement.DrawnWidth, placement.DrawnHeight, new Point());
 
@@ -228,7 +293,7 @@ internal static class RiserEngine
         {
             var center = node.GeometryNode.Center;
             // Lines to equipment already end on its outline.
-            if (Math.Abs(center.X - end.X) > 0.1 || Math.Abs(-center.Y - end.Y) > 0.1) return end;
+            if (Math.Abs(center.X - end.X) > ShortestLeg || Math.Abs(-center.Y - end.Y) > ShortestLeg) return end;
             var box = node.GeometryNode.BoundingBox;
             double dx = next.X - end.X, dy = next.Y - end.Y;
             var length = Math.Abs(dx) + Math.Abs(dy);

@@ -300,7 +300,7 @@ public static class SchematicLayoutEngine
         return x * along.X - y * along.Y > 1e-6;
     }
 
-    private static Side FreeSide(Attachment[] ends, bool horizontal)
+    internal static Side FreeSide(Attachment[] ends, bool horizontal)
     {
         Side[] preferred = horizontal
             ? [Side.Bottom, Side.Top, Side.Right, Side.Left]

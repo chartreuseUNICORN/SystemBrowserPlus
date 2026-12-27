@@ -5,6 +5,7 @@ using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 using SbPlus.Core.Riser;
 using SbPlus.Core.Settings;
+using SbPlus.Core.Symbols;
 using Xunit;
 using Edge = Microsoft.Msagl.Drawing.Edge;
 
@@ -55,6 +56,29 @@ public class RiserLayoutTests
     /// <summary>Two lines on top of each other would show a connection the model does not have.</summary>
     [Theory, MemberData(nameof(Systems))]
     public void NoTwoLines_ShareAStretch(string system) => Assert.Null(FirstOverlap(Get(system).Draw()));
+
+    /// <summary>A tee faces the lines that are drawn to it, also between two pumps one above the other.</summary>
+    [Theory, MemberData(nameof(Systems))]
+    public void Tees_HaveAConnectionPoint_WhereEachLineArrives(string system)
+    {
+        var graph = Get(system).Draw();
+        var tee = SymbolLibrary.Get(SymbolKind.Tee);
+        var tees = graph.Nodes.Where(n => SymbolPlacement.Of(n)?.Glyph == tee).ToList();
+        Assert.NotEmpty(tees);
+        foreach (var node in tees)
+        {
+            var placement = SymbolPlacement.Of(node)!;
+            var center = node.GeometryNode.Center;
+            var points = tee!.Ports.Select(p => placement.Rotated(p.X, p.Y)).ToList();
+            foreach (var edge in node.Edges)
+            {
+                var curve = edge.GeometryEdge.Curve;
+                var end = edge.SourceNode == node ? curve.Start : curve.End;
+                Assert.True(points.Any(p => Math.Abs(center.X + p.X - end.X) < 0.5 && Math.Abs(center.Y - p.Y - end.Y) < 0.5),
+                    $"{edge.Source}-{edge.Target} misses the connection points of {node.Id}");
+            }
+        }
+    }
 
     [Theory, MemberData(nameof(Systems))]
     public void PipeSizes_StayClearOfComponents(string system)
