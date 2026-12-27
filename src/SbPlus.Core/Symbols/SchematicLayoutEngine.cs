@@ -281,26 +281,23 @@ public static class SchematicLayoutEngine
         edge.UserData is SysEdge line ? (atSource ? line.SourceEnd : line.TargetEnd)?.ConnectorId : null;
 
     /// <summary>
-    /// For each line end, which other one leaves the component the opposite way in the model. Turns
+    /// For each line end, which other one it runs straight on to in the model. Turns
     /// may be drawn any way, but a straight run has to stay straight and its branches to turn off it.
     /// </summary>
     private static int?[] StraightRuns(SysNode? component, List<(Edge Edge, bool AtSource)> incident)
     {
-        // Within 30 degrees of opposite; a lateral branch turns at least 45.
-        const double limit = -0.86;
-        var normals = incident.Select(i => i.Edge.UserData is SysEdge line
-            ? (i.AtSource ? line.SourceEnd : line.TargetEnd)?.WorldNormal
-            : null).ToList();
         var result = new int?[incident.Count];
-        // A tap reports the direction of the duct or pipe it is cut into, not its own.
-        if (component?.Metadata.ContainsKey("TapIndex") == true) return result;
+        if (component is null) return result;
 
-        for (var i = 0; i < incident.Count; i++)
+        var ends = incident.Select(i => (
+            Line: i.Edge.UserData as SysEdge,
+            Far: SymbolPlacement.Of(i.AtSource ? i.Edge.TargetNode : i.Edge.SourceNode)?.Component)).ToList();
+        for (var i = 0; i < ends.Count; i++)
         {
-            for (var j = i + 1; j < incident.Count && result[i] is null; j++)
+            for (var j = i + 1; j < ends.Count && result[i] is null; j++)
             {
-                if (result[j] is not null || normals[i] is not { } a || normals[j] is not { } b
-                    || a.X * b.X + a.Y * b.Y + a.Z * b.Z > limit) continue;
+                if (result[j] is not null || ends[i] is not { Line: { } a, Far: { } farA } || ends[j] is not { Line: { } b, Far: { } farB }
+                    || !JunctionRun.Joins(component, a, farA, b, farB)) continue;
                 result[i] = j;
                 result[j] = i;
             }

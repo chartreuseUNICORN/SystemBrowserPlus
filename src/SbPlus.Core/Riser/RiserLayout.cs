@@ -271,8 +271,7 @@ internal sealed class RiserLayout
         return right + PipeGap;
     }
 
-    internal double InnerWidth(Conductor conductor) => InnerWidth(conductor.Inner);
-    private double InnerWidth(List<string> ids) => ids.Sum(id => _extent(id).Width + 14);
+    internal double InnerWidth(Conductor conductor) => conductor.Inner.Sum(id => _extent(id).Width + 14);
 
     private static double Spread(int index, int count, double height) =>
         count == 2 ? (index - 0.5) * Math.Min(PipeGap, height / 2) : height * ((index + 1.0) / (count + 1) - 0.5);
@@ -452,45 +451,157 @@ internal sealed class RiserLayout
     }
 
     /// <summary>
-    /// Puts the valves and fittings of each line on its longest level stretch. A tee where the main
-    /// runs on to a dead end goes on a bend, so that the dead end can be drawn in line with the main.
+    /// Valves and fittings that share a part of a line: the whole line, or what lies between the
+    /// tees that go on its bends, given as the first and last point of the route.
+    /// </summary>
+    private sealed record Part(List<string> Ids, int First, int Last);
+
+    private IEnumerable<Part> Parts(Conductor conductor, List<Pt> route)
+    {
+        var (node, point) = (0, 0);
+        foreach (var (tee, bend) in TeesOnBends(conductor, route))
+        {
+            if (tee > node) yield return new Part(conductor.Inner.GetRange(node, tee - node), point, bend);
+            (node, point) = (tee + 1, bend);
+        }
+
+        if (conductor.Inner.Count > node)
+            yield return new Part(conductor.Inner.GetRange(node, conductor.Inner.Count - node), point, route.Count - 1);
+    }
+
+    /// <summary>A clear piece of a line, measured along it: X when it is level, else Y.</summary>
+    private readonly record struct Stretch(bool IsLevel, double Line, double Low, double High, bool Forward)
+    {
+        public double Length => High - Low;
+        public Pt At(double along) => IsLevel ? new Pt(along, Line) : new Pt(Line, along);
+    }
+
+    /// <summary>Space kept free beside a symbol on a line.</summary>
+    private const double SymbolGap = 6;
+
+    private static bool IsSquare(Pt a, Pt b) => (Math.Abs(a.X - b.X) < 0.01) != (Math.Abs(a.Y - b.Y) < 0.01);
+
+    private double LongSide(string id) => _extent(id) is var e ? Math.Max(e.Width, e.Height) : 0;
+
+    /// <summary>
+    /// Spreads the valves and fittings of each line over a clear stretch of it: a level one when it
+    /// has the room. When none has, the drawing is pulled apart there. A tee where the main runs on
+    /// to a dead end goes on a bend, so that the dead end can be drawn in line with the main.
     /// </summary>
     private void PlaceInnerNodes()
     {
         foreach (var (conductor, route) in Routes)
-        {
-            var (node, point) = (0, 0);
-            foreach (var (tee, bend) in TeesOnBends(conductor, route))
-            {
-                Spread(conductor.Inner.GetRange(node, tee - node), route.GetRange(point, bend - point + 1));
-                Positions[conductor.Inner[tee]] = route[bend];
-                (node, point) = (tee + 1, bend);
-            }
+            foreach (var (tee, bend) in TeesOnBends(conductor, route)) Positions[conductor.Inner[tee]] = route[bend];
 
-            Spread(conductor.Inner.GetRange(node, conductor.Inner.Count - node), route.GetRange(point, route.Count - point));
+        foreach (var conductor in Routes.Keys.ToList())
+        {
+            foreach (var part in Parts(conductor, Routes[conductor]).ToList())
+            {
+                var line = Routes[conductor];
+                if (!Enumerable.Range(part.First + 1, part.Last - part.First).Any(i => IsSquare(line[i - 1], line[i])))
+                {
+                    // A line from a point back to itself: nothing to spread along.
+                    foreach (var id in part.Ids) Positions[id] = line[part.First];
+                    continue;
+                }
+
+                var sizes = part.Ids.Select(LongSide).ToList();
+                var room = sizes.Sum() + (sizes.Count + 1) * SymbolGap;
+                var place = StretchFor(conductor, part, sizes.Max(), room);
+                if (place.Length < room)
+                {
+                    var missing = room - place.Length;
+                    Widen(place, missing);
+                    place = place with { High = place.High + missing };
+                }
+
+                var gap = (place.Length - sizes.Sum()) / (sizes.Count + 1);
+                var along = place.Low + gap;
+                for (var i = 0; i < sizes.Count; i++)
+                {
+                    var next = place.Forward ? i : sizes.Count - 1 - i;
+                    Positions[part.Ids[next]] = place.At(along + sizes[next] / 2);
+                    along += sizes[next] + gap;
+                }
+            }
+        }
+    }
+
+    private Stretch StretchFor(Conductor conductor, Part part, double thickness, double room)
+    {
+        var route = Routes[conductor];
+        return Enumerable.Range(part.First + 1, part.Last - part.First).Where(i => IsSquare(route[i - 1], route[i]))
+            .SelectMany(i => ClearStretches(conductor, part, route, i, thickness))
+            .OrderByDescending(s => s.IsLevel && s.Length >= room).ThenByDescending(s => s.Length >= room)
+            .ThenByDescending(s => s.IsLevel).ThenByDescending(s => s.Length).First();
+    }
+
+    /// <summary>What other lines and symbols leave free of one stretch of a line; never empty.</summary>
+    private List<Stretch> ClearStretches(Conductor conductor, Part part, List<Pt> route, int i, double thickness)
+    {
+        Pt a = route[i - 1], b = route[i];
+        var level = Math.Abs(a.Y - b.Y) < 0.01;
+        double Along(Pt p) => level ? p.X : p.Y;
+        double Across(Pt p) => level ? p.Y : p.X;
+        var line = Across(a);
+        double low = Math.Min(Along(a), Along(b)), high = Math.Max(Along(a), Along(b));
+
+        var blocked = new List<(double Low, double High)>();
+        foreach (var (id, at) in Positions)
+        {
+            if (part.Ids.Contains(id)) continue;
+            var size = _extent(id);
+            // Tees may still be turned, so they count as square.
+            var isTee = !_skeleton.IsEquipment(id) && !_skeleton.IsPump(id);
+            var half = (isTee ? LongSide(id) : level ? size.Width : size.Height) / 2;
+            var halfAcross = (isTee ? LongSide(id) : level ? size.Height : size.Width) / 2;
+            if (Math.Abs(Across(at) - line) < halfAcross + thickness / 2 + 1) blocked.Add((Along(at) - half, Along(at) + half));
         }
 
-        void Spread(List<string> ids, List<Pt> route)
+        foreach (var (other, points) in Routes)
         {
-            if (ids.Count == 0) return;
-            var best = 1;
-            var width = InnerWidth(ids);
-            double Score(int i)
+            for (var p = 1; p < points.Count; p++)
             {
-                Pt a = route[i - 1], b = route[i];
-                var length = Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y);
-                return length >= width && a.Y == b.Y ? length + 1000 : length;
+                if (other == conductor && p == i) continue;
+                double from = Math.Min(Across(points[p - 1]), Across(points[p])), to = Math.Max(Across(points[p - 1]), Across(points[p]));
+                if (Math.Abs(Along(points[p - 1]) - Along(points[p])) < 0.01 && from < line + thickness / 2 && to > line - thickness / 2)
+                    blocked.Add((Along(points[p]), Along(points[p])));
             }
+        }
 
-            for (var i = 2; i < route.Count; i++)
-                if (Score(i) > Score(best)) best = i;
+        var result = new List<Stretch>();
+        var start = low;
+        foreach (var block in blocked.Where(o => o.High >= low && o.Low <= high).OrderBy(o => o.Low))
+        {
+            if (block.Low > start) result.Add(new Stretch(level, line, start, block.Low, Along(b) >= Along(a)));
+            start = Math.Max(start, block.High);
+        }
 
-            Pt from = route[best - 1], to = route[best];
-            for (var i = 0; i < ids.Count; i++)
-            {
-                var t = (i + 1.0) / (ids.Count + 1);
-                Positions[ids[i]] = new Pt(from.X + (to.X - from.X) * t, from.Y + (to.Y - from.Y) * t);
-            }
+        if (high > start) result.Add(new Stretch(level, line, start, high, Along(b) >= Along(a)));
+        if (result.Count == 0) result.Add(new Stretch(level, line, (low + high) / 2, (low + high) / 2, Along(b) >= Along(a)));
+        return result;
+    }
+
+    /// <summary>
+    /// Pulls the drawing apart in the middle of a stretch. Everything beyond moves by the same
+    /// amount, so lines stay square, tees keep their shape and nothing new meets.
+    /// </summary>
+    private void Widen(Stretch place, double by)
+    {
+        var sideways = place.IsLevel;
+        double Along(Pt p) => sideways ? p.X : p.Y;
+        // Preferably not through a symbol elsewhere: the lines on its two sides would part from it.
+        var boxes = Positions.Select(p => (At: Along(p.Value), Half: (sideways ? _extent(p.Key).Width : _extent(p.Key).Height) / 2)).ToList();
+        var cut = new[] { 0.5, 0.25, 0.75, 0.02, 0.98 }.Select(t => place.Low + place.Length * t)
+            .OrderBy(c => boxes.Count(s => Math.Abs(s.At - c) < s.Half)).First();
+
+        Pt Move(Pt p) => Along(p) <= cut ? p : sideways ? p with { X = p.X + by } : p with { Y = p.Y + by };
+        foreach (var id in Positions.Keys.ToList()) Positions[id] = Move(Positions[id]);
+        foreach (var line in Routes.Keys.ToList()) Routes[line] = Routes[line].Select(Move).ToList();
+        if (sideways) Right += by;
+        else
+        {
+            for (var i = 0; i < Floors.Count; i++) Floors[i] = (Floors[i].Name, Move(new Pt(0, Floors[i].Y)).Y);
         }
     }
 
@@ -685,10 +796,12 @@ internal sealed class RiserLayout
                 {
                     var draw = new Drawer(this, tree, near, path.Conductors, start, shared: nearSpan.Overlaps(farSpan) ? far : []);
                     draw.Place(start, min - PipeGap, null, Travel.None, null);
+                    // Sub-headers grow towards the plant; make room for them.
+                    if (draw.MaxX > min - PipeGap) draw.Shift(min - PipeGap - draw.MaxX);
                     from = _layout.Positions[start];
                 }
 
-                var foot = min - PipeGap - (IsEnd(start) || SouthIsFree(tree, start, path.Conductors) ? 0 : Step / 1.5);
+                var foot = Math.Min(from.X, min - PipeGap) - (IsEnd(start) || SouthIsFree(tree, start, path.Conductors) ? 0 : Step / 1.5);
                 _entry = [from, new Pt(foot, from.Y), new Pt(foot, y)];
                 from = new Pt(foot, y);
             }

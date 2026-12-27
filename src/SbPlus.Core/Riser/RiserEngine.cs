@@ -273,15 +273,27 @@ internal static class RiserEngine
         }
 
         (int X, int Y)[] choices = [.. straight, (0, 1), (1, 0), (0, -1), (-1, 0)];
-        var (freeX, freeY) = choices.Where(d => !used.Contains(d)).DefaultIfEmpty((1, 0)).First();
         // Measured from the outline, so a stub on equipment is not hidden under its symbol.
         var box = graph.FindNode(parent).GeometryNode.BoundingBox;
-        var to = new Pt(at.X + freeX * (24 + box.Width / 2), at.Y + freeY * (24 + box.Height / 2));
+        var size = ExtentOf(graph.FindNode(stub));
+        var half = Math.Max(size.Width, size.Height) / 2;
+        var to = choices.Where(d => !used.Contains(d)).DefaultIfEmpty((X: 1, Y: 0))
+            .SelectMany(d => new[] { 24, 15, 40 }.Select(far => new Pt(at.X + d.X * (far + box.Width / 2), at.Y + d.Y * (far + box.Height / 2))))
+            .OrderBy(p => positions.Any(o => o.Key != parent && Covers(o.Key, o.Value, p))).First();
         positions[stub] = to;
         // A dead end faces the pipe it closes, whichever way that pipe is thought to flow.
         Turn(graph.FindNode(stub), at, to);
         if (lines.TryGetValue(Key(stub, parent), out var queue) && queue.TryDequeue(out var drawn))
             yield return (drawn, drawn.Source == parent ? [at, to] : [to, at]);
+
+        bool Covers(string id, Pt center, Pt p)
+        {
+            var e = ExtentOf(graph.FindNode(id));
+            // A tee may still be turned, so it counts as square.
+            var isFixed = skeleton.IsEquipment(id) || skeleton.IsPump(id);
+            var (width, height) = isFixed ? (e.Width, e.Height) : (Math.Max(e.Width, e.Height), Math.Max(e.Width, e.Height));
+            return Math.Abs(center.X - p.X) < width / 2 + half && Math.Abs(center.Y - p.Y) < height / 2 + half;
+        }
 
         static (int, int) Heading(Pt a, Pt b) =>
             (Math.Abs(b.X - a.X) < 0.01 ? 0 : Math.Sign(b.X - a.X), Math.Abs(b.Y - a.Y) < 0.01 ? 0 : Math.Sign(b.Y - a.Y));

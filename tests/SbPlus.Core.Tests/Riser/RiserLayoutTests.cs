@@ -176,12 +176,16 @@ public class RiserLayoutTests
     }
 
     [Theory, MemberData(nameof(Systems))]
-    public void Components_DoNotOverlap(string system)
+    public void Components_DoNotOverlap(string system) => Assert.Null(FirstCollision(Get(system).Draw()));
+
+    /// <summary>Two symbols on top of each other.</summary>
+    internal static string? FirstCollision(Graph graph)
     {
-        var nodes = Get(system).Draw().Nodes.ToList();
+        var nodes = graph.Nodes.ToList();
         for (var i = 0; i < nodes.Count; i++)
             for (var j = i + 1; j < nodes.Count; j++)
-                Assert.False(nodes[i].GeometryNode.BoundingBox.Intersects(nodes[j].GeometryNode.BoundingBox), $"{nodes[i].Id} on {nodes[j].Id}");
+                if (nodes[i].GeometryNode.BoundingBox.Intersects(nodes[j].GeometryNode.BoundingBox)) return $"{nodes[i].Id} on {nodes[j].Id}";
+        return null;
     }
 
     [Fact]

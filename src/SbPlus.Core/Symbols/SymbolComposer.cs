@@ -31,7 +31,7 @@ public static class SymbolComposer
             var glyph = catalog.Get(style.Symbol);
             if (glyph is null)
             {
-                msagl.UserData = new SymbolPlacement { Symbol = nameof(SymbolKind.Plain), Snap = style.Snap, RunIn = style.RunIn };
+                msagl.UserData = new SymbolPlacement { Component = node, Symbol = nameof(SymbolKind.Plain), Snap = style.Snap, RunIn = style.RunIn };
                 continue;
             }
 

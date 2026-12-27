@@ -2,6 +2,7 @@ using Microsoft.Msagl.Core.Geometry;
 using Microsoft.Msagl.Core.Geometry.Curves;
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Layout;
+using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Model;
 using SbPlus.Core.Settings;
 using SbPlus.Core.Symbols;
@@ -132,6 +133,33 @@ public class SchematicLayoutEngineTests
             var end = edge.Source == "t" ? Line(edge)[0] : Line(edge)[^1];
             Assert.Equal(other == branch, (end - stem).Length < 0.5);
         }
+    }
+
+    /// <summary>A tap has the direction of the pipe it is cut into, so only its connector tells it from the run.</summary>
+    [Fact]
+    public void Tap_LeavesTheRunStraight_WhenFedThroughTheTap()
+    {
+        SysNode Pipe(string id, long element) => Node(id, NodeKind.Junction, "Pipes", "Pipe") with
+        {
+            ElementId = element,
+            Metadata = new Dictionary<string, object?> { ["TapIndex"] = 0, [DuctTreeLayout.TapConnectorKey] = 7 },
+        };
+        EdgeEndpoint End(int id, double x) => new() { ConnectorId = id, WorldNormal = new Vector3(x, 0, 0) };
+        var system = new SystemGraph
+        {
+            SystemTypeName = "S", Discipline = Discipline.Piping, RootNodeId = "in",
+            Nodes = [Valve("in"), Pipe("t", 500), Valve("a"), Valve("b")],
+            Edges =
+            [
+                Edge("in", "t") with { TargetEnd = End(7, 1) },
+                Edge("t", "a") with { SourceEnd = End(0, -1) },
+                Edge("t", "b") with { SourceEnd = End(1, 1) },
+            ],
+        };
+        var graph = Draw(system, TopDown);
+        var center = graph.FindNode("t").GeometryNode.Center;
+        var run = graph.Edges.Where(e => e.Source == "t").Select(e => Line(e)[0] - center).ToList();
+        Assert.True((run[0] + run[1]).Length < 0.5, $"{run[0]} and {run[1]} are not opposite");
     }
 
     public static TheoryData<bool, SnapMode> Layouts => new()
