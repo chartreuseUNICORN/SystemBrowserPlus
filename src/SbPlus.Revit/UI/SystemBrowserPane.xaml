@@ -40,7 +40,7 @@
                           Command="{Binding ToggleInspectModeCommand}"
                           Content="Inspect"
                           Padding="6,2" Margin="8,0,0,0"
-                          ToolTip="Toggle inspect mode — hover nodes for analysis data" />
+                          ToolTip="Toggle inspect mode: hover a component or a line to see its flow or load" />
 
             <ToggleButton IsChecked="{Binding ShowCriticalPath, Mode=OneWay}"
                           Command="{Binding ToggleCriticalPathCommand}"
@@ -52,7 +52,7 @@
                           Command="{Binding ToggleInsertCommand}"
                           Content="Insert"
                           Padding="6,2" Margin="4,0,0,0"
-                          ToolTip="Drag a valve or other inline component onto a pipe run to add it to the model" />
+                          ToolTip="Drag a valve or other inline component onto a pipe or duct run to add it to the model" />
 
             <Button DockPanel.Dock="Right"
                     Command="{Binding ToggleSettingsCommand}"
@@ -110,7 +110,7 @@
                     BorderThickness="0,0,1,0"
                     Panel.ZIndex="15">
                 <DockPanel Margin="8">
-                    <TextBlock DockPanel.Dock="Top" Text="Drag onto a pipe run"
+                    <TextBlock DockPanel.Dock="Top" Text="Drag onto a pipe or duct run"
                                FontWeight="SemiBold" Margin="0,0,0,4"
                                Foreground="{DynamicResource SbTextForeground}" />
                     <TextBox DockPanel.Dock="Top" Margin="0,0,0,4"
