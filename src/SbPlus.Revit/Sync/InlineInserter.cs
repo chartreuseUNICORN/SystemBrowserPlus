@@ -62,12 +62,12 @@ public static class InlineInserter
 
         using var group = new TransactionGroup(doc, $"Insert {symbol.FamilyName}");
         group.Start();
+        ElementId instanceId;
+        string message;
         try
         {
-            var result = InsertInGroup(doc, request, symbol, pieces);
+            (instanceId, message) = InsertInGroup(doc, request, symbol, pieces);
             group.Assimilate();
-            uidoc.Selection.SetElementIds([result.InstanceId]);
-            return new(true, result.Message);
         }
         catch (InsertRefusedException ex)
         {
@@ -80,6 +80,18 @@ public static class InlineInserter
             DebugLog.Write("Insert", $"FAILED, rolled back: {ex}");
             return new(false, $"Not inserted, and the model is unchanged: {ex.Message}");
         }
+
+        // The component is in the model from here on, so nothing below may report a failed insert.
+        try
+        {
+            uidoc.Selection.SetElementIds([instanceId]);
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("Insert", $"Inserted, but could not select {instanceId}: {ex.Message}");
+        }
+
+        return new(true, message);
     }
 
     private static Domain DomainOf(Discipline discipline) =>
@@ -104,7 +116,7 @@ public static class InlineInserter
             // whether it fits. A first guess that ignores length picks the line to size against.
             var guess = RunPlacement.Locate(corePieces, distance, 0, EndClearance);
             if (guess.Outcome != PlacementOutcome.Placed)
-                throw Refuse(doc, symbol, guess);
+                throw Refuse(doc, symbol, guess, pieces, distance);
 
             var nearest = (MEPCurve)doc.GetElement(pieces[guess.PieceIndex].ElementId);
             var instance = Place(doc, symbol, nearest, pieces[guess.PieceIndex].Start);
@@ -112,7 +124,7 @@ public static class InlineInserter
 
             placement = RunPlacement.Locate(corePieces, distance, length, EndClearance);
             if (placement.Outcome != PlacementOutcome.Placed)
-                throw Refuse(doc, symbol, placement);
+                throw Refuse(doc, symbol, placement, pieces, distance);
 
             var piece = pieces[placement.PieceIndex];
             var line = (MEPCurve)doc.GetElement(piece.ElementId);
@@ -437,10 +449,18 @@ public static class InlineInserter
             throw new InsertRefusedException($"That {Noun(line)} is checked out by {owner}.");
     }
 
-    private static InsertRefusedException Refuse(Document doc, FamilySymbol symbol, Placement placement) => new(
-        placement.Outcome == PlacementOutcome.NotStraight
-            ? "Not inserted: that spot is on a fitting or a flexible part. Drop it on a straight stretch."
-            : $"Not inserted: {symbol.FamilyName} doesn't fit there. It needs at least {Length(doc, placement.RequiredLength)} of straight length, and that stretch has {Length(doc, placement.AvailableLength)}.");
+    private static InsertRefusedException Refuse(
+        Document doc, FamilySymbol symbol, Placement placement, List<MeasuredPiece> pieces, double distance)
+    {
+        if (placement.Outcome != PlacementOutcome.NotStraight)
+            return new($"Not inserted: {symbol.FamilyName} doesn't fit there. It needs at least {Length(doc, placement.RequiredLength)} of straight length, and that stretch has {Length(doc, placement.AvailableLength)}.");
+
+        // The drawing leaves out elbows and other plain fittings, so say what is in the way.
+        var at = RunPlacement.PieceAt(pieces.Select(p => p.Piece).ToList(), distance);
+        return new(at < 0
+            ? "Not inserted: there is no straight pipe or duct at that spot."
+            : $"Not inserted: in the model that spot is on {doc.GetElement(pieces[at].ElementId).Name} ({Describe(doc, pieces[at].ElementId)}), which the drawing may not show. Drop it a little further along the line.");
+    }
 
     private static string Describe(Document doc, ElementId id) =>
         doc.GetElement(id) is { } element ? $"{element.Category?.Name ?? element.Name}, id {id.Value}" : $"id {id.Value}";

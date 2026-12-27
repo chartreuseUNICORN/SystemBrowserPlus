@@ -49,6 +49,8 @@ public class RunPlacementTests
 
         Assert.Equal(PlacementOutcome.NotStraight, result.Outcome);
         Assert.Equal(-1, result.PieceIndex);
+        Assert.Equal(1, RunPlacement.PieceAt(Run, 3.1)); // names what is in the way
+        Assert.Equal(-1, RunPlacement.PieceAt([], 3.1));
     }
 
     [Fact]

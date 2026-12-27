@@ -141,8 +141,12 @@ internal sealed class RunMeasurer(Domain domain)
 
     /// <summary>How far a branch reaches along the line from its centre; the larger side of a
     /// rectangular one, because it may be turned either way.</summary>
-    private static double HalfWidth(Connector tap) =>
-        tap.Shape == ConnectorProfileType.Round ? tap.Radius : Math.Max(tap.Width, tap.Height) / 2;
+    private static double HalfWidth(Connector tap)
+    {
+        // Read from the branch: the line's own connector there might report the line's size.
+        var branch = Neighbours(tap).FirstOrDefault() ?? tap;
+        return branch.Shape == ConnectorProfileType.Round ? branch.Radius : Math.Max(branch.Width, branch.Height) / 2;
+    }
 
     private static void Add(
         List<MeasuredPiece> pieces, int nodeIndex, Element element, XYZ start, XYZ end,
