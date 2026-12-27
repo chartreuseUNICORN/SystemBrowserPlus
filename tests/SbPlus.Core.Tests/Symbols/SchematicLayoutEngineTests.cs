@@ -407,4 +407,15 @@ public class SchematicLayoutEngineTests
         SchematicLayoutEngine.Reroute(graph);
         Assert.All(tee.SelfEdges, e => Assert.True(e.GeometryEdge.Curve.BoundingBox.Right > tee.GeometryNode.BoundingBox.Right));
     }
+
+    /// <summary>A run-in longer than the gap it crosses: the line used to go up 14 and come back 6, so
+    /// one spot on it read as two different places on the pipe.</summary>
+    [Fact]
+    public void ALine_NeverDoublesBackOnItself()
+    {
+        var route = SchematicLayoutEngine.Simplify([new(0, 0), new(0, 14), new(0, 8), new(50, 8), new(64, 8), new(60, 8)]);
+
+        Assert.Equal([new(0, 0), new(0, 8), new(60, 8)], route);
+        Assert.Equal([new Microsoft.Msagl.Core.Geometry.Point(0, 0)], SchematicLayoutEngine.Simplify([new(0, 0), new(0, 14), new(0, 0)]));
+    }
 }
