@@ -213,6 +213,15 @@ public sealed class ElectricalExtractor : ISystemExtractor
         }
         catch { /* only meaningful for panel-to-panel feeds */ }
 
+        if (WireSizeOf(circuit) is { } wireSize)
+            meta["WireSize"] = wireSize;
+
+        return meta;
+    }
+
+    /// <summary>The circuit's wire or cable size as text, or null when it has none.</summary>
+    internal static string? WireSizeOf(ElectricalSystem circuit)
+    {
         try
         {
 #if REVIT2026_OR_GREATER
@@ -223,12 +232,13 @@ public sealed class ElectricalExtractor : ISystemExtractor
 #else
             var wireSize = circuit.WireSizeString;
 #endif
-            if (!string.IsNullOrEmpty(wireSize))
-                meta["WireSize"] = wireSize;
+            return string.IsNullOrEmpty(wireSize) ? null : wireSize;
         }
-        catch { /* wire type may not be assigned */ }
-
-        return meta;
+        catch
+        {
+            // A wire type may not be assigned.
+            return null;
+        }
     }
 
     private static Dictionary<string, object?>? BuildPanelMetadata(

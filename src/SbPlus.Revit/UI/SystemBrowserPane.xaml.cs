@@ -7,6 +7,7 @@ using System.Windows.Media.Imaging;
 using Autodesk.Revit.UI;
 using Microsoft.Msagl.Drawing;
 using Microsoft.Msagl.WpfGraphControl;
+using SbPlus.Core.Editing;
 using SbPlus.Core.Inspection;
 using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Riser;
@@ -254,8 +255,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         {
             if (obj?.DrawingObject is Node inspectNode)
                 _ = _viewModel.RequestInspectDataAsync(inspectNode.Id);
-            else if (obj?.DrawingObject is Microsoft.Msagl.Drawing.Edge inspectEdge)
-                _ = _viewModel.RequestEdgeInspectDataAsync(inspectEdge.Source, inspectEdge.Target);
+            else if (LinesAt(e) is { Count: > 0 } lines)
+                _ = _viewModel.RequestEdgeInspectDataAsync(lines);
             else
                 _ = _viewModel.RequestInspectDataAsync(null);
 
@@ -277,6 +278,19 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         {
             GraphPanel.ToolTip = null;
         }
+    }
+
+    /// <summary>The lines under the pointer, by distance and not by the viewer's exact hit test: they are
+    /// thin, and those that leave one connection point lie on top of each other.</summary>
+    private IReadOnlyList<EdgeHit> LinesAt(MouseEventArgs e)
+    {
+        const double Reach = 8;
+        if (_viewer?.Graph is not { } graph || GraphCanvas() is not { } canvas) return [];
+
+        var scale = Math.Abs(_viewer.Transform[0, 0]);
+        if (scale <= 0) return [];
+        var at = e.GetPosition(canvas);
+        return EdgeHitTester.AllNearest(graph, new Microsoft.Msagl.Core.Geometry.Point(at.X, at.Y), Reach / scale);
     }
 
     private void OnGraphPanelLayoutUpdated(object? sender, EventArgs e)

@@ -234,6 +234,18 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return provider.GetInspectData(element, doc, arg.Metadata);
         });
 
+    private readonly AsyncRequestExternalEvent<(IReadOnlyList<IReadOnlyList<RunStop>> Runs, Discipline Discipline), List<RunReading>?> _inspectRunsEvent =
+        new((app, arg) =>
+        {
+            if (app.ActiveUIDocument?.Document is not { } doc) return null;
+            var domain = arg.Discipline == Discipline.Duct ? Domain.DomainHvac : Domain.DomainPiping;
+            var readings = arg.Runs.Select(stops => RunInspector.Read(doc, stops, domain)).ToList();
+            return readings.Any(r => r is null) ? null : readings.OfType<RunReading>().ToList();
+        });
+
+    private readonly AsyncRequestExternalEvent<IReadOnlyList<CircuitLine>, InspectData?> _inspectCircuitsEvent =
+        new((app, lines) => app.ActiveUIDocument?.Document is { } doc ? CircuitInspector.Read(doc, lines) : null);
+
     private readonly AsyncRequestExternalEvent<IReadOnlyList<long>, CriticalPathInfo?> _criticalPathEvent =
         new((app, systemIds) =>
         {
@@ -347,8 +359,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private bool _isPollingParams;
     private string _lastParamMissLog = "";
     private DispatcherTimer? _paramPollTimer;
-    private string? _lastInspectNodeId;
+    private string? _inspectKey;
+    private Func<Task<Action?>>? _pendingInspect;
     private bool _isLoadingInspect;
+    /// <summary>The runs behind the inspected line, and where on them the pointer is.</summary>
+    private IReadOnlyList<RunReading>? _inspectedRuns;
+    private IReadOnlyList<DropCandidate> _inspectedSpots = [];
 
     // Invariant: at most ONE enumerate/extract round-trip is in flight at a time.
     // Nice3point's AsyncRequestExternalEvent<TArg,TResult> holds a single argument and a single
@@ -667,8 +683,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         IsInspectMode = !IsInspectMode;
         if (!IsInspectMode)
         {
-            CurrentInspectData = null;
-            _lastInspectNodeId = null;
+            ResetInspect();
         }
     }
 
@@ -1131,52 +1146,159 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             .ToList();
     }
 
-    public async Task RequestInspectDataAsync(string? nodeId)
+    /// <summary>Shows what is known about a component, or nothing when the pointer is on none.</summary>
+    public Task RequestInspectDataAsync(string? nodeId)
     {
-        if (!IsInspectMode || _isLoadingInspect) return;
+        if (!IsInspectMode || nodeId == _inspectKey) return Task.CompletedTask;
 
-        if (nodeId == _lastInspectNodeId) return;
-        _lastInspectNodeId = nodeId;
+        ResetInspect();
+        if (nodeId is null || _currentGraph?.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { } node)
+            return Task.CompletedTask;
 
-        if (nodeId is null || _currentGraph is null)
+        return InspectAsync(nodeId, async () =>
         {
-            CurrentInspectData = null;
-            return;
+            var data = await ReadNodeAsync(node);
+            return () => CurrentInspectData = data;
+        });
+    }
+
+    /// <summary>
+    /// Shows the flow in the line under the pointer. The runs behind it are read once, so moving along
+    /// the line answers at once.
+    /// </summary>
+    /// <param name="hits">Every line drawn at that spot, nearest first.</param>
+    public Task RequestEdgeInspectDataAsync(IReadOnlyList<EdgeHit> hits)
+    {
+        if (!IsInspectMode || _sourceGraph is not { } source || _currentGraph is null) return Task.CompletedTask;
+
+        if (source.Discipline == Discipline.Electrical)
+            return InspectCircuitsAsync(source, hits);
+
+        var (edge, fraction) = (hits[0].Edge, hits[0].Fraction);
+        _inspectedSpots = ResolveDropOnEdge(edge.Source, edge.Target, fraction);
+
+        var key = $"{edge.Source}→{edge.Target}";
+        if (key == _inspectKey)
+        {
+            ShowInspectedRuns();
+            return Task.CompletedTask;
         }
 
-        var node = _currentGraph.Nodes.FirstOrDefault(n => n.Id == nodeId);
-        if (node is null)
+        ResetInspect();
+        var runs = _inspectedSpots.Select(s => StopsOf(s.Run)).OfType<List<RunStop>>().ToList();
+        if (runs.Count == 0)
         {
-            CurrentInspectData = null;
-            return;
+            _inspectKey = key;
+            CurrentInspectData = new InspectData { Title = "No modeled pipe or duct behind this line" };
+            return Task.CompletedTask;
         }
+
+        return InspectAsync(key, async () =>
+        {
+            var readings = await _inspectRunsEvent.RaiseAsync((runs, source.Discipline));
+            return () =>
+            {
+                _inspectedRuns = readings;
+                if (readings is null)
+                    CurrentInspectData = new InspectData { Title = "This line could not be matched to the model" };
+                else
+                    ShowInspectedRuns();
+            };
+        });
+    }
+
+    private Task InspectCircuitsAsync(SystemGraph source, IReadOnlyList<EdgeHit> hits)
+    {
+        var elements = source.Nodes.ToDictionary(n => n.Id, n => n.ElementId);
+        var lines = hits
+            .Select(h => h.Edge.UserData)
+            .OfType<SysEdge>()
+            .SelectMany(e => CircuitLines.Behind(source, e))
+            .Where(e => elements.ContainsKey(e.SourceId) && elements.ContainsKey(e.TargetId))
+            .Select(e => new CircuitLine(
+                e.Metadata.GetValueOrDefault(OneLineView.CircuitIdKey) as long?, elements[e.SourceId], elements[e.TargetId]))
+            .Distinct()
+            .ToList();
+
+        // The nearest of several lines changes as the pointer moves, but the set does not.
+        var key = string.Join("|", lines.Select(l => $"{l.CircuitId}:{l.PanelId}→{l.LoadId}").OrderBy(k => k, StringComparer.Ordinal));
+        if (key == _inspectKey) return Task.CompletedTask;
+
+        ResetInspect();
+        return InspectAsync(key, async () =>
+        {
+            var data = await _inspectCircuitsEvent.RaiseAsync(lines);
+            return () => CurrentInspectData = data;
+        });
+    }
+
+    private void ShowInspectedRuns()
+    {
+        if (_inspectedRuns is not { } runs || runs.Count != _inspectedSpots.Count) return;
+        CurrentInspectData = RunInspection.Describe(runs.Select((run, i) => (run, _inspectedSpots[i].At)).ToList());
+    }
+
+    private void ResetInspect()
+    {
+        _inspectKey = null;
+        _pendingInspect = null;
+        _inspectedRuns = null;
+        CurrentInspectData = null;
+    }
+
+    /// <summary>
+    /// Reads from the model, one request at a time because each event holds only one. While one runs only
+    /// the latest target is kept, and an answer for a target the pointer has left is dropped.
+    /// </summary>
+    private async Task InspectAsync(string key, Func<Task<Action?>> read)
+    {
+        _inspectKey = key;
+        _pendingInspect = read;
+        if (_isLoadingInspect) return;
 
         _isLoadingInspect = true;
         try
         {
-            var data = await _inspectDataEvent.RaiseAsync((node.ElementId, _currentGraph.Discipline, node.Metadata));
-            if (data is not null && _currentGraph.CriticalPath is { } cp && cp.ElementIds.Contains(node.ElementId))
+            while (_pendingInspect is { } next)
             {
-                var enriched = new List<InspectProperty>(data.Properties)
+                _pendingInspect = null;
+                var target = _inspectKey;
+                Action? show = null;
+                try
                 {
-                    new("Critical Path", "Yes"),
-                };
-                if (cp.ElementPressureDrops.TryGetValue(node.ElementId, out var drop))
-                    enriched.Add(new InspectProperty("Section Pressure Drop", NumberText.Format($"{drop:F4}", CultureInfo.CurrentCulture), "Pa (internal)"));
-                if (cp.TotalPressureLoss > 0)
-                    enriched.Add(new InspectProperty("Total Path Loss", NumberText.Format($"{cp.TotalPressureLoss:F4}", CultureInfo.CurrentCulture), "Pa (internal)"));
-                data = data with { Properties = enriched };
+                    show = await next();
+                }
+                catch (Exception ex)
+                {
+                    DebugLog.Write("Inspect", $"Read failed: {ex}");
+                }
+
+                if (_inspectKey == target && _pendingInspect is null) show?.Invoke();
             }
-            CurrentInspectData = data;
-        }
-        catch
-        {
-            CurrentInspectData = null;
         }
         finally
         {
             _isLoadingInspect = false;
         }
+    }
+
+    private async Task<InspectData?> ReadNodeAsync(SysNode node)
+    {
+        if (_currentGraph is not { } graph) return null;
+
+        var data = await _inspectDataEvent.RaiseAsync((node.ElementId, graph.Discipline, node.Metadata));
+        if (data is null || graph.CriticalPath is not { } cp || !cp.ElementIds.Contains(node.ElementId))
+            return data;
+
+        var enriched = new List<InspectProperty>(data.Properties)
+        {
+            new("Critical Path", "Yes"),
+        };
+        if (cp.ElementPressureDrops.TryGetValue(node.ElementId, out var drop))
+            enriched.Add(new InspectProperty("Section Pressure Drop", NumberText.Format($"{drop:F4}", CultureInfo.CurrentCulture), "Pa (internal)"));
+        if (cp.TotalPressureLoss > 0)
+            enriched.Add(new InspectProperty("Total Path Loss", NumberText.Format($"{cp.TotalPressureLoss:F4}", CultureInfo.CurrentCulture), "Pa (internal)"));
+        return data with { Properties = enriched };
     }
 
     public static void RegisterInspectProvider(IInspectDataProvider provider)
@@ -1489,6 +1611,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         (var reduced, _currentGraph, _) = DeriveDisplayGraph(_sourceGraph);
 
         _elementIdMap = ElementIdMap.Build(_currentGraph);
+        ResetInspect();
         _lastKnownSelection = [];
         HighlightedNodeIds = null;
         HighlightedEdgeKeys = null;
@@ -1514,6 +1637,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _sourceGraph = null;
         _currentGraph = null;
         _elementIdMap = null;
+        ResetInspect();
         _displayedIds = [];
         _lastKnownSelection = [];
         HighlightedNodeIds = null;
@@ -1599,50 +1723,6 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         return sb.ToString();
     }
 
-    public Task RequestEdgeInspectDataAsync(string? sourceId, string? targetId)
-    {
-        if (!IsInspectMode) return Task.CompletedTask;
-
-        var edgeKey = sourceId is not null && targetId is not null ? $"{sourceId}→{targetId}" : null;
-        if (edgeKey == _lastInspectNodeId) return Task.CompletedTask;
-        _lastInspectNodeId = edgeKey;
-
-        if (sourceId is null || targetId is null || _currentGraph is null)
-        {
-            CurrentInspectData = null;
-            return Task.CompletedTask;
-        }
-
-        var edge = GraphCompactor.FindEdgeUndirected(_currentGraph, sourceId, targetId);
-        if (edge is null || edge.Metadata.Count == 0)
-        {
-            CurrentInspectData = null;
-            return Task.CompletedTask;
-        }
-
-        var props = new List<InspectProperty>();
-        if (edge.Metadata.TryGetValue("CircuitNumber", out var cn) && cn is not null)
-            props.Add(new InspectProperty("Circuit", cn.ToString()!));
-        if (edge.Metadata.TryGetValue("Voltage", out var v) && v is not null)
-            props.Add(new InspectProperty("Voltage", NumberText.Of(v)!));
-        if (edge.Metadata.TryGetValue("Current", out var c) && c is not null)
-            props.Add(new InspectProperty("Apparent Current", NumberText.Of(c)!));
-        if (edge.Metadata.TryGetValue("WireSize", out var ws) && ws is not null)
-            props.Add(new InspectProperty("Wire Size", ws.ToString()!));
-        if (edge.Metadata.TryGetValue("Rating", out var rating) && rating is not null)
-            props.Add(new InspectProperty("Rating", NumberText.Of(rating)!));
-        if (edge.Metadata.TryGetValue("Frame", out var frame) && frame is not null)
-            props.Add(new InspectProperty("Frame", NumberText.Of(frame)!));
-        if (edge.Metadata.TryGetValue("Poles", out var poles) && poles is not null)
-            props.Add(new InspectProperty("Poles", poles.ToString()!));
-
-        CurrentInspectData = props.Count > 0
-            ? new InspectData { Title = $"Power Circuit {cn}", Properties = props }
-            : null;
-
-        return Task.CompletedTask;
-    }
-
     public async Task OnGraphEdgeClicked(string sourceId, string targetId)
     {
         if (_currentGraph is null) return;
@@ -1687,8 +1767,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _lastKnownSelection = [];
         _paramSnapshot = new();
         IsInspectMode = false;
-        CurrentInspectData = null;
-        _lastInspectNodeId = null;
+        ResetInspect();
         ShowCriticalPath = false;
         MsaglGraph = null;
         MsaglGraphUpdated?.Invoke(null);
