@@ -1,14 +1,16 @@
 using System.Globalization;
 using Microsoft.Msagl.Core.Geometry.Curves;
 using Microsoft.Msagl.Drawing;
+using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
 using SbPlus.Core.Settings;
 
 namespace SbPlus.Core.Layout;
 
 public static class MsaglGraphAdapter
 {
-    private static readonly Color CriticalPathColor = new(220, 50, 50);
+    internal static readonly Color CriticalPathColor = new(220, 50, 50);
 
     // The WPF viewer clamps any node whose text-derived size falls below GraphAttr's
     // default MinNodeWidth/MinNodeHeight (13.5 x 9), and Shape.Diamond doubles that
@@ -16,6 +18,12 @@ public static class MsaglGraphAdapter
     // clamp instead of by their LabelMargin. Labelled nodes are always wider than
     // this floor anyway, so lowering it only affects symbol-only/hidden-label nodes.
     private const double MinSymbolNodeSize = 3;
+
+    /// <summary>
+    /// The one weight every line is drawn at, in every discipline and layout. Colour, not weight,
+    /// sets the critical path apart.
+    /// </summary>
+    public const double LineWidth = 1.2;
 
     public static Graph ToDrawingGraph(SystemGraph systemGraph, DisciplineSettings? settings = null)
     {
@@ -34,11 +42,45 @@ public static class MsaglGraphAdapter
 
         var ds = settings ?? DefaultSettingsFor(systemGraph.Discipline);
 
+        var effective = LayoutSelector.Resolve(systemGraph, ds);
+        if (effective == LayoutDirection.Riser)
+            graph.UserData = new RiserDiagram
+            {
+                Graph = systemGraph,
+                MinDrop = ds.RiserMinDrop,
+                EqualLengthTolerance = ds.RiserEqualLengthPercent / 100,
+            };
+        else if (effective == LayoutDirection.PlumbingRiser)
+            // Everything but the risers themselves runs along its floor.
+            graph.UserData = new ConstructivePlan { Graph = systemGraph, Placer = new PlumbingRiserLayout(), Horizontal = true };
+        else if (effective == LayoutDirection.ElectricalOneLine)
+            graph.UserData = new ConstructivePlan
+            {
+                Graph = systemGraph,
+                Placer = new OneLineLayout(new OneLineLayoutOptions { SlotOrder = ds.OneLine.SlotOrder }),
+                Horizontal = false,
+                LinesFollowRows = true,
+            };
+
+        else if (effective == LayoutDirection.DuctTree)
+        {
+            // The same way round as the ordinary layout draws these two settings.
+            var horizontal = ds.Layout == LayoutDirection.SugiyamaTopToBottom;
+            graph.UserData = new ConstructivePlan
+            {
+                Graph = systemGraph, Placer = new DuctTreeLayout(horizontal), Horizontal = horizontal, RunsTurn = true,
+            };
+        }
+
         foreach (var node in systemGraph.Nodes)
         {
-            var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, ds, node.Role);
+            // With symbols on, a component looks the same in every discipline; roles exist on piping only.
+            var config = EffectiveConfigResolver.Resolve(
+                node.Kind, node.Category, ds, ds.UseComponentSymbols ? NodeRole.None : node.Role);
             var msaglNode = graph.AddNode(node.Id);
             msaglNode.LabelText = LabelResolver.Resolve(node, config.Label);
+            if (effective == LayoutDirection.Riser)
+                msaglNode.LabelText = PipeData.Label(node, msaglNode.LabelText, ds);
             ApplyNodeStyle(msaglNode, config);
 
             if (cpElements?.Contains(node.ElementId) == true)
@@ -48,9 +90,11 @@ public static class MsaglGraphAdapter
             }
         }
 
+        var lines = new List<(Edge Drawn, SysEdge Line)>(edges.Count);
         foreach (var edge in edges)
         {
             var msaglEdge = graph.AddEdge(edge.SourceId, edge.TargetId);
+            msaglEdge.Attr.LineWidth = LineWidth;
             if (edge.Kind == EdgeKind.Logical)
             {
                 msaglEdge.Attr.AddStyle(Style.Dashed);
@@ -65,11 +109,12 @@ public static class MsaglGraphAdapter
                 && IsCriticalPathEdge(edge, nodeElementMap, systemGraph.CriticalPath!))
             {
                 msaglEdge.Attr.Color = CriticalPathColor;
-                msaglEdge.Attr.LineWidth = 3;
             }
+
+            lines.Add((msaglEdge, edge));
         }
 
-        var effective = LayoutSelector.Resolve(systemGraph, ds);
+        FlowArrows.Assign(lines, systemGraph);
 
         if (effective == LayoutDirection.ProcessLoop)
         {
@@ -118,7 +163,7 @@ public static class MsaglGraphAdapter
         }
     }
 
-    private static Color ToMsaglColor(SymbolColor c) => new(c.A, c.R, c.G, c.B);
+    internal static Color ToMsaglColor(SymbolColor c) => new(c.A, c.R, c.G, c.B);
 
     private static Shape MapShape(SymbolShape shape) => shape switch
     {
@@ -131,7 +176,8 @@ public static class MsaglGraphAdapter
         _ => Shape.Box,
     };
 
-    private static IReadOnlyList<SysEdge> OrientEdgesFromRoot(SystemGraph graph)
+    /// <summary>Points every edge away from the root. Internal for tests.</summary>
+    internal static IReadOnlyList<SysEdge> OrientEdgesFromRoot(SystemGraph graph)
     {
         if (graph.Edges.Count == 0 || graph.Nodes.Count == 0)
             return graph.Edges;
@@ -177,7 +223,8 @@ public static class MsaglGraphAdapter
             var edge = graph.Edges[i];
             if (edgeDirection.TryGetValue(i, out var dir))
             {
-                result.Add(edge with { SourceId = dir.from, TargetId = dir.to });
+                // Reversed() carries the endpoints and the flow direction across with the ids.
+                result.Add(dir.from == edge.SourceId ? edge : edge.Reversed());
             }
             else
             {
@@ -228,7 +275,7 @@ public static class MsaglGraphAdapter
             && nodeElementMap.TryGetValue(edge.TargetId, out var tgtElem)
             && cp.ElementSections.TryGetValue(srcElem, out var srcSections)
             && cp.ElementSections.TryGetValue(tgtElem, out var tgtSections)
-            && srcSections.Overlaps(tgtSections))
+            && srcSections.Any(tgtSections.Contains))
         {
             return true;
         }

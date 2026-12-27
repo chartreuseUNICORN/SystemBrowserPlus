@@ -4,6 +4,7 @@ using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
 using SbPlus.Revit.Inspection;
 using SbPlus.Revit.Settings;
+using SbPlus.Revit.Sync;
 using SbPlus.Revit.UI;
 
 namespace SbPlus.Revit.App;
@@ -13,9 +14,13 @@ public class SystemBrowserPlusApp : IExternalApplication
     public static readonly DockablePaneId PaneId =
         new(new Guid("7358E844-AE81-48AA-87F8-99B0DF908AE1"));
 
-    private SystemBrowserViewModel? _viewModel;
+    private static SystemBrowserViewModel? _viewModel;
     private SettingsStore? _settingsStore;
     private ThemeService? _themeService;
+    private Autodesk.Revit.DB.Document? _activeDocument;
+
+    /// <summary>What the pane shows. Null when the add-in did not start, or in a hot-reloaded copy of a command.</summary>
+    internal static SystemBrowserViewModel? ViewModel => _viewModel;
 
     public Result OnStartup(UIControlledApplication application)
     {
@@ -23,9 +28,11 @@ public class SystemBrowserPlusApp : IExternalApplication
 
         RegisterDockablePane(application);
         CreateRibbonPanel(application);
+        AddShowSystemsEntries(application);
 
         application.ControlledApplication.DocumentOpened += OnDocumentOpened;
         application.ControlledApplication.DocumentClosing += OnDocumentClosing;
+        application.ControlledApplication.DocumentChanged += OnDocumentChanged;
         application.ViewActivated += OnViewActivated;
 
         DebugLog.Write("App", $"OnStartup complete — log file: {DebugLog.FilePath}");
@@ -39,6 +46,7 @@ public class SystemBrowserPlusApp : IExternalApplication
 
         application.ControlledApplication.DocumentOpened -= OnDocumentOpened;
         application.ControlledApplication.DocumentClosing -= OnDocumentClosing;
+        application.ControlledApplication.DocumentChanged -= OnDocumentChanged;
         application.ViewActivated -= OnViewActivated;
 
         return Result.Succeeded;
@@ -53,6 +61,8 @@ public class SystemBrowserPlusApp : IExternalApplication
     private void OnDocumentClosing(object? sender, DocumentClosingEventArgs e)
     {
         DebugLog.Write("App", $"DocumentClosing: {e.Document?.Title ?? "(null)"}");
+        if (_activeDocument is not null && _activeDocument.Equals(e.Document))
+            _activeDocument = null;
         _viewModel?.OnDocumentClosing();
     }
 
@@ -62,10 +72,30 @@ public class SystemBrowserPlusApp : IExternalApplication
         var curr = e.CurrentActiveView?.Document?.Title;
         DebugLog.Write("App", $"ViewActivated: prev={prev ?? "(null)"} curr={curr ?? "(null)"}");
 
+        _activeDocument = e.CurrentActiveView?.Document;
+
         if (prev != curr)
         {
             DebugLog.Write("App", "Document changed — calling OnDocumentAvailable");
             _viewModel?.OnDocumentAvailable();
+        }
+    }
+
+    private void OnDocumentChanged(object? sender, DocumentChangedEventArgs e)
+    {
+        if (_viewModel is null) return;
+
+        // Element ids repeat across documents, so a change in a background document must not count.
+        if (_activeDocument is { IsValidObject: true } active && !active.Equals(e.GetDocument())) return;
+
+        try
+        {
+            _viewModel.OnModelChanged(ModelChangeWatcher.Read(e));
+        }
+        catch (Exception ex)
+        {
+            // A schematic refresh must never interfere with the user's own edit.
+            DebugLog.Write("App", $"DocumentChanged ERROR: {ex}");
         }
     }
 
@@ -91,6 +121,31 @@ public class SystemBrowserPlusApp : IExternalApplication
         else
         {
             DebugLog.Write("App", "Pane already registered");
+        }
+    }
+
+    /// <summary>
+    /// Offers <see cref="ShowSelectedSystemsCommand"/> for the selection: on the Modify tab, and in the
+    /// right-click menu, which the API of Revit 2024 cannot extend.
+    /// </summary>
+    private static void AddShowSystemsEntries(UIControlledApplication application)
+    {
+        Try(ModifyTabPanel.Create);
+#if REVIT2025_OR_GREATER
+        Try(ShowSystemsContextMenu.Register);
+#endif
+
+        void Try(Action<UIControlledApplication> add)
+        {
+            try
+            {
+                add(application);
+            }
+            catch (Exception ex)
+            {
+                // The pane works without it.
+                DebugLog.Write("App", $"AddShowSystemsEntries ERROR: {ex}");
+            }
         }
     }
 

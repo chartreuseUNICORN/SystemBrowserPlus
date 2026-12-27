@@ -1,7 +1,7 @@
 <Project Sdk="Nice3point.Revit.Sdk/6.0.0">
   <PropertyGroup>
     <UseWPF>true</UseWPF>
-    <Configurations>Debug.R25;Release.R25</Configurations>
+    <Configurations>Debug.R24;Debug.R25;Debug.R26;Release.R24;Release.R25;Release.R26</Configurations>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
 
@@ -10,16 +10,27 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Nice3point.Revit.Toolkit" Version="$(RevitVersion).*" />
-    <PackageReference Include="Nice3point.Revit.Extensions" Version="$(RevitVersion).*" />
+    <!-- Not signed, so in Revit 2024 the version of another add-in can replace them. See App\AsyncRequestExternalEvent.cs. -->
+    <PackageReference Include="Nice3point.Revit.Toolkit" Version="$(RevitVersion).*" Condition="$(RevitVersion) &gt;= '2025'" />
+    <PackageReference Include="Nice3point.Revit.Extensions" Version="$(RevitVersion).*" Condition="$(RevitVersion) &gt;= '2025'" />
     <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="$(RevitVersion).*" />
     <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="$(RevitVersion).*" />
+    <!-- Compile only: Revit already loads it. Its ribbon, for the Modify tab. See App\ModifyTabPanel.cs. -->
+    <PackageReference Include="Nice3point.Revit.Api.AdWindows" Version="$(RevitVersion).*" />
+    <!-- Compile only: Revit already loads it. Needed for the bitmap ImageType.GetImage returns. -->
+    <PackageReference Include="System.Drawing.Common" Version="8.0.*" ExcludeAssets="runtime" Condition="$(RevitVersion) &gt;= '2025'" />
     <PackageReference Include="AutomaticGraphLayout.WpfGraphControl" Version="1.1.12" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\SbPlus.Core\SbPlus.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Revit 2024 runs on .NET Framework, which has System.Drawing itself. PolySharp ships nothing. -->
+  <ItemGroup Condition="$(TargetFramework.StartsWith('net4'))">
+    <PackageReference Include="PolySharp" Version="1.15.0" PrivateAssets="all" />
+    <Using Include="SbPlus.Core.Compatibility" />
   </ItemGroup>
 
   <ItemGroup>

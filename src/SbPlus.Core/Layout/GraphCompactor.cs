@@ -1,4 +1,5 @@
 using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
 
 namespace SbPlus.Core.Layout;
 
@@ -133,6 +134,7 @@ public static class GraphCompactor
             Edges = emitted,
             CriticalPath = graph.CriticalPath,
             Classifications = graph.Classifications,
+            Levels = graph.Levels,
         };
     }
 
@@ -154,7 +156,7 @@ public static class GraphCompactor
         return null;
     }
 
-    private static bool IsCollapsible(SysNode node, string? rootNodeId, int degree) =>
+    internal static bool IsCollapsible(SysNode node, string? rootNodeId, int degree) =>
         node.Kind is NodeKind.Segment or NodeKind.InlineComponent
         && node.Role == NodeRole.None
         && degree == 2
@@ -238,24 +240,47 @@ public static class GraphCompactor
 
         var ordered = forward ? chain : Enumerable.Reverse(chain).ToList();
 
+        // The compact edge attaches where the run attached. Either outer edge may be stored
+        // anchor-as-target, so its side is chosen by id, not by position.
+        var startEnd = EndAt(graph.Edges[walked[0]], startAnchor);
+        var endEnd = EndAt(graph.Edges[walked[^1]], endAnchor!);
+
         var kind = EdgeKind.Modeled;
         string? colorHex = null;
+        long? systemId = null;
+        string? systemClassification = null;
         var closing = false;
         var metadata = new Dictionary<string, object?>();
+        var walkFlow = FlowSense.Unknown;
+        var flowConflict = false;
+        var from = startAnchor;
 
         foreach (var index in walked)
         {
             var edge = graph.Edges[index];
+
+            // Each edge has its own orientation, so flow is compared in walk direction.
+            var alongWalk = edge.SourceId == from;
+            var sense = alongWalk ? EdgeFlow.Get(edge) : EdgeFlow.Invert(EdgeFlow.Get(edge));
+            from = alongWalk ? edge.TargetId : edge.SourceId;
+            if (sense != FlowSense.Unknown)
+            {
+                flowConflict |= walkFlow != FlowSense.Unknown && walkFlow != sense;
+                walkFlow = sense;
+            }
+
             if (edge.Kind == EdgeKind.Logical)
             {
                 kind = EdgeKind.Logical;
             }
 
             colorHex ??= edge.ColorHex;
+            systemId ??= edge.SystemId;
+            systemClassification ??= edge.SystemClassification;
 
             foreach (var (key, value) in edge.Metadata)
             {
-                if (key is CompactKey or ParallelRunsKey)
+                if (key is CompactKey or ParallelRunsKey or EdgeFlow.Key or PipeData.Length or PipeData.Rise)
                 {
                     continue;
                 }
@@ -263,10 +288,15 @@ public static class GraphCompactor
                 metadata[key] = value;
             }
 
+            PipeData.AddPiece(metadata, edge.Metadata.Where(m => m.Key is PipeData.Length or PipeData.Rise)
+                .ToDictionary(m => m.Key, m => m.Value));
+
             if (IsTrue(edge.Metadata)) closing = true;
         }
 
         metadata[CompactKey] = true;
+        if (flowConflict) walkFlow = FlowSense.Unknown;
+        EdgeFlow.Write(metadata, forward ? walkFlow : EdgeFlow.Invert(walkFlow));
         if (closing)
         {
             metadata[ClosingKey] = true;
@@ -282,10 +312,21 @@ public static class GraphCompactor
             TargetId = targetId,
             Kind = kind,
             ColorHex = colorHex,
+            SourceEnd = forward ? startEnd : endEnd,
+            TargetEnd = forward ? endEnd : startEnd,
+            SystemId = systemId,
+            SystemClassification = systemClassification,
             InlineComponents = BuildInline(ordered),
             Metadata = metadata,
         };
     }
+
+    /// <summary>
+    /// The endpoint <paramref name="edge"/> records at <paramref name="anchorId"/>, whichever
+    /// side of the edge that node is stored on.
+    /// </summary>
+    private static EdgeEndpoint? EndAt(SysEdge edge, string anchorId) =>
+        edge.SourceId == anchorId ? edge.SourceEnd : edge.TargetEnd;
 
     private static bool IsTrue(IReadOnlyDictionary<string, object?> metadata) =>
         metadata.TryGetValue(ClosingKey, out var value) && value is true;
@@ -301,6 +342,7 @@ public static class GraphCompactor
                 ElementId = ordered[i].ElementId,
                 Kind = ordered[i].Kind,
                 Name = ordered[i].Name,
+                Metadata = ordered[i].Metadata,
                 T = (i + 1.0) / (ordered.Count + 1),
             });
         }
@@ -334,15 +376,23 @@ public static class GraphCompactor
             var runs = runCounts[existingIndex] + 1;
             runCounts[existingIndex] = runs;
 
-            var metadata = new Dictionary<string, object?>(existing.Metadata)
-            {
-                [CompactKey] = true,
-                [ParallelRunsKey] = runs,
-            };
+            var metadata = existing.Metadata.ToDictionary(m => m.Key, m => m.Value);
+            metadata[CompactKey] = true;
+            metadata[ParallelRunsKey] = runs;
 
             if (IsTrue(edge.Metadata))
             {
                 metadata[ClosingKey] = true;
+            }
+
+            // Same orientation as the existing edge, so ends and flow can be compared directly.
+            var aligned = edge.SourceId == existing.SourceId ? edge : edge.Reversed();
+
+            // One arrow can only speak for all the runs when they all flow the same way (a pump
+            // and its bypass, for instance, do not).
+            if (EdgeFlow.Get(aligned) != EdgeFlow.Get(existing))
+            {
+                EdgeFlow.Write(metadata, FlowSense.Unknown);
             }
 
             // A pass-through incoming edge (no inline components, not itself a compact chain)
@@ -358,6 +408,11 @@ public static class GraphCompactor
                 Kind = existing.Kind == EdgeKind.Logical || edge.Kind == EdgeKind.Logical
                     ? EdgeKind.Logical
                     : EdgeKind.Modeled,
+                // The incoming run is a different physical path, so it only fills gaps.
+                SourceEnd = existing.SourceEnd ?? aligned.SourceEnd,
+                TargetEnd = existing.TargetEnd ?? aligned.TargetEnd,
+                SystemId = existing.SystemId ?? aligned.SystemId,
+                SystemClassification = existing.SystemClassification ?? aligned.SystemClassification,
                 InlineComponents = isPassThrough
                     ? existing.InlineComponents
                     : Renumber(existing.InlineComponents.Concat(edge.InlineComponents)),

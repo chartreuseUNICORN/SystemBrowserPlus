@@ -1,0 +1,92 @@
+using Microsoft.Msagl.Drawing;
+using SbPlus.Core.Layout;
+using SbPlus.Core.Model;
+using SbPlus.Core.Settings;
+
+namespace SbPlus.Core.Symbols;
+
+/// <summary>
+/// The drawing state of one component, stored on <c>Node.UserData</c>. The composer fills in
+/// what is drawn; <see cref="SchematicLayoutEngine"/> fills in rotation and label side.
+/// </summary>
+public sealed class SymbolPlacement
+{
+    /// <summary>Null when the node keeps its plain labelled box.</summary>
+    public SymbolGlyph? Glyph { get; internal set; }
+
+    /// <summary>The component drawn here.</summary>
+    internal SysNode? Component { get; init; }
+
+    public required string Symbol { get; init; }
+    public required SnapMode Snap { get; init; }
+    public required double RunIn { get; init; }
+    /// <summary>The symbol's texts with parameters filled in, in <see cref="SymbolGlyph.Texts"/> order.</summary>
+    public IReadOnlyList<string> Texts { get; internal set; } = [];
+
+    /// <summary>Picture file of the component's Revit type image, when it has one.</summary>
+    public string? TypeImage { get; init; }
+
+    /// <summary>Connector at the wide end of a transition or takeoff, when known.</summary>
+    public int? WideConnector { get; init; }
+
+    public Color Stroke { get; init; }
+    public Color Fill { get; init; }
+    public double LineWidth { get; init; } = 1.5;
+
+    /// <summary>Clockwise quarter turns, as seen on screen.</summary>
+    public int QuarterTurns { get; internal set; }
+
+    /// <summary>Where the label sits relative to the symbol.</summary>
+    public Side LabelSide { get; internal set; } = Side.Bottom;
+
+    /// <summary>Whether the label is shown beside the symbol (plain nodes label themselves).</summary>
+    public bool ShowLabel { get; init; }
+
+    /// <summary>Measured size of the label at the last layout.</summary>
+    public double LabelWidth { get; internal set; }
+    public double LabelHeight { get; internal set; }
+
+    public double DrawnWidth => Glyph is null ? 0 : QuarterTurns % 2 == 0 ? Glyph.Width : Glyph.Height;
+    public double DrawnHeight => Glyph is null ? 0 : QuarterTurns % 2 == 0 ? Glyph.Height : Glyph.Width;
+
+    /// <summary>Label centre relative to the symbol centre, Y down.</summary>
+    public (double X, double Y) LabelOffset => LabelSide switch
+    {
+        Side.Top => (0, -(DrawnHeight + LabelHeight) / 2 - LabelGap),
+        Side.Left => (-(DrawnWidth + LabelWidth) / 2 - LabelGap, 0),
+        Side.Right => ((DrawnWidth + LabelWidth) / 2 + LabelGap, 0),
+        _ => (0, (DrawnHeight + LabelHeight) / 2 + LabelGap),
+    };
+
+    internal const double LabelGap = 3;
+
+    /// <summary>A point of the symbol after rotation, relative to its centre, Y down.</summary>
+    public (double X, double Y) Rotated(double x, double y)
+    {
+        for (var i = 0; i < QuarterTurns; i++)
+            (x, y) = (-y, x);
+        return (x, y);
+    }
+
+    /// <summary>
+    /// Fills the text slots from current parameter values and reports whether anything changed.
+    /// The symbol's size does not depend on them, so a change needs no new layout.
+    /// </summary>
+    /// <param name="markMissing">Show a marker for unknown parameters rather than leaving the slot blank.</param>
+    public bool UpdateTexts(SysNode node, bool markMissing)
+    {
+        if (Glyph is null || Glyph.Texts.Count == 0) return false;
+        var texts = Glyph.Texts.Select(t =>
+        {
+            if (!markMissing && LabelResolver.ExtractParameterNames(t.Format).Any(p => !node.Metadata.ContainsKey(p)))
+                return "";
+            // An unset parameter leaves the slot blank instead of showing the element id.
+            return LabelResolver.Resolve(node, new LabelDef { Format = t.Format, FallbackFormat = " " }).Trim();
+        }).ToList();
+        if (texts.SequenceEqual(Texts)) return false;
+        Texts = texts;
+        return true;
+    }
+
+    public static SymbolPlacement? Of(Node node) => node.UserData as SymbolPlacement;
+}

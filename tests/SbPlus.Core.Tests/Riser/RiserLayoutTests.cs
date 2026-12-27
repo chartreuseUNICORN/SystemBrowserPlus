@@ -1,0 +1,378 @@
+using Microsoft.Msagl.Core.Geometry;
+using Microsoft.Msagl.Core.Geometry.Curves;
+using Microsoft.Msagl.Drawing;
+using SbPlus.Core.Layout;
+using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
+using SbPlus.Core.Settings;
+using SbPlus.Core.Symbols;
+using Xunit;
+using Edge = Microsoft.Msagl.Drawing.Edge;
+
+namespace SbPlus.Core.Tests.Riser;
+
+public class RiserLayoutTests
+{
+    public static TheoryData<string> Systems => new()
+    {
+        "one loop", "primary/secondary", "reverse return", "direct", "reverse", "equal", "loop off a loop", "floor and ceiling",
+    };
+
+    private static Plant Get(string name) => name switch
+    {
+        "one loop" => Plant.OneLoop(),
+        "primary/secondary" => Plant.PrimarySecondary(),
+        "reverse return" => Plant.ReverseReturn(),
+        "loop off a loop" => Plant.LoopOffLoop(),
+        "floor and ceiling" => Plant.FloorAndCeiling(),
+        _ => Plant.FourPumps(name),
+    };
+
+    private static double X(Graph g, string id) => g.FindNode(id).GeometryNode.Center.X;
+    /// <summary>Height on screen: larger is higher up.</summary>
+    private static double Y(Graph g, string id) => g.FindNode(id).GeometryNode.Center.Y;
+    private static Edge Line(Graph g, string a, string b) =>
+        g.Edges.Single(e => (e.Source == a && e.Target == b) || (e.Source == b && e.Target == a));
+
+    private static List<(Edge Edge, Point A, Point B)> Pieces(Graph g) => g.Edges
+        .SelectMany(e => ((Curve)e.GeometryEdge.Curve).Segments.Select(s => (e, s.Start, s.End))).ToList();
+
+    [Theory, MemberData(nameof(Systems))]
+    public void EveryLine_IsOrthogonal_AndRunsThroughNoComponent(string system)
+    {
+        var graph = Get(system).Draw();
+        foreach (var (edge, a, b) in Pieces(graph))
+        {
+            Assert.True(Math.Abs(a.X - b.X) < 0.01 || Math.Abs(a.Y - b.Y) < 0.01, $"{edge.Source}-{edge.Target} is slanted");
+        }
+
+        Assert.Null(FirstLineThroughASymbol(graph));
+    }
+
+    internal static string? FirstLineThroughASymbol(Graph graph)
+    {
+        foreach (var (edge, a, b) in Pieces(graph))
+        {
+            foreach (var node in graph.Nodes.Where(n => n != edge.SourceNode && n != edge.TargetNode))
+            {
+                var box = node.GeometryNode.BoundingBox;
+                box = new Rectangle(new Point(box.Left + 0.5, box.Bottom + 0.5), new Point(box.Right - 0.5, box.Top - 0.5));
+                if (box.Intersects(new Rectangle(a, b))) return $"{edge.Source}-{edge.Target} runs through {node.Id}";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Two lines on top of each other would show a connection the model does not have.</summary>
+    [Theory, MemberData(nameof(Systems))]
+    public void NoTwoLines_ShareAStretch(string system) => Assert.Null(FirstOverlap(Get(system).Draw()));
+
+    /// <summary>A tee faces the lines that are drawn to it, also between two pumps one above the other.</summary>
+    [Theory, MemberData(nameof(Systems))]
+    public void Tees_HaveAConnectionPoint_WhereEachLineArrives(string system)
+    {
+        var graph = Get(system).Draw();
+        var tee = SymbolLibrary.Get(SymbolKind.Tee);
+        var tees = graph.Nodes.Where(n => SymbolPlacement.Of(n)?.Glyph == tee).ToList();
+        Assert.NotEmpty(tees);
+        foreach (var node in tees)
+        {
+            var placement = SymbolPlacement.Of(node)!;
+            var center = node.GeometryNode.Center;
+            var points = tee!.Ports.Select(p => placement.Rotated(p.X, p.Y)).ToList();
+            foreach (var edge in node.Edges)
+            {
+                var curve = edge.GeometryEdge.Curve;
+                var end = edge.SourceNode == node ? curve.Start : curve.End;
+                Assert.True(points.Any(p => Math.Abs(center.X + p.X - end.X) < 0.5 && Math.Abs(center.Y - p.Y - end.Y) < 0.5),
+                    $"{edge.Source}-{edge.Target} misses the connection points of {node.Id}");
+            }
+        }
+    }
+
+    [Theory, MemberData(nameof(Systems))]
+    public void PipeSizes_StayClearOfComponents(string system)
+    {
+        var graph = Get(system).Draw();
+        Assert.NotEmpty(RiserDiagram.Of(graph)!.Texts);
+        foreach (var text in RiserDiagram.Of(graph)!.Texts)
+            Assert.All(graph.Nodes, n => Assert.False(n.GeometryNode.BoundingBox.Contains(text.Center), $"{text.Text} on {n.Id}"));
+    }
+
+    /// <summary>One checked system, a loose end and a separate piece: all of them happen in real models.</summary>
+    [Fact]
+    public void IncompleteSystems_StillDraw()
+    {
+        var graph = new Plant().Chiller("CH-1").Load("AHU-1", 1).Load("AHU-2", 2).Load("AHU-9", 2).Tee("s", "loose", "x", "y")
+            .Supply("CH-1 s AHU-1").Supply("s AHU-2").Supply("s loose").Supply("x y").Supply("y AHU-9").Draw();
+        Assert.Null(FirstOverlap(graph));
+        Assert.All(graph.Nodes, n => Assert.False(double.IsNaN(n.GeometryNode.Center.X + n.GeometryNode.Center.Y)));
+    }
+
+    /// <summary>Models are modelled wrongly too: whatever is connected to whatever, something is drawn.</summary>
+    [Fact]
+    public void AnyConnections_DrawWithoutFailing()
+    {
+        for (var seed = 0; seed < 400; seed++)
+        {
+            var random = new Random(seed);
+            var plant = new Plant().Chiller("CH-1").Load("L0", 1);
+            var ids = new List<string> { "CH-1", "L0" };
+            for (var i = 1; i < 3 + random.Next(16); i++)
+            {
+                var id = $"n{i}";
+                _ = random.Next(8) switch
+                {
+                    0 => plant.Chiller(id),
+                    1 => plant.Pump(id),
+                    2 => plant.Valve(id),
+                    3 or 4 => plant.Load(id, random.Next(1, 5), random.Next(3) == 0 ? NodeRole.HeatTransfer : NodeRole.Load),
+                    _ => plant.Tee(id),
+                };
+                ids.Add(id);
+            }
+
+            var lines = new HashSet<(int, int)>();
+            for (var i = 0; i < ids.Count * 3 / 2; i++)
+            {
+                int a = random.Next(ids.Count), b = random.Next(ids.Count);
+                if (a == b || !lines.Add((Math.Min(a, b), Math.Max(a, b)))) continue;
+                _ = random.Next(2) == 0 ? plant.Supply($"{ids[a]} {ids[b]}") : plant.Return($"{ids[a]} {ids[b]}");
+            }
+
+            if (lines.Count == 0) continue;
+            var problem = Record.Exception(() =>
+            {
+                var graph = plant.Draw();
+                Assert.All(graph.Nodes, n => Assert.True(double.IsFinite(n.GeometryNode.Center.X + n.GeometryNode.Center.Y)));
+                Assert.All(graph.Edges, e => Assert.NotNull(e.GeometryEdge.Curve));
+            });
+            Assert.True(problem is null, $"seed {seed}: {problem}");
+        }
+    }
+
+    [Fact]
+    public void LargeSystem_IsLaidOutQuickly()
+    {
+        var plant = new Plant().Chiller("CH-1").Tee("s0", "r0").Supply("CH-1 s0").Return("r0 CH-1");
+        for (var i = 1; i <= 200; i++)
+            plant.Load($"L{i}", 1 + i / 10).Tee($"s{i}", $"r{i}").Supply($"s{i - 1} s{i} L{i}").Return($"L{i} r{i} r{i - 1}");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        plant.Draw();
+        Assert.InRange(clock.Elapsed.TotalSeconds, 0, 10);
+    }
+
+    internal static string? FirstOverlap(Graph graph)
+    {
+        var pieces = Pieces(graph);
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            for (var j = i + 1; j < pieces.Count; j++)
+            {
+                var (e, a, b) = pieces[i];
+                var (f, c, d) = pieces[j];
+                if (e == f) continue;
+                var shared = Overlap(a.X, b.X, c.X, d.X, a.Y, b.Y, c.Y, d.Y) + Overlap(a.Y, b.Y, c.Y, d.Y, a.X, b.X, c.X, d.X);
+                if (shared >= 0.5) return $"{e.Source}-{e.Target} lies on {f.Source}-{f.Target}";
+            }
+        }
+
+        return null;
+
+        static double Overlap(double a, double b, double c, double d, double a2, double b2, double c2, double d2) =>
+            Math.Abs(a2 - b2) < 0.01 && Math.Abs(c2 - d2) < 0.01 && Math.Abs(a2 - c2) < 0.5
+                ? Math.Max(0, Math.Min(Math.Max(a, b), Math.Max(c, d)) - Math.Max(Math.Min(a, b), Math.Min(c, d)))
+                : 0;
+    }
+
+    [Theory, MemberData(nameof(Systems))]
+    public void Components_DoNotOverlap(string system) => Assert.Null(FirstCollision(Get(system).Draw()));
+
+    /// <summary>Two symbols on top of each other.</summary>
+    internal static string? FirstCollision(Graph graph)
+    {
+        var nodes = graph.Nodes.ToList();
+        for (var i = 0; i < nodes.Count; i++)
+            for (var j = i + 1; j < nodes.Count; j++)
+                if (nodes[i].GeometryNode.BoundingBox.Intersects(nodes[j].GeometryNode.BoundingBox)) return $"{nodes[i].Id} on {nodes[j].Id}";
+        return null;
+    }
+
+    [Fact]
+    public void PlantIsBelowAllFloors_AndLoadsStandOnTheirLevel_InEvenRows()
+    {
+        var graph = Plant.PrimarySecondary().Draw();
+        var floors = RiserDiagram.Of(graph)!.Floors;
+        Assert.Equal(["Level 3", "Level 2", "Level 1"], floors.Select(f => f.Name));
+
+        for (var level = 1; level <= 3; level++)
+        {
+            var floor = floors.Single(f => f.Name == $"Level {level}").Y;
+            Assert.True(Y(graph, $"AHU-{level}") > floor);
+            if (level < 3) Assert.True(Y(graph, $"AHU-{level}") < floors.Single(f => f.Name == $"Level {level + 1}").Y);
+        }
+
+        Assert.All(new[] { "CH-1", "CH-2", "P-1", "P-4" }, id => Assert.True(Y(graph, id) < floors.Min(f => f.Y)));
+        Assert.Equal(Y(graph, "AHU-3") - Y(graph, "AHU-2"), Y(graph, "AHU-2") - Y(graph, "AHU-1"), 3);
+        Assert.True(X(graph, "CH-1") < X(graph, "P-1") && X(graph, "P-1") < X(graph, "P-3") && X(graph, "P-3") < X(graph, "AHU-1"));
+    }
+
+    [Fact]
+    public void SupplyRiserIsLeftOfTheReturnRiser_AndTheReturnIsBrokenAtCrossings()
+    {
+        var graph = Plant.PrimarySecondary().Draw();
+        Assert.True(X(graph, "s1") < X(graph, "r1"));
+
+        var crossings = RiserDiagram.Of(graph)!.Crossings;
+        Assert.Equal(2, crossings.Count);
+        Assert.All(crossings, c => Assert.Equal(X(graph, "r1"), c.At.X, 3));
+    }
+
+    [Fact]
+    public void Bypass_DropsStraightDown()
+    {
+        var graph = Plant.PrimarySecondary().Draw();
+        Assert.Equal(X(graph, "d"), X(graph, "x"), 3);
+        Assert.Single(((Curve)Line(graph, "d", "x").GeometryEdge.Curve).Segments);
+    }
+
+    [Fact]
+    public void DirectReturn_ConnectsTheSamePumpFirstOnBothSides()
+    {
+        var graph = Plant.FourPumps("direct").Draw();
+        Assert.Equal(Y(graph, "P-1"), Y(graph, "a"), 3);
+        Assert.Equal(Y(graph, "P-1"), Y(graph, "x"), 3);
+        Assert.True(Y(graph, "P-1") > Y(graph, "P-2") && Y(graph, "P-3") > Y(graph, "P-4"));
+    }
+
+    [Fact]
+    public void ReverseReturnPumps_EnterAtOneEndAndLeaveAtTheOther()
+    {
+        var graph = Plant.FourPumps("reverse").Draw();
+        Assert.Equal(Y(graph, "P-1"), Y(graph, "a"), 3);
+        Assert.Equal(Y(graph, "P-4"), Y(graph, "z"), 3);
+        // The line to the far end has a track of its own, beside the header.
+        var track = Pieces(graph).Where(p => p.Edge == Line(graph, "CH-1", "a")).Select(p => p.A.X).Max();
+        Assert.True(((Curve)Line(graph, "CH-1", "a").GeometryEdge.Curve).Segments.Count > 3 && track <= X(graph, "a"));
+    }
+
+    [Fact]
+    public void EqualLengthHeaders_SplitInTheMiddle_OnBothSides()
+    {
+        var graph = Plant.FourPumps("equal").Draw();
+        var middle = (Y(graph, "P-1") + Y(graph, "P-4")) / 2;
+        Assert.Equal(middle, Y(graph, "a"), 3);
+        Assert.Equal(middle, Y(graph, "z"), 3);
+        Assert.Equal((Y(graph, "P-1") + Y(graph, "P-2")) / 2, Y(graph, "b"), 3);
+        Assert.Equal((Y(graph, "P-3") + Y(graph, "P-4")) / 2, Y(graph, "y"), 3);
+    }
+
+    [Theory]
+    [InlineData(10.5, true)]
+    [InlineData(13, false)]
+    public void ASplitCountsAsEqual_OnlyWithinTheTolerance(double other, bool equal)
+    {
+        var graph = new Plant().Chiller("CH-1").Pump("P-1").Pump("P-2").Load("AHU-1", 1).Tee("a", "b")
+            .Supply("CH-1 a P-1").Supply("a P-2", other).Supply("P-1 b").Supply("P-2 b", other).Supply("b AHU-1").Return("AHU-1 CH-1").Draw();
+        var middle = (Y(graph, "P-1") + Y(graph, "P-2")) / 2;
+        Assert.Equal(equal, Math.Abs(Y(graph, "a") - middle) < 0.01);
+    }
+
+    [Fact]
+    public void ReverseReturnOnARiser_ComesDownAsAThirdPipe()
+    {
+        var graph = Plant.ReverseReturn().Draw();
+        var home = Pieces(graph).Where(p => p.Edge == Line(graph, "r2", "CH-1")).ToList();
+        // Up over the top unit, then down between the supply riser and the return collector.
+        Assert.True(home.Max(p => Math.Max(p.A.Y, p.B.Y)) > Y(graph, "r2"));
+        Assert.Contains(home, p => p.A.X == p.B.X && p.A.X > X(graph, "s1") && p.A.X < X(graph, "r1") && Math.Abs(p.A.Y - p.B.Y) > 100);
+    }
+
+    [Fact]
+    public void ALoopFedByAnother_GrowsRightFromTheExchangersLevel_OnSharedFloors()
+    {
+        var graph = Plant.LoopOffLoop().Draw();
+        Assert.True(X(graph, "HX-1") < X(graph, "P-3") && X(graph, "P-3") < X(graph, "t1") && X(graph, "t1") < X(graph, "FCU-1"));
+        Assert.Equal(Y(graph, "HX-1"), Y(graph, "FCU-1"), 3);
+        Assert.InRange(Y(graph, "FCU-2") - Y(graph, "AHU-1"), -8, 8);
+        Assert.InRange(Y(graph, "FCU-3") - Y(graph, "AHU-2"), -8, 8);
+        Assert.Equal(3, RiserDiagram.Of(graph)!.Floors.Count);
+    }
+
+    [Fact]
+    public void AVerticalDrop_IsKeptForTheFloorMountedUnit_AndNotForTheCeilingHungOne()
+    {
+        var graph = Plant.FloorAndCeiling().Draw();
+        Assert.Contains(Pieces(graph), p => p.Edge == Line(graph, "V-1", "AHU-1") && p.A.X == p.B.X && Math.Abs(p.A.Y - p.B.Y) > 10);
+        var toCeiling = Pieces(graph).Last(p => p.Edge == Line(graph, "s", "FCU-1"));
+        Assert.Equal(toCeiling.A.Y, toCeiling.B.Y, 3);
+    }
+
+    [Fact]
+    public void EveryLineHasTheSameWeight_AndLabelsCarryTagFlowAndSize()
+    {
+        var graph = Plant.PrimarySecondary().Draw();
+        Assert.All(graph.Edges, e => Assert.Equal(MsaglGraphAdapter.LineWidth, e.Attr.LineWidth));
+        Assert.Equal("AHU-1\n160 GPM", graph.FindNode("AHU-1").LabelText);
+        Assert.Contains(RiserDiagram.Of(graph)!.Texts, t => t.Text == "4\"");
+    }
+
+    [Fact]
+    public void DeadEndsAndLoopsWithinAHeader_StillDraw()
+    {
+        var graph = Plant.OneLoop().Tee("stub", "m", "n").Supply("c stub").Supply("a m").Supply("m n").Supply("n b").Draw();
+        Assert.All(graph.Edges, e => Assert.NotNull(e.GeometryEdge.Curve));
+        Assert.All(graph.Nodes, n => Assert.False(double.IsNaN(n.GeometryNode.Center.X)));
+    }
+
+    [Fact]
+    public void ASystemWithNoPlant_StillDraws()
+    {
+        var graph = new Plant().Pump("P-1").Load("AHU-1", 1).Load("AHU-2", 2).Tee("open", "s", "r", "out")
+            .Supply("open P-1 s").Supply("s AHU-1").Supply("s AHU-2", 25).Return("AHU-1 r").Return("AHU-2 r", 25).Return("r out").Draw();
+        Assert.True(Y(graph, "AHU-2") > Y(graph, "AHU-1"));
+    }
+
+    [Fact]
+    public void TheOlderLayout_IsUsed_WhenRiserOrSymbolsAreOff()
+    {
+        var system = Plant.OneLoop().Build();
+        Assert.Equal(LayoutDirection.Riser, LayoutSelector.Resolve(system, new DisciplineSettings()));
+        Assert.Equal(LayoutDirection.ProcessLoop, LayoutSelector.Resolve(system, new DisciplineSettings { RiserLayout = false }));
+        Assert.Equal(LayoutDirection.ProcessLoop, LayoutSelector.Resolve(system, new DisciplineSettings { UseComponentSymbols = false }));
+    }
+
+    /// <summary>Random trees of loads must never fail or lose a line, whatever the riser order.</summary>
+    [Fact]
+    public void RandomSystems_AlwaysDrawCompletely()
+    {
+        for (var seed = 0; seed < 150; seed++)
+        {
+            var random = new Random(seed);
+            var plant = new Plant().Chiller("CH-1").Chiller("CH-2").Tee("a", "r").Supply("CH-1 a").Supply("CH-2 a", 5 + random.Next(20))
+                .Return("r CH-1").Return("r CH-2", 5 + random.Next(20));
+            // Every joint is a tee, and the floors are served in no particular order.
+            string s = "a", r = "r";
+            var count = 2 + random.Next(8);
+            for (var i = 0; i < count; i++)
+            {
+                plant.Load($"L{i}", random.Next(1, 5));
+                if (i == count - 1)
+                {
+                    plant.Supply($"{s} L{i}").Return($"{r} L{i}");
+                    break;
+                }
+
+                plant.Tee($"s{i}", $"r{i}").Supply($"{s} s{i}", 5 + random.Next(20)).Return($"{r} r{i}", 5 + random.Next(20));
+                plant.Supply($"s{i} L{i}", 5 + random.Next(20)).Return($"r{i} L{i}", 5 + random.Next(20));
+                (s, r) = ($"s{i}", $"r{i}");
+            }
+
+            var graph = plant.Draw();
+            Assert.All(graph.Edges, e => Assert.False(double.IsNaN(e.GeometryEdge.Curve.Start.X + e.GeometryEdge.Curve.End.Y)));
+            Assert.True(FirstOverlap(graph) is not { } overlap, $"seed {seed}: {FirstOverlap(graph)}");
+            Assert.All(Pieces(graph), p => Assert.True(Math.Abs(p.A.X - p.B.X) < 0.01 || Math.Abs(p.A.Y - p.B.Y) < 0.01, $"slanted, seed {seed}: {p.Edge.Source}-{p.Edge.Target}"));
+        }
+    }
+}

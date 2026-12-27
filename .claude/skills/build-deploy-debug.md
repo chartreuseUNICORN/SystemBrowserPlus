@@ -7,14 +7,17 @@ description: "Build commands, post-build deploy, Revit debugging, and CI configu
 ## Build Commands
 
 ```powershell
-# Full solution build
-dotnet build SystemBrowserPlus.sln -c Debug
+# One Revit year: R24, R25 or R26. SkipAddinDeploy keeps the build out of Revit's Addins folder.
+dotnet build src/SbPlus.Revit/SbPlus.Revit.csproj -c Debug.R24 -p:SkipAddinDeploy=true
 
-# Core tests only (no Revit required)
+# Full solution build
+dotnet build SystemBrowserPlus.sln -c Debug.R25 -p:SkipAddinDeploy=true
+
+# Core tests only, on net8.0 and net48 (no Revit required)
 dotnet test tests/SbPlus.Core.Tests/SbPlus.Core.Tests.csproj
 
 # Release build
-dotnet build SystemBrowserPlus.sln -c Release
+dotnet build SystemBrowserPlus.sln -c Release.R25
 ```
 
 ## Post-Build Copy Target
@@ -109,9 +112,25 @@ only the deploy copy failed. Fix: close all Revit processes, rebuild. Or build w
 copy when that property is set (`rvtharness reload-run` already passes it). `dotnet test tests\SbPlus.Core.Tests`
 never needs it — it does not build `SbPlus.Revit`.
 
-## Version Pinning
+## Revit Years
 
-- Lock to Revit 2025 SDK initially (net8.0-windows TFM)
-- When Autodesk ships .NET 10 update for 2025/2026, test on preview builds
-- Adjust TFM if needed; SDK-style projects make this a one-line change
-- Add `net48` target only if multi-version support (Revit 2024 and earlier) is confirmed
+| Year | Target | Configurations |
+|---|---|---|
+| 2024 | `net48` | `Debug.R24`, `Release.R24` |
+| 2025 | `net8.0-windows` | `Debug.R25`, `Release.R25` |
+| 2026 | `net8.0-windows` | `Debug.R26`, `Release.R26` |
+
+- A Debug build without `-p:SkipAddinDeploy=true` installs the add-in for the year of its configuration.
+- The build needs the .NET 10 SDK, because the compatibility code uses C# 14 extension members.
+- `hotreload.json` names `Debug.R{rv}`, so it needs no entry for each year. Its `revitVersion` is the default year.
+
+## Revit 2024 Loads Every Add-in Together
+
+Revit 2024 loads all add-ins into one AppDomain, without binding redirects for them.
+
+- `App/DependencyResolver.cs` answers for our own libraries, from our own folder. Without it, System.Text.Json does not
+  find System.Memory. It does not answer for other add-ins.
+- Do not add an unsigned package that other add-ins also ship. .NET Framework ignores the version of an unsigned
+  assembly, so the copy that was loaded first wins. That is why 2024 does not use the Nice3point toolkit.
+- The MSAGL libraries are signed, but every release has version 0.0.0.0. An add-in that loads another release first
+  makes us use it.

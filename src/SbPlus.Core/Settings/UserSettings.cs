@@ -7,6 +7,9 @@ public sealed record UserSettings
     public ColorSchemeMode ColorScheme { get; init; } = ColorSchemeMode.InheritFromRevit;
     public Dictionary<Discipline, DisciplineSettings> Disciplines { get; init; } = new();
 
+    /// <summary>Folder holding the user's symbol files; null means the per-user default.</summary>
+    public string? SymbolFolder { get; init; }
+
     public DisciplineSettings GetDiscipline(Discipline d) =>
         Disciplines.GetValueOrDefault(d) ?? new DisciplineSettings();
 }

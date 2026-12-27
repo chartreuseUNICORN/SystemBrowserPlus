@@ -282,4 +282,47 @@ public class SystemSelectionSetTests
         Assert.Empty(set.CheckedIds);
         Assert.Equal(new[] { "HWS 4" }, set.Listed.Select(s => s.Name));
     }
+
+    [Fact]
+    public void CheckOnly_ReplacesTheSetAndMovesAFilterThatHidesIt()
+    {
+        var set = new SystemSelectionSet(Catalogue()) { TypeFilter = "CHW" };
+        set.Toggle(3);
+
+        Assert.Equal(2, set.CheckOnly([1, 2, 2, 999]));
+
+        Assert.Equal(new long[] { 1, 2 }, set.CheckedIds.Order());
+        Assert.Equal("HW", set.TypeFilter);
+    }
+
+    [Fact]
+    public void CheckOnly_KeepsAFilterThatListsOneOfThem()
+    {
+        var set = new SystemSelectionSet(Catalogue()) { TypeFilter = "CHW" };
+
+        set.CheckOnly([1, 3]);
+
+        Assert.Equal("CHW", set.TypeFilter);
+    }
+
+    [Fact]
+    public void CheckOnly_HoldsOneDiscipline()
+    {
+        var set = new SystemSelectionSet(Catalogue());
+
+        Assert.Equal(1, set.CheckOnly([4, 1]));
+        Assert.Equal(Discipline.Electrical, set.Discipline);
+    }
+
+    [Fact]
+    public void CheckOnly_UnknownIds_LeaveTheSetAlone()
+    {
+        var set = new SystemSelectionSet(Catalogue()) { TypeFilter = "HW" };
+        set.Toggle(1);
+
+        Assert.Equal(0, set.CheckOnly([999]));
+
+        Assert.True(set.IsChecked(1));
+        Assert.Equal("HW", set.TypeFilter);
+    }
 }

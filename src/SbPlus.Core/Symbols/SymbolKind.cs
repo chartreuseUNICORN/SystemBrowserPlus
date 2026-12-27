@@ -1,0 +1,65 @@
+namespace SbPlus.Core.Symbols;
+
+/// <summary>The schematic symbols a component can be drawn with. Names are saved in settings.json.</summary>
+public enum SymbolKind
+{
+    /// <summary>No symbol: the labelled box/ellipse the node would have had anyway.</summary>
+    Plain,
+
+    // Runs and fittings
+    Run,
+    Junction,
+    Elbow,
+    Tee,
+    Cross,
+    Reducer,
+    Union,
+    Cap,
+
+    // Valves and pipe accessories
+    GateValve,
+    BallValve,
+    GlobeValve,
+    ButterflyValve,
+    CheckValve,
+    ControlValve,
+    BalancingValve,
+    ReliefValve,
+    ThreeWayValve,
+    Strainer,
+    FlowMeter,
+    TemperatureInstrument,
+    PressureInstrument,
+    Accessory,
+
+    // Equipment
+    Pump,
+    Fan,
+    Chiller,
+    Boiler,
+    CoolingTower,
+    HeatExchanger,
+    Coil,
+    Tank,
+    AirHandler,
+    VavBox,
+    /// <summary>Mechanical equipment that nothing says more about.</summary>
+    Equipment,
+
+    // Duct
+    DuctElbow,
+    DuctTee,
+    DuctCross,
+    DuctUnion,
+    DuctCap,
+    Takeoff,
+    Damper,
+    MotorizedDamper,
+    BackdraftDamper,
+    FireDamper,
+    SmokeDamper,
+    FireSmokeDamper,
+    SupplyDiffuser,
+    ReturnGrille,
+    Sprinkler,
+}

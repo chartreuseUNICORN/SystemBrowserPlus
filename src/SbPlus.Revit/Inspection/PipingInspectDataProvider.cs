@@ -1,7 +1,9 @@
+using System.Globalization;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
 using SbPlus.Core.Inspection;
 using SbPlus.Core.Model;
+using SbPlus.Core.Serialization;
 using SbPlus.Revit.Extraction;
 
 namespace SbPlus.Revit.Inspection;
@@ -27,7 +29,7 @@ public sealed class PipingInspectDataProvider : IInspectDataProvider
             && metadata.TryGetValue("TapIndex", out var tapIdxObj) && tapIdxObj is int tapIndex
             && element is MEPCurve curve)
         {
-            return GetPipeDataAtJunction(curve, tapIndex);
+            return TapInspector.Read(curve, metadata, tapIndex, Domain.DomainPiping);
         }
         return GetInspectData(element, doc);
     }
@@ -79,65 +81,6 @@ public sealed class PipingInspectDataProvider : IInspectDataProvider
         };
     }
 
-    private static InspectData GetPipeDataAtJunction(MEPCurve curve, int tapIndex)
-    {
-        var props = new List<InspectProperty>();
-
-        var totalFlowParam = curve.get_Parameter(BuiltInParameter.RBS_PIPE_FLOW_PARAM);
-        var totalFlowInternal = totalFlowParam?.AsDouble() ?? 0.0;
-
-        var ends = new List<Connector>();
-        var taps = new List<Connector>();
-        foreach (var c in ConnectorIterator.Iterate(curve.ConnectorManager?.Connectors))
-        {
-            if (c.Domain != Domain.DomainPiping || c.ConnectorType == ConnectorType.Logical)
-                continue;
-            if (c.ConnectorType == ConnectorType.End)
-                ends.Add(c);
-            else
-                taps.Add(c);
-        }
-
-        double flowAtJunction = totalFlowInternal;
-        if (ends.Count == 2 && taps.Count > 0)
-        {
-            var axisStart = ends[0].Origin;
-            var axisVector = ends[1].Origin - axisStart;
-            var axisLength = axisVector.GetLength();
-            if (axisLength > 1e-9)
-            {
-                var axisNormalized = axisVector.Normalize();
-                var ordered = taps
-                    .Select(t => (Connector: t, T: (t.Origin - axisStart).DotProduct(axisNormalized) / axisLength))
-                    .OrderBy(x => x.T)
-                    .ToList();
-
-                double cumulativeBranchFlow = 0.0;
-                for (int i = 0; i < Math.Min(tapIndex, ordered.Count); i++)
-                {
-                    try { cumulativeBranchFlow += Math.Abs(ordered[i].Connector.Flow); }
-                    catch { }
-                }
-
-                flowAtJunction = totalFlowInternal - cumulativeBranchFlow;
-            }
-        }
-
-        var gpm = flowAtJunction * 7.48052 * 60.0;
-        props.Add(new InspectProperty("Flow at Junction", gpm.ToString("F1"), "GPM"));
-
-        if (totalFlowParam?.AsValueString() is { } totalStr)
-            props.Add(new InspectProperty("Pipe Total Flow", totalStr));
-
-        props.Add(new InspectProperty("Tap Position", $"{tapIndex + 1} of {taps.Count}"));
-
-        return new InspectData
-        {
-            Title = $"{curve.Name ?? "Pipe"} — Junction {tapIndex + 1}",
-            Properties = props,
-        };
-    }
-
     private static void AddConnectorFlows(List<InspectProperty> props, Element element)
     {
         ConnectorSet? connectors = element switch
@@ -156,7 +99,7 @@ public sealed class PipingInspectDataProvider : IInspectDataProvider
             try
             {
                 var gpm = c.Flow * 7.48052 * 60.0;
-                props.Add(new InspectProperty($"Connector {i} Flow", gpm.ToString("F1"), "GPM"));
+                props.Add(new InspectProperty($"Connector {i} Flow", NumberText.Format($"{gpm:F1}", CultureInfo.CurrentCulture), "GPM"));
             }
             catch
             {

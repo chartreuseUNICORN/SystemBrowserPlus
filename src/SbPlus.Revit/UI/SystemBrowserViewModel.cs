@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Windows.Threading;
@@ -6,12 +7,19 @@ using Autodesk.Revit.DB;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Msagl.Drawing;
+#if !NETFRAMEWORK
 using Nice3point.Revit.Toolkit.External;
+#endif
+using SbPlus.Core.Electrical;
+using SbPlus.Core.Editing;
 using SbPlus.Core.Inspection;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 using SbPlus.Core.Selection;
+using SbPlus.Core.Riser;
+using SbPlus.Core.Serialization;
 using SbPlus.Core.Settings;
+using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
 using SbPlus.Revit.Inspection;
 using SbPlus.Revit.Settings;
@@ -26,6 +34,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     public event Action<bool>? ThemeChanged;
     public Func<int, byte[]?>? CaptureGraphFunc { get; set; }
+
+    /// <summary>Runs an action while the drawing has its paper colors: exports are black on white in every theme.</summary>
+    public Action<Action>? DrawOnPaper { get; set; }
 
     public SystemBrowserViewModel() { }
 
@@ -103,12 +114,18 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return true;
         });
 
-    private readonly AsyncRequestExternalEvent<HashSet<long>> _getSelectionEvent =
+    private readonly AsyncRequestExternalEvent<(HashSet<long> Ids, Microsoft.Msagl.Drawing.Color Color)> _getSelectionEvent =
         new(app =>
         {
+            // Options > Colors > Selection, which can change at any time.
+            using var options = Autodesk.Revit.DB.ColorOptions.GetColorOptions();
+            var color = options.SelectionColor is { IsValid: true } c
+                ? new Microsoft.Msagl.Drawing.Color(c.Red, c.Green, c.Blue)
+                : DefaultSelectionColor;
+
             var uidoc = app.ActiveUIDocument;
-            if (uidoc is null) return [];
-            return uidoc.Selection.GetElementIds().Select(id => id.Value).ToHashSet();
+            if (uidoc is null) return ([], color);
+            return (uidoc.Selection.GetElementIds().Select(id => id.Value).ToHashSet(), color);
         });
 
     private readonly AsyncRequestExternalEvent<List<(long ElementId, HashSet<string> ParamNames)>, Dictionary<long, Dictionary<string, string?>>> _readParamsEvent =
@@ -220,12 +237,44 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return provider.GetInspectData(element, doc, arg.Metadata);
         });
 
+    private readonly AsyncRequestExternalEvent<(IReadOnlyList<IReadOnlyList<RunStop>> Runs, Discipline Discipline), List<RunReading>?> _inspectRunsEvent =
+        new((app, arg) =>
+        {
+            if (app.ActiveUIDocument?.Document is not { } doc) return null;
+            var domain = arg.Discipline == Discipline.Duct ? Domain.DomainHvac : Domain.DomainPiping;
+            var readings = arg.Runs.Select(stops => RunInspector.Read(doc, stops, domain)).ToList();
+            return readings.Any(r => r is null) ? null : readings.OfType<RunReading>().ToList();
+        });
+
+    private readonly AsyncRequestExternalEvent<IReadOnlyList<CircuitLine>, InspectData?> _inspectCircuitsEvent =
+        new((app, lines) => app.ActiveUIDocument?.Document is { } doc ? CircuitInspector.Read(doc, lines) : null);
+
     private readonly AsyncRequestExternalEvent<IReadOnlyList<long>, CriticalPathInfo?> _criticalPathEvent =
         new((app, systemIds) =>
         {
             var doc = app.ActiveUIDocument?.Document;
             return doc is null ? null : RevitSystemService.ExtractCriticalPath(doc, systemIds);
         });
+
+    private readonly AsyncRequestExternalEvent<List<InsertableType>> _listInsertableEvent =
+        new(app => app.ActiveUIDocument is { } uidoc ? InlineInserter.ListTypes(uidoc.Document) : []);
+
+    private readonly AsyncRequestExternalEvent<InsertRequest, InsertResult> _insertEvent =
+        new((app, request) => app.ActiveUIDocument is { } uidoc
+            ? InlineInserter.Insert(uidoc, request)
+            : new InsertResult(false, "No active document."));
+
+    private List<InsertableType> _insertableTypes = [];
+    private bool _insertInFlight;
+
+    /// <summary>An insert's outcome, put back after the redraw it causes has written its own status.</summary>
+    private string? _statusAfterRefresh;
+    private bool _runPreviewInFlight;
+
+    /// <summary>Whether the palette of components to drop on a run is open.</summary>
+    [ObservableProperty] private bool _isInsertOpen;
+    [ObservableProperty] private string _insertFilter = "";
+    [ObservableProperty] private List<InsertableType> _listedInsertableTypes = [];
 
     [ObservableProperty] private ObservableCollection<SystemSelectionItemViewModel> _selectionItems = [];
     [ObservableProperty] private string _selectionSummary = "No systems selected";
@@ -236,11 +285,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     public event Action<Graph?>? MsaglGraphUpdated;
     [ObservableProperty] private string _statusMessage = "Select Refresh to load systems";
-    [ObservableProperty] private HashSet<string>? _highlightedNodeIds;
-    /// <summary>Edges whose folded <see cref="InlineComponent"/>s contain a model-selected element.
-    /// Keys are the display graph's own (SourceId, TargetId); consumers match undirected because
-    /// the MSAGL adapter may re-orient an edge relative to its <see cref="SysEdge"/>.</summary>
-    [ObservableProperty] private HashSet<(string Source, string Target)>? _highlightedEdgeKeys;
+    /// <summary>What the drawing marks for the elements selected in Revit; null for nothing.</summary>
+    [ObservableProperty] private SelectionMarks? _markedSelection;
+    internal static readonly Microsoft.Msagl.Drawing.Color DefaultSelectionColor = new(0, 59, 189);
+    /// <summary>Revit's own selection colour, used for selected components and lines.</summary>
+    [ObservableProperty] private Microsoft.Msagl.Drawing.Color _selectionColor = DefaultSelectionColor;
     [ObservableProperty] private bool _isInspectMode;
     [ObservableProperty] private InspectData? _currentInspectData;
     [ObservableProperty] private bool _showCriticalPath;
@@ -248,15 +297,51 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private ColorSchemeMode _selectedColorScheme = ColorSchemeMode.InheritFromRevit;
     [ObservableProperty] private LayoutDirection _selectedLayoutDirection = LayoutDirection.SugiyamaLeftToRight;
     [ObservableProperty] private bool _autoProcessLayout = true;
+    [ObservableProperty] private bool _riserLayout = true;
+    [ObservableProperty] private bool _straightDucts = true;
+    [ObservableProperty] private double _riserMinDrop = 3;
+    [ObservableProperty] private double _riserEqualLengthPercent = 10;
     [ObservableProperty] private bool _compactLayout;
+    [ObservableProperty] private bool _useComponentSymbols = true;
+    [ObservableProperty] private SnapMode _selectedSnapMode = SnapMode.ConnectionPoints;
+    [ObservableProperty] private double _runInLength;
+    /// <summary>Blank means the per-user default folder.</summary>
+    [ObservableProperty] private string _symbolFolder = "";
+    [ObservableProperty] private string _symbolProblems = "";
+    [ObservableProperty] private ObservableCollection<ComponentRuleItemViewModel> _componentRules = [];
+    [ObservableProperty] private bool _isElectricalGraph;
+    [ObservableProperty] private LoadDepth _selectedLoadDepth;
+    [ObservableProperty] private SpareDisplay _selectedSpareDisplay;
+    [ObservableProperty] private bool _arrangeByCircuit = true;
+    [ObservableProperty] private SlotOrder _selectedSlotOrder;
     [ObservableProperty] private ObservableCollection<CategorySettingsItemViewModel> _categorySettings = [];
 
     public IReadOnlyList<ColorSchemeMode> ColorSchemeModes { get; } = Enum.GetValues<ColorSchemeMode>().ToList();
-    public IReadOnlyList<LayoutDirection> LayoutDirections { get; } = Enum.GetValues<LayoutDirection>().ToList();
+    public IReadOnlyList<SnapMode> SnapModes { get; } = Enum.GetValues<SnapMode>().ToList();
+    /// <summary>The plumbing riser, the electrical one-line and the duct layout are left out: they are only ever chosen automatically.</summary>
+    public IReadOnlyList<LayoutDirection> LayoutDirections { get; } =
+        Enum.GetValues<LayoutDirection>().Where(d => d is not (LayoutDirection.PlumbingRiser or LayoutDirection.ElectricalOneLine
+            or LayoutDirection.DuctTree)).ToList();
+    public IReadOnlyList<LoadDepth> LoadDepths { get; } = Enum.GetValues<LoadDepth>().ToList();
+    public IReadOnlyList<SpareDisplay> SpareDisplays { get; } = Enum.GetValues<SpareDisplay>().ToList();
+    public IReadOnlyList<SlotOrder> SlotOrders { get; } = Enum.GetValues<SlotOrder>().ToList();
 
     private readonly SystemSelectionSet _selection = new([]);
     private DispatcherTimer? _selectionDebounceTimer;
     private static readonly TimeSpan SelectionDebounce = TimeSpan.FromMilliseconds(300);
+
+    // Live refresh: a burst of Revit transactions is folded into one re-extraction. While the pane
+    // is hidden the change is only remembered, so a closed pane costs nothing on a large model.
+    private static readonly TimeSpan ModelChangeDebounce = TimeSpan.FromMilliseconds(500);
+    private DispatcherTimer? _modelChangeTimer;
+    private bool _modelChangePending;
+    private bool _systemListStale;
+    private bool _isPaneVisible;
+    private HashSet<long> _displayedIds = [];
+
+    /// <summary>True while a graph is being replaced by a newer version of the same systems, so the
+    /// pane should keep the current pan and zoom.</summary>
+    public bool KeepViewOnUpdate { get; private set; }
 
     private List<SystemInfo> _allSystems = [];
     private ElementIdMap? _elementIdMap;
@@ -274,8 +359,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private bool _isPollingParams;
     private string _lastParamMissLog = "";
     private DispatcherTimer? _paramPollTimer;
-    private string? _lastInspectNodeId;
+    private string? _inspectKey;
+    private Func<Task<Action?>>? _pendingInspect;
     private bool _isLoadingInspect;
+    /// <summary>The runs behind the inspected line, and where on them the pointer is.</summary>
+    private IReadOnlyList<RunReading>? _inspectedRuns;
+    private IReadOnlyList<DropCandidate> _inspectedSpots = [];
 
     // Invariant: at most ONE enumerate/extract round-trip is in flight at a time.
     // Nice3point's AsyncRequestExternalEvent<TArg,TResult> holds a single argument and a single
@@ -290,7 +379,25 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private bool _extractRerunRequested;
     private bool _drainingRerun;
 
+    /// <summary>Asked for from Revit (<see cref="ShowSystemsAsync"/>), waiting for the next loaded catalogue.</summary>
+    private SystemChoice? _systemsToShow;
+    /// <summary>Goes behind the status of the drawing it belongs to.</summary>
+    private string _showNote = "";
+
     public event Action<Dictionary<string, string>>? NodeLabelsChanged;
+
+    /// <summary>Text inside these nodes' symbols changed; they need a redraw but no new layout.</summary>
+    public event Action<IReadOnlyList<string>>? SymbolTextsChanged;
+
+    /// <summary>Every parameter shown on a node: in its label, and in the text slots of its symbol.</summary>
+    private List<string> DisplayedParameters(SysNode node, LabelDef label)
+    {
+        var formats = new List<string> { label.Format };
+        if (label.FallbackFormat is not null) formats.Add(label.FallbackFormat);
+        if (MsaglGraph?.FindNode(node.Id) is { } drawn && SymbolPlacement.Of(drawn)?.Glyph is { } glyph)
+            formats.AddRange(glyph.Texts.Select(t => t.Format));
+        return formats.SelectMany(LabelResolver.ExtractParameterNames).Distinct().ToList();
+    }
 
     private DisciplineSettings? GetCurrentDisciplineSettings() =>
         _currentGraph is not null ? _userSettings?.GetDiscipline(_currentGraph.Discipline) : null;
@@ -354,14 +461,22 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 _selection.TypeFilter = AvailableSystemTypes[0];
             }
 
+            // When another load is latched, this catalogue may be too old to know the systems.
+            var shown = _systemsToShow is not null && !_loadRerunRequested ? ApplySystemsToShow() : (bool?)null;
+
             // Mirror the model's filter onto the bound property; nothing is auto-checked.
             SelectedSystemType = _selection.TypeFilter;
             RebuildSelectionItems();
 
-            StatusMessage = $"{_allSystems.Count} systems loaded — check systems to display";
+            StatusMessage = shown == false
+                ? "The selected systems are not in the list of systems"
+                : _selection.CheckedIds.Count > 0
+                    ? $"{_allSystems.Count} systems loaded"
+                    : $"{_allSystems.Count} systems loaded — check systems to display";
         }
         catch (Exception ex)
         {
+            _systemsToShow = null;
             DebugLog.Write("VM", $"LoadSystemsAsync ERROR: {ex}");
             StatusMessage = $"Error: {ex.Message}";
         }
@@ -372,6 +487,100 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             DebugLog.Write("VM", "LoadSystemsAsync: done");
             await DrainLatchedRequestsAsync();
         }
+    }
+
+    /// <summary>
+    /// Checks these systems instead of the current ones and draws them. The list of systems is read again
+    /// first, because the pane may never have been open, or may still have the systems of another document.
+    /// </summary>
+    public Task ShowSystemsAsync(SystemChoice systems)
+    {
+        DebugLog.Write("VM", $"ShowSystemsAsync: {systems.Discipline} [{string.Join(", ", systems.SystemIds)}]");
+        _selectionDebounceTimer?.Stop();
+        _systemsToShow = systems;
+        return LoadSystemsAsync();
+    }
+
+    /// <summary>Returns false when the catalogue has none of the systems. Otherwise the drawing follows at the
+    /// end of the running load, see <see cref="DrainLatchedRequestsAsync"/>.</summary>
+    private bool ApplySystemsToShow()
+    {
+        var systems = _systemsToShow!;
+        _systemsToShow = null;
+
+        if (_selection.CheckOnly(systems.SystemIds) == 0) return false;
+
+        _showNote = systems.LeftOut.Count == 0
+            ? ""
+            : $". The selection also has {string.Join(" and ", systems.LeftOut.Select(d => d.ToString().ToLowerInvariant()))} systems";
+        _extractRerunRequested = true;
+        return true;
+    }
+
+    public void OnPaneVisibleChanged(bool isVisible)
+    {
+        _isPaneVisible = isVisible;
+        if (isVisible && _modelChangePending)
+            RestartModelChangeDebounce();
+    }
+
+    /// <summary>Called on every Revit commit, undo and redo. Runs inside a Revit event, so it only
+    /// decides whether the change matters and schedules the refresh.</summary>
+    public void OnModelChanged(ModelChange change)
+    {
+        if (change.AddedSystems || _allSystems.Any(s => change.DeletedIds.Contains(s.SystemId)))
+            _systemListStale = true;
+
+        // The displayed systems themselves count too: re-assigning a circuit or a pipe changes the
+        // system without necessarily touching an element that is drawn.
+        var touchesGraph = _displayedIds.Count > 0
+            && (change.AddedMepElements
+                || change.ChangedIds.Any(_displayedIds.Contains)
+                || (_sourceGraph is not null && _sourceGraph.SystemIds.Any(change.ChangedIds.Contains))
+                // Riser drawings show the names and heights of the levels.
+                || (_sourceGraph is not null && _sourceGraph.Levels.Any(l => change.ChangedIds.Contains(l.ElementId)))
+                || (_elementIdMap is not null
+                    && change.ChangedIds.Concat(change.DeletedIds)
+                        .Any(id => _elementIdMap.TryGetGraphIds(id, out _))));
+
+        if (!touchesGraph && !_systemListStale) return;
+
+        _modelChangePending = true;
+        if (_isPaneVisible)
+            RestartModelChangeDebounce();
+    }
+
+    private void RestartModelChangeDebounce()
+    {
+        if (_modelChangeTimer is null)
+        {
+            _modelChangeTimer = new DispatcherTimer { Interval = ModelChangeDebounce };
+            _modelChangeTimer.Tick += async (_, _) =>
+            {
+                // Leave the timer running while another request is in flight; the next tick retries.
+                if (_revitRequestInFlight) return;
+                _modelChangeTimer!.Stop();
+                await RefreshAfterModelChangeAsync();
+            };
+        }
+
+        _modelChangeTimer.Stop();
+        _modelChangeTimer.Start();
+    }
+
+    private async Task RefreshAfterModelChangeAsync()
+    {
+        if (!_modelChangePending) return;
+        _modelChangePending = false;
+
+        if (_systemListStale)
+        {
+            _systemListStale = false;
+            await LoadSystemsAsync();
+        }
+
+        if (_displayedIds.Count > 0)
+            await ExtractAndDisplaySelectedAsync(quiet: true);
     }
 
     /// <summary>
@@ -515,8 +724,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         IsInspectMode = !IsInspectMode;
         if (!IsInspectMode)
         {
-            CurrentInspectData = null;
-            _lastInspectNodeId = null;
+            ResetInspect();
         }
     }
 
@@ -536,10 +744,13 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         try
         {
-            if (dlg.FileName.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
-                SaveAsSvg(dlg.FileName);
-            else
-                SaveAsPng(dlg.FileName);
+            CaptureClean(() =>
+            {
+                if (dlg.FileName.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+                    SaveAsSvg(dlg.FileName);
+                else
+                    SaveAsPng(dlg.FileName);
+            });
 
             StatusMessage = $"Saved to {Path.GetFileName(dlg.FileName)}";
         }
@@ -551,16 +762,15 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     private void SaveAsSvg(string path)
     {
-        using var ms = new MemoryStream();
-        var writer = new Microsoft.Msagl.Drawing.SvgGraphWriter(ms, MsaglGraph!);
-        writer.Write();
-        var svg = Encoding.UTF8.GetString(ms.ToArray());
-
-        var labels = new StringBuilder();
+        var svg = RiserSvg.InsertBehind(GraphSvg.Write(MsaglGraph!), MsaglGraph!);
+        var labels = new StringBuilder(RiserDiagram.Of(MsaglGraph!) is { } riser ? RiserSvg.InFront(riser) : "");
+        labels.Append(FlowArrows.Svg(MsaglGraph!));
+        labels.Append(SymbolSvg.Render(MsaglGraph!));
         foreach (var node in MsaglGraph!.Nodes)
         {
+            if (SymbolPlacement.Of(node)?.Glyph is not null) continue;
             var labelText = node.LabelText?.Trim();
-            if (string.IsNullOrEmpty(labelText) || labelText == " ") continue;
+            if (labelText is null or "" || labelText == " ") continue;
             if (node.GeometryNode is null) continue;
 
             var cx = node.GeometryNode.BoundingBox.Center.X;
@@ -569,17 +779,17 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
             if (lines.Length == 1)
             {
-                labels.Append($"    <text x=\"{cx:F2}\" y=\"{cy:F2}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"Arial,sans-serif\" font-size=\"12\" fill=\"#000000\">{XmlEscape(lines[0])}</text>\n");
+                labels.Append(CultureInfo.CurrentCulture, $"    <text x=\"{cx:F2}\" y=\"{cy:F2}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"Arial,sans-serif\" font-size=\"12\" fill=\"#000000\">{XmlEscape(lines[0])}</text>\n");
             }
             else
             {
                 var lineH = 14.0;
                 var startDy = -(lines.Length - 1) * lineH / 2.0;
-                labels.Append($"    <text x=\"{cx:F2}\" y=\"{cy:F2}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"Arial,sans-serif\" font-size=\"12\" fill=\"#000000\">");
+                labels.Append(CultureInfo.CurrentCulture, $"    <text x=\"{cx:F2}\" y=\"{cy:F2}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"Arial,sans-serif\" font-size=\"12\" fill=\"#000000\">");
                 for (int i = 0; i < lines.Length; i++)
                 {
                     var dy = i == 0 ? startDy : lineH;
-                    labels.Append($"<tspan x=\"{cx:F2}\" dy=\"{dy:F2}\">{XmlEscape(lines[i])}</tspan>");
+                    labels.Append(CultureInfo.CurrentCulture, $"<tspan x=\"{cx:F2}\" dy=\"{dy:F2}\">{XmlEscape(lines[i])}</tspan>");
                 }
                 labels.Append("</text>\n");
             }
@@ -602,12 +812,29 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         File.WriteAllBytes(path, bytes);
     }
 
+    /// <summary>Takes a picture with the selection marks and the dark theme off: they are for the screen only.</summary>
+    private void CaptureClean(Action capture)
+    {
+        var marks = MarkedSelection;
+        MarkedSelection = null;
+        try
+        {
+            if (DrawOnPaper is { } onPaper) onPaper(capture);
+            else capture();
+        }
+        finally
+        {
+            MarkedSelection = marks;
+        }
+    }
+
     [RelayCommand]
     private async Task CaptureToSheetAsync()
     {
         if (MsaglGraph is null) return;
 
-        var bytes = CaptureGraphFunc?.Invoke(4);
+        byte[]? bytes = null;
+        CaptureClean(() => bytes = CaptureGraphFunc?.Invoke(4));
         if (bytes is null)
         {
             StatusMessage = "No graph to capture.";
@@ -645,7 +872,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         if (_settingsStore is null || _userSettings is null) return;
 
-        var updated = _userSettings with { ColorScheme = SelectedColorScheme };
+        var updated = _userSettings with
+        {
+            ColorScheme = SelectedColorScheme,
+            SymbolFolder = string.IsNullOrWhiteSpace(SymbolFolder) ? null : SymbolFolder.Trim(),
+        };
 
         if (_currentGraph is not null)
         {
@@ -674,7 +905,22 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 CategoryOverrides = overrides,
                 Layout = SelectedLayoutDirection,
                 AutoProcessLayout = AutoProcessLayout,
+                RiserLayout = RiserLayout,
+                StraightDucts = StraightDucts,
+                RiserMinDrop = RiserMinDrop,
+                RiserEqualLengthPercent = RiserEqualLengthPercent,
                 CompactLayout = CompactLayout,
+                UseComponentSymbols = UseComponentSymbols,
+                Snap = SelectedSnapMode,
+                RunInLength = RunInLength,
+                ComponentRules = ComponentRules.Select(r => r.ToRule()).Where(r => r.Match.Length > 0).ToList(),
+                OneLine = ds.OneLine with
+                {
+                    Depth = SelectedLoadDepth,
+                    Spares = SelectedSpareDisplay,
+                    ArrangeByCircuit = ArrangeByCircuit,
+                    SlotOrder = SelectedSlotOrder,
+                },
             };
             var disciplines = new Dictionary<Discipline, DisciplineSettings>(_userSettings.Disciplines)
             {
@@ -689,16 +935,61 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         ThemeChanged?.Invoke(isDark);
     }
 
+    [RelayCommand]
+    private void AddComponentRule() => ComponentRules.Add(new ComponentRuleItemViewModel(Symbols));
+
+    private SymbolCatalog Symbols => _settingsStore?.Symbols ?? SymbolCatalog.BuiltIn;
+
+    [RelayCommand]
+    private void OpenSymbolFolder()
+    {
+        if (_settingsStore is null) return;
+        try
+        {
+            var folder = _settingsStore.PrepareSymbolFolder();
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Symbol folder: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void RemoveComponentRule(ComponentRuleItemViewModel? rule)
+    {
+        if (rule is not null) ComponentRules.Remove(rule);
+    }
+
     private void PopulateCategorySettings()
     {
         CategorySettings.Clear();
+        // Set even when no graph is shown, because Apply writes it back either way.
+        SymbolFolder = _userSettings?.SymbolFolder ?? "";
+        SymbolProblems = string.Join("\n", Symbols.Problems);
         if (_currentGraph is null || _userSettings is null) return;
 
         var discipline = _currentGraph.Discipline;
         var ds = _userSettings.GetDiscipline(discipline);
         SelectedLayoutDirection = ds.Layout;
         AutoProcessLayout = ds.AutoProcessLayout;
+        RiserLayout = ds.RiserLayout;
+        StraightDucts = ds.StraightDucts;
+        RiserMinDrop = ds.RiserMinDrop;
+        RiserEqualLengthPercent = ds.RiserEqualLengthPercent;
         CompactLayout = ds.CompactLayout;
+        UseComponentSymbols = ds.UseComponentSymbols;
+        SelectedSnapMode = ds.Snap;
+        RunInLength = ds.RunInLength;
+        ComponentRules = new(ds.ComponentRules.Select(r => ComponentRuleItemViewModel.From(r, Symbols)));
+        SymbolProblems = string.Join("\n", Symbols.Problems.Concat(ds.ComponentRules
+            .Where(r => r.Symbol is not null && !Symbols.Contains(r.Symbol))
+            .Select(r => $"Rule \"{r.Match}\": there is no symbol called {r.Symbol}")));
+        IsElectricalGraph = discipline == Discipline.Electrical;
+        SelectedLoadDepth = ds.OneLine.Depth;
+        SelectedSpareDisplay = ds.OneLine.Spares;
+        ArrangeByCircuit = ds.OneLine.ArrangeByCircuit;
+        SelectedSlotOrder = ds.OneLine.SlotOrder;
         SelectedColorScheme = _userSettings.ColorScheme;
 
         // Categories come from the SOURCE graph: in compact mode the pipe/fitting nodes are
@@ -769,8 +1060,17 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         ShowCriticalPath = !ShowCriticalPath;
 
+        // An extraction also reads the critical path, through the same single-slot event, so the
+        // two must never overlap. The latched extraction picks up the new toggle state.
+        if (_revitRequestInFlight)
+        {
+            _extractRerunRequested = true;
+            return;
+        }
+
         if (ShowCriticalPath)
         {
+            _revitRequestInFlight = true;
             StatusMessage = "Extracting critical path…";
             try
             {
@@ -787,6 +1087,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 StatusMessage = $"Critical path error: {ex.Message}";
                 ShowCriticalPath = false;
             }
+            finally
+            {
+                _revitRequestInFlight = false;
+                await DrainLatchedRequestsAsync();
+            }
         }
         else
         {
@@ -795,52 +1100,268 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
     }
 
-    public async Task RequestInspectDataAsync(string? nodeId)
+    [RelayCommand]
+    private async Task ToggleInsertAsync()
     {
-        if (!IsInspectMode || _isLoadingInspect) return;
-
-        if (nodeId == _lastInspectNodeId) return;
-        _lastInspectNodeId = nodeId;
-
-        if (nodeId is null || _currentGraph is null)
+        if (IsInsertOpen)
         {
-            CurrentInspectData = null;
+            IsInsertOpen = false;
             return;
         }
 
-        var node = _currentGraph.Nodes.FirstOrDefault(n => n.Id == nodeId);
-        if (node is null)
+        if (_sourceGraph?.Discipline is not (Discipline.Piping or Discipline.Duct))
         {
-            CurrentInspectData = null;
+            OnPropertyChanged(nameof(IsInsertOpen)); // un-press the toggle
+            StatusMessage = "Show a piping or duct system first. Components go into pipe and duct.";
             return;
         }
+
+        try
+        {
+            _insertableTypes = await _listInsertableEvent.RaiseAsync();
+            FilterInsertableTypes();
+            IsInsertOpen = true;
+            StatusMessage = ListedInsertableTypes.Count > 0 || InsertFilter.Length > 0
+                ? "Drag a component onto a line"
+                : "No accessories or inline equipment for this system are loaded in this model";
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("Insert", $"Listing types failed: {ex}");
+            StatusMessage = $"Could not list components: {ex.Message}";
+        }
+    }
+
+    partial void OnInsertFilterChanged(string value) => FilterInsertableTypes();
+
+    private void FilterInsertableTypes() =>
+        ListedInsertableTypes = _insertableTypes
+            .Where(t => t.Discipline is null || t.Discipline == _sourceGraph?.Discipline)
+            .Where(t => t.Display.Contains(InsertFilter.Trim(), StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+    /// <summary>The runs a drop on a drawn line can mean; see <see cref="DropResolver.OnEdge"/>.</summary>
+    public IReadOnlyList<DropCandidate> ResolveDropOnEdge(string drawnFromId, string drawnToId, double fraction) =>
+        _sourceGraph is null || _currentGraph is null
+            ? []
+            : DropResolver.OnEdge(_sourceGraph, _currentGraph, drawnFromId, drawnToId, fraction);
+
+    public DropCandidate? ResolveDropOnNode(string nodeId) =>
+        _sourceGraph is null ? null : DropResolver.OnNode(_sourceGraph, nodeId);
+
+    /// <summary>Selects a run in Revit, so the user can tell parallel runs apart before choosing.</summary>
+    public async Task PreviewRunAsync(ConductorRun run)
+    {
+        // The selection event holds one request at a time; skipping a hover is harmless.
+        if (_runPreviewInFlight) return;
+        _runPreviewInFlight = true;
+        try
+        {
+            var ids = StopsOf(run)?.Skip(1).SkipLast(1).Select(s => s.ElementId).Distinct().ToList();
+            if (ids is { Count: > 0 })
+                await _setSelectionEvent.RaiseAsync(ids);
+        }
+        finally
+        {
+            _runPreviewInFlight = false;
+        }
+    }
+
+    public async Task InsertAsync(InsertableType type, DropCandidate drop)
+    {
+        if (_insertInFlight) return;
+        if (_sourceGraph is null || StopsOf(drop.Run) is not { } stops) return;
+
+        _insertInFlight = true;
+        StatusMessage = $"Inserting {type.Display}…";
+        try
+        {
+            // The redraw follows from Revit's own change event, as for any other edit.
+            var result = await _insertEvent.RaiseAsync(new InsertRequest(stops, drop.At, type.TypeId, _sourceGraph.Discipline));
+            DebugLog.Write("Insert", $"{type.Display}: inserted={result.Inserted}, stale={result.IsStale}, {result.Message}");
+            if (result.IsStale)
+                await ExtractAndDisplaySelectedAsync();
+            else if (result.Inserted)
+                _statusAfterRefresh = result.Message;
+            StatusMessage = result.Message;
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("Insert", $"ERROR: {ex}");
+            StatusMessage = $"Insert error: {ex.Message}";
+        }
+        finally
+        {
+            _insertInFlight = false;
+        }
+    }
+
+    private List<RunStop>? StopsOf(ConductorRun run)
+    {
+        if (_sourceGraph is null) return null;
+        var nodes = _sourceGraph.Nodes.ToDictionary(n => n.Id);
+        if (run.NodeIds.Any(id => !nodes.ContainsKey(id))) return null;
+
+        return run.NodeIds
+            .Select(id => new RunStop(
+                nodes[id].ElementId,
+                nodes[id].Metadata.GetValueOrDefault("TapConnectorId") as int?))
+            .ToList();
+    }
+
+    /// <summary>Shows what is known about a component, or nothing when the pointer is on none.</summary>
+    public Task RequestInspectDataAsync(string? nodeId)
+    {
+        if (!IsInspectMode || nodeId == _inspectKey) return Task.CompletedTask;
+
+        ResetInspect();
+        if (nodeId is null || _currentGraph?.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { } node)
+            return Task.CompletedTask;
+
+        return InspectAsync(nodeId, async () =>
+        {
+            var data = await ReadNodeAsync(node);
+            return () => CurrentInspectData = data;
+        });
+    }
+
+    /// <summary>
+    /// Shows the flow in the line under the pointer. The runs behind it are read once, so moving along
+    /// the line answers at once.
+    /// </summary>
+    /// <param name="hits">Every line drawn at that spot, nearest first.</param>
+    public Task RequestEdgeInspectDataAsync(IReadOnlyList<EdgeHit> hits)
+    {
+        if (!IsInspectMode || _sourceGraph is not { } source || _currentGraph is null) return Task.CompletedTask;
+
+        if (source.Discipline == Discipline.Electrical)
+            return InspectCircuitsAsync(source, hits);
+
+        var (edge, fraction) = (hits[0].Edge, hits[0].Fraction);
+        _inspectedSpots = ResolveDropOnEdge(edge.Source, edge.Target, fraction);
+
+        var key = $"{edge.Source}→{edge.Target}";
+        if (key == _inspectKey)
+        {
+            ShowInspectedRuns();
+            return Task.CompletedTask;
+        }
+
+        ResetInspect();
+        var runs = _inspectedSpots.Select(s => StopsOf(s.Run)).OfType<List<RunStop>>().ToList();
+        if (runs.Count == 0)
+        {
+            _inspectKey = key;
+            CurrentInspectData = new InspectData { Title = "No modeled pipe or duct behind this line" };
+            return Task.CompletedTask;
+        }
+
+        return InspectAsync(key, async () =>
+        {
+            var readings = await _inspectRunsEvent.RaiseAsync((runs, source.Discipline));
+            return () =>
+            {
+                _inspectedRuns = readings;
+                if (readings is null)
+                    CurrentInspectData = new InspectData { Title = "This line could not be matched to the model" };
+                else
+                    ShowInspectedRuns();
+            };
+        });
+    }
+
+    private Task InspectCircuitsAsync(SystemGraph source, IReadOnlyList<EdgeHit> hits)
+    {
+        var elements = source.Nodes.ToDictionary(n => n.Id, n => n.ElementId);
+        var lines = hits
+            .Select(h => h.Edge.UserData)
+            .OfType<SysEdge>()
+            .SelectMany(e => CircuitLines.Behind(source, e))
+            .Where(e => elements.ContainsKey(e.SourceId) && elements.ContainsKey(e.TargetId))
+            .Select(e => new CircuitLine(
+                e.Metadata.GetValueOrDefault(OneLineView.CircuitIdKey) as long?, elements[e.SourceId], elements[e.TargetId]))
+            .Distinct()
+            .ToList();
+
+        // The nearest of several lines changes as the pointer moves, but the set does not.
+        var key = string.Join("|", lines.Select(l => $"{l.CircuitId}:{l.PanelId}→{l.LoadId}").OrderBy(k => k, StringComparer.Ordinal));
+        if (key == _inspectKey) return Task.CompletedTask;
+
+        ResetInspect();
+        return InspectAsync(key, async () =>
+        {
+            var data = await _inspectCircuitsEvent.RaiseAsync(lines);
+            return () => CurrentInspectData = data;
+        });
+    }
+
+    private void ShowInspectedRuns()
+    {
+        if (_inspectedRuns is not { } runs || runs.Count != _inspectedSpots.Count) return;
+        CurrentInspectData = RunInspection.Describe(runs.Select((run, i) => (run, _inspectedSpots[i].At)).ToList());
+    }
+
+    private void ResetInspect()
+    {
+        _inspectKey = null;
+        _pendingInspect = null;
+        _inspectedRuns = null;
+        CurrentInspectData = null;
+    }
+
+    /// <summary>
+    /// Reads from the model, one request at a time because each event holds only one. While one runs only
+    /// the latest target is kept, and an answer for a target the pointer has left is dropped.
+    /// </summary>
+    private async Task InspectAsync(string key, Func<Task<Action?>> read)
+    {
+        _inspectKey = key;
+        _pendingInspect = read;
+        if (_isLoadingInspect) return;
 
         _isLoadingInspect = true;
         try
         {
-            var data = await _inspectDataEvent.RaiseAsync((node.ElementId, _currentGraph.Discipline, node.Metadata));
-            if (data is not null && _currentGraph.CriticalPath is { } cp && cp.ElementIds.Contains(node.ElementId))
+            while (_pendingInspect is { } next)
             {
-                var enriched = new List<InspectProperty>(data.Properties)
+                _pendingInspect = null;
+                var target = _inspectKey;
+                Action? show = null;
+                try
                 {
-                    new("Critical Path", "Yes"),
-                };
-                if (cp.ElementPressureDrops.TryGetValue(node.ElementId, out var drop))
-                    enriched.Add(new InspectProperty("Section Pressure Drop", drop.ToString("F4"), "Pa (internal)"));
-                if (cp.TotalPressureLoss > 0)
-                    enriched.Add(new InspectProperty("Total Path Loss", cp.TotalPressureLoss.ToString("F4"), "Pa (internal)"));
-                data = data with { Properties = enriched };
+                    show = await next();
+                }
+                catch (Exception ex)
+                {
+                    DebugLog.Write("Inspect", $"Read failed: {ex}");
+                }
+
+                if (_inspectKey == target && _pendingInspect is null) show?.Invoke();
             }
-            CurrentInspectData = data;
-        }
-        catch
-        {
-            CurrentInspectData = null;
         }
         finally
         {
             _isLoadingInspect = false;
         }
+    }
+
+    private async Task<InspectData?> ReadNodeAsync(SysNode node)
+    {
+        if (_currentGraph is not { } graph) return null;
+
+        var data = await _inspectDataEvent.RaiseAsync((node.ElementId, graph.Discipline, node.Metadata));
+        if (data is null || graph.CriticalPath is not { } cp || !cp.ElementIds.Contains(node.ElementId))
+            return data;
+
+        var enriched = new List<InspectProperty>(data.Properties)
+        {
+            new("Critical Path", "Yes"),
+        };
+        if (cp.ElementPressureDrops.TryGetValue(node.ElementId, out var drop))
+            enriched.Add(new InspectProperty("Section Pressure Drop", NumberText.Format($"{drop:F4}", CultureInfo.CurrentCulture), "Pa (internal)"));
+        if (cp.TotalPressureLoss > 0)
+            enriched.Add(new InspectProperty("Total Path Loss", NumberText.Format($"{cp.TotalPressureLoss:F4}", CultureInfo.CurrentCulture), "Pa (internal)"));
+        return data with { Properties = enriched };
     }
 
     public static void RegisterInspectProvider(IInspectDataProvider provider)
@@ -862,34 +1383,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 return;
             }
 
-            var currentSelection = await _getSelectionEvent.RaiseAsync();
+            (var currentSelection, SelectionColor) = await _getSelectionEvent.RaiseAsync();
             if (currentSelection.SetEquals(_lastKnownSelection)) return;
 
             _lastKnownSelection = currentSelection;
 
-            if (currentSelection.Count == 0)
-            {
-                HighlightedNodeIds = null;
-                HighlightedEdgeKeys = null;
-                return;
-            }
-
-            var graphIds = _elementIdMap.GetGraphIds(currentSelection).ToHashSet();
-            HighlightedNodeIds = graphIds.Count > 0 ? graphIds : null;
-
-            // A selected element that was folded into a compact edge has no node to tint, so the
-            // containing edge is highlighted instead.
-            var edgeKeys = new HashSet<(string Source, string Target)>();
-            if (_currentGraph is not null && graphIds.Count > 0)
-            {
-                foreach (var edge in _currentGraph.Edges)
-                {
-                    if (edge.InlineComponents.Any(ic => graphIds.Contains(ic.Id)))
-                        edgeKeys.Add((edge.SourceId, edge.TargetId));
-                }
-            }
-
-            HighlightedEdgeKeys = edgeKeys.Count > 0 ? edgeKeys : null;
+            MarkedSelection = _currentGraph is null ? null : SelectionMarks.Find(_currentGraph, currentSelection);
         }
         catch
         {
@@ -913,12 +1412,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             foreach (var node in _currentGraph.Nodes)
             {
                 var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-                var paramNames = LabelResolver.ExtractParameterNames(config.Label.Format);
-                if (config.Label.FallbackFormat is not null)
-                {
-                    var fallbackNames = LabelResolver.ExtractParameterNames(config.Label.FallbackFormat);
-                    paramNames = paramNames.Concat(fallbackNames).Distinct().ToList();
-                }
+                var paramNames = DisplayedParameters(node, config.Label);
                 if (paramNames.Count == 0) continue;
 
                 if (!elemParamRequests.TryGetValue(node.ElementId, out var existing))
@@ -965,6 +1459,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 DebugLog.Write("ParamPoll", $"Sample elem {sampleElem.Key}: {string.Join(", ", sampleElem.Value.Select(kv => $"{kv.Key}={kv.Value ?? "(null)"}"))}");
 
             var changedLabels = new Dictionary<string, string>();
+            var changedTexts = new List<string>();
             foreach (var node in _currentGraph.Nodes)
             {
                 if (!current.TryGetValue(node.ElementId, out var paramValues)) continue;
@@ -973,7 +1468,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 if (prevValues is not null && ParamDictsEqual(prevValues, paramValues)) continue;
 
                 var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-                var updatedMeta = new Dictionary<string, object?>(node.Metadata);
+                var updatedMeta = node.Metadata.ToDictionary(m => m.Key, m => m.Value);
                 foreach (var (name, value) in paramValues)
                 {
                     // Found-but-unset params store "" (present-but-empty → fallback);
@@ -983,10 +1478,17 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
                 var tempNode = node with { Metadata = updatedMeta };
                 var resolvedLabel = LabelResolver.Resolve(tempNode, config.Label);
+                if (dsSettings is not null && MsaglGraph is not null && RiserDiagram.Of(MsaglGraph) is not null)
+                    resolvedLabel = PipeData.Label(tempNode, resolvedLabel, dsSettings);
                 changedLabels[node.Id] = resolvedLabel;
+                if (MsaglGraph?.FindNode(node.Id) is { } drawn
+                    && SymbolPlacement.Of(drawn)?.UpdateTexts(tempNode, markMissing: true) == true)
+                    changedTexts.Add(node.Id);
             }
 
             _paramSnapshot = current;
+            if (changedTexts.Count > 0)
+                SymbolTextsChanged?.Invoke(changedTexts);
 
             DebugLog.Write("ParamPoll", $"Changed labels: {changedLabels.Count}");
             if (changedLabels.Count > 0)
@@ -1020,7 +1522,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// Extracts and displays every checked system. The selection set is single-discipline, so one
     /// round-trip covers it: electrical selections are panel ids, everything else MEP system ids.
     /// </summary>
-    private async Task ExtractAndDisplaySelectedAsync()
+    /// <param name="quiet">Set for a refresh nobody asked for: no progress status, and no redraw
+    /// when the model change left the schematic looking the same.</param>
+    private async Task ExtractAndDisplaySelectedAsync(bool quiet = false)
     {
         if (_revitRequestInFlight)
         {
@@ -1040,10 +1544,16 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         var isElectrical = _selection.Discipline == Discipline.Electrical;
         var label = $"{ids.Count} systems";
+        var note = _showNote;
+        _showNote = "";
 
         _revitRequestInFlight = true;
-        IsLoading = true;
-        StatusMessage = $"Extracting {label}…";
+        if (!quiet)
+        {
+            IsLoading = true;
+            StatusMessage = $"Extracting {label}…";
+        }
+
         try
         {
             var graph = isElectrical
@@ -1051,7 +1561,33 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 : await _extractSystemsEvent.RaiseAsync(ids);
 
             DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
-            DisplayGraph(graph, label);
+            if (graph is not null && ShowCriticalPath && !isElectrical)
+                graph = graph with { CriticalPath = await _criticalPathEvent.RaiseAsync(graph.SystemIds) };
+
+            // A riser drawing also shows levels, lengths and sizes, which the comparer leaves out.
+            if (quiet && graph is not null && _sourceGraph is not null
+                && !DeriveDisplayGraph(graph).IsRiser && !DeriveDisplayGraph(_sourceGraph).IsRiser
+                && SystemGraphComparer.DrawsTheSame(_sourceGraph, graph))
+            {
+                AdoptWithoutRedraw(graph);
+                return;
+            }
+
+            KeepViewOnUpdate = _displayedIds.SetEquals(ids);
+            try
+            {
+                DisplayGraph(graph, label);
+                StatusMessage += note;
+                if (quiet && _statusAfterRefresh is not null)
+                    StatusMessage = _statusAfterRefresh;
+                _statusAfterRefresh = null;
+            }
+            finally
+            {
+                KeepViewOnUpdate = false;
+            }
+
+            _displayedIds = ids.ToHashSet();
         }
         catch (Exception ex)
         {
@@ -1064,6 +1600,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             IsLoading = false;
             await DrainLatchedRequestsAsync();
         }
+    }
+
+    /// <summary>Keeps the drawing but takes the new graph's data, such as moved tap positions.</summary>
+    private void AdoptWithoutRedraw(SystemGraph graph)
+    {
+        _sourceGraph = graph;
+        _currentGraph = DeriveDisplayGraph(graph).Display;
+        _elementIdMap = ElementIdMap.Build(_currentGraph);
     }
 
     /// <summary>Shared display tail: adopt the graph, rebuild the id map and MSAGL graph, and
@@ -1080,6 +1624,19 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         RefreshDisplayGraph(label);
     }
 
+    /// <summary>What the current settings show of an extracted graph: the one-line reduction for
+    /// electrical, then compaction. Every place that replaces the drawn graph must use this, or the
+    /// element id map stops matching the drawing.</summary>
+    private (SystemGraph Reduced, SystemGraph Display, bool IsRiser) DeriveDisplayGraph(SystemGraph source)
+    {
+        var ds = _userSettings?.GetDiscipline(source.Discipline);
+        var reduced = OneLineView.Apply(source, ds?.OneLine ?? new OneLineSettings());
+        // The riser drawing shows equipment, branches and valves; plain pipe and elbows are always folded.
+        var isRiser = LayoutSelector.Resolve(reduced, ds ?? new DisciplineSettings()) == LayoutDirection.Riser;
+        var display = isRiser || ds?.CompactLayout == true ? GraphCompactor.Compact(reduced) : reduced;
+        return (reduced, display, isRiser);
+    }
+
     /// <summary>Derives the display graph from <see cref="_sourceGraph"/> (compacting it when the
     /// discipline asks for it), rebuilds the id map — which then also indexes the folded chain
     /// elements — and re-renders. Called on every settings change, not just on extraction.</summary>
@@ -1092,15 +1649,16 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
 
         var ds = _userSettings?.GetDiscipline(_sourceGraph.Discipline);
-        _currentGraph = ds?.CompactLayout == true
-            ? GraphCompactor.Compact(_sourceGraph)
-            : _sourceGraph;
+        (var reduced, _currentGraph, _) = DeriveDisplayGraph(_sourceGraph);
+        FilterInsertableTypes(); // another discipline takes other components
 
         _elementIdMap = ElementIdMap.Build(_currentGraph);
+        ResetInspect();
         _lastKnownSelection = [];
-        HighlightedNodeIds = null;
-        HighlightedEdgeKeys = null;
-        MsaglGraph = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, ds);
+        MarkedSelection = null;
+        var drawing = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, ds);
+        SymbolComposer.Attach(drawing, _currentGraph, ds, _settingsStore?.Symbols);
+        MsaglGraph = drawing;
         DebugLog.Write("VM", $"DisplayGraph: MSAGL graph created — {MsaglGraph.NodeCount} nodes, {MsaglGraph.EdgeCount} edges");
         LogEffectiveFormats(_currentGraph);
         BuildParamSnapshot(_currentGraph);
@@ -1108,7 +1666,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _ = PollParametersAsync();
 
         var status = $"{label}: {_currentGraph.Nodes.Count} nodes, {_currentGraph.Edges.Count} edges";
-        if (!ReferenceEquals(_currentGraph, _sourceGraph))
+        if (!ReferenceEquals(reduced, _sourceGraph))
+            status += $" (one-line; {_sourceGraph.Nodes.Count} in total)";
+        else if (!ReferenceEquals(_currentGraph, _sourceGraph))
             status += $" (compact; {_sourceGraph.Nodes.Count} elements)";
         StatusMessage = status;
     }
@@ -1118,9 +1678,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _sourceGraph = null;
         _currentGraph = null;
         _elementIdMap = null;
+        ResetInspect();
+        _displayedIds = [];
         _lastKnownSelection = [];
-        HighlightedNodeIds = null;
-        HighlightedEdgeKeys = null;
+        MarkedSelection = null;
         MsaglGraph = null;
         MsaglGraphUpdated?.Invoke(null);
         StatusMessage = status;
@@ -1137,10 +1698,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (node.Category is not null)
             sb.Append($" — {node.Category}");
 
-        foreach (var (key, value) in node.Metadata)
+        foreach (var (key, value) in node.Metadata
+                     .Where(m => !SymbolResolver.IsInternal(m.Key) && !PipeData.IsInternal(m.Key)))
         {
-            if (value is not null)
-                sb.Append($"\n{key}: {value}");
+            if (value is not null && key is not ("TapT" or "TapConnectorId"))
+                sb.Append($"\n{key}: {NumberText.Of(value)}");
         }
 
         return sb.ToString();
@@ -1158,11 +1720,17 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         {
             sb.Append($"Circuit {cn}");
             if (edge.Metadata.TryGetValue("Voltage", out var v) && v is not null)
-                sb.Append($"\nVoltage: {v}");
+                sb.Append($"\nVoltage: {NumberText.Of(v)}");
             if (edge.Metadata.TryGetValue("Current", out var c) && c is not null)
                 sb.Append($"\nCurrent: {c}");
             if (edge.Metadata.TryGetValue("WireSize", out var ws) && ws is not null)
                 sb.Append($"\nWire Size: {ws}");
+            if (edge.Metadata.TryGetValue("Rating", out var rating) && rating is not null)
+                sb.Append($"\nRating: {rating}");
+            if (edge.Metadata.TryGetValue("Frame", out var frame) && frame is not null)
+                sb.Append($"\nFrame: {frame}");
+            if (edge.Metadata.TryGetValue("Poles", out var poles) && poles is not null)
+                sb.Append($"\nPoles: {poles}");
         }
         else if (edge.Metadata.TryGetValue("Compact", out var isCompact) && isCompact is true)
         {
@@ -1188,49 +1756,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 }
 
                 var ic = edge.InlineComponents[i];
-                sb.Append($"\n  {ic.Name ?? ic.Id} (t={ic.T:F2})");
+                sb.Append(CultureInfo.CurrentCulture, $"\n  {ic.Name ?? ic.Id} (t={ic.T:F2})");
             }
         }
 
         return sb.ToString();
-    }
-
-    public Task RequestEdgeInspectDataAsync(string? sourceId, string? targetId)
-    {
-        if (!IsInspectMode) return Task.CompletedTask;
-
-        var edgeKey = sourceId is not null && targetId is not null ? $"{sourceId}→{targetId}" : null;
-        if (edgeKey == _lastInspectNodeId) return Task.CompletedTask;
-        _lastInspectNodeId = edgeKey;
-
-        if (sourceId is null || targetId is null || _currentGraph is null)
-        {
-            CurrentInspectData = null;
-            return Task.CompletedTask;
-        }
-
-        var edge = GraphCompactor.FindEdgeUndirected(_currentGraph, sourceId, targetId);
-        if (edge is null || edge.Metadata.Count == 0)
-        {
-            CurrentInspectData = null;
-            return Task.CompletedTask;
-        }
-
-        var props = new List<InspectProperty>();
-        if (edge.Metadata.TryGetValue("CircuitNumber", out var cn) && cn is not null)
-            props.Add(new InspectProperty("Circuit", cn.ToString()!));
-        if (edge.Metadata.TryGetValue("Voltage", out var v) && v is not null)
-            props.Add(new InspectProperty("Voltage", v.ToString()!));
-        if (edge.Metadata.TryGetValue("Current", out var c) && c is not null)
-            props.Add(new InspectProperty("Apparent Current", c.ToString()!));
-        if (edge.Metadata.TryGetValue("WireSize", out var ws) && ws is not null)
-            props.Add(new InspectProperty("Wire Size", ws.ToString()!));
-
-        CurrentInspectData = props.Count > 0
-            ? new InspectData { Title = $"Power Circuit {cn}", Properties = props }
-            : null;
-
-        return Task.CompletedTask;
     }
 
     public async Task OnGraphEdgeClicked(string sourceId, string targetId)
@@ -1267,22 +1797,25 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         DebugLog.Write("VM", "OnDocumentClosing: clearing all state");
         IsSettingsOpen = false;
         CategorySettings.Clear();
+        _modelChangeTimer?.Stop();
+        _modelChangePending = false;
+        _systemListStale = false;
+        _displayedIds = [];
         _sourceGraph = null;
         _currentGraph = null;
         _elementIdMap = null;
         _lastKnownSelection = [];
         _paramSnapshot = new();
         IsInspectMode = false;
-        CurrentInspectData = null;
-        _lastInspectNodeId = null;
+        ResetInspect();
         ShowCriticalPath = false;
         MsaglGraph = null;
         MsaglGraphUpdated?.Invoke(null);
-        HighlightedNodeIds = null;
-        HighlightedEdgeKeys = null;
+        MarkedSelection = null;
         _selectionDebounceTimer?.Stop();
         _extractRerunRequested = false;
         _loadRerunRequested = false;
+        _systemsToShow = null;
         _allSystems = [];
         _selection.Clear();
         _selection.ReplaceSystems([]);
@@ -1313,14 +1846,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         foreach (var node in graph.Nodes)
         {
             var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-            var paramNames = LabelResolver.ExtractParameterNames(config.Label.Format);
-            if (config.Label.FallbackFormat is not null)
-                paramNames = paramNames.Concat(LabelResolver.ExtractParameterNames(config.Label.FallbackFormat)).Distinct().ToList();
+            var paramNames = DisplayedParameters(node, config.Label);
             if (paramNames.Count == 0) continue;
 
             var values = new Dictionary<string, string?>();
             foreach (var name in paramNames)
-                values[name] = node.Metadata.GetValueOrDefault(name)?.ToString();
+                values[name] = NumberText.Of(node.Metadata.GetValueOrDefault(name));
             _paramSnapshot[node.ElementId] = values;
         }
     }

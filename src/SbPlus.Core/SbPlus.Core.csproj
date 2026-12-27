@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <!-- net8.0 for Revit 2025 and 2026, net48 for Revit 2024. -->
+    <TargetFrameworks>net8.0;net48</TargetFrameworks>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SbPlus.Core.Tests" />
@@ -8,5 +9,16 @@
   <ItemGroup>
     <PackageReference Include="System.Text.Json" Version="8.*" />
     <PackageReference Include="AutomaticGraphLayout.Drawing" Version="1.1.12" />
+  </ItemGroup>
+
+  <!-- What .NET Framework lacks. PolySharp supplies the types the compiler asks for and ships nothing. -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <InternalsVisibleTo Include="SbPlus.Revit" />
+    <PackageReference Include="PolySharp" Version="1.15.0" PrivateAssets="all" />
+    <Reference Include="System.Numerics" />
+    <Using Include="SbPlus.Core.Compatibility" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
+    <Compile Remove="Compatibility\**" />
   </ItemGroup>
 </Project>

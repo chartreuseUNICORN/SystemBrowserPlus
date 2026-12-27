@@ -1,12 +1,13 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SbPlus.Core.Layout;
+using SbPlus.Core.Serialization;
 
 namespace SbPlus.Core.Settings;
 
 public static class SettingsSerializer
 {
-    private static readonly JsonSerializerOptions Options = new()
+    private static readonly JsonSerializerOptions Options = new JsonSerializerOptions
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         WriteIndented = true,
@@ -16,7 +17,7 @@ public static class SettingsSerializer
             new JsonStringEnumConverter(),
             new SymbolColorConverter(),
         },
-    };
+    }.WithSameNumbers();
 
     public static string Serialize(UserSettings settings)
     {

@@ -1,0 +1,18 @@
+using SbPlus.Core.Model;
+using SbPlus.Core.Riser;
+
+namespace SbPlus.Core.Layout.Constructive;
+
+/// <summary>Where a node goes: the centre of its box, Y up.</summary>
+public readonly record struct PlacedNode(string NodeId, double X, double Y);
+
+/// <summary>Positions for every node of a graph, and the floor lines to draw behind them, if any.</summary>
+public sealed record Placement(IReadOnlyList<PlacedNode> Nodes, IReadOnlyList<FloorLine> Floors);
+
+/// <summary>Computes positions from drafting rules. Lines are routed afterwards by the schematic engine.</summary>
+public interface INodePlacer
+{
+    /// <param name="graph">The graph to place.</param>
+    /// <param name="sizes">Width and height of every node, by node id.</param>
+    Placement Place(SystemGraph graph, IReadOnlyDictionary<string, (double Width, double Height)> sizes);
+}
