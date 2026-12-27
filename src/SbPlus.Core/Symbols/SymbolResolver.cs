@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 using SbPlus.Core.Settings;
 
@@ -9,7 +10,7 @@ public readonly record struct ComponentStyle(string Symbol, SnapMode Snap, doubl
 
 /// <summary>
 /// Picks the symbol, snap mode and run-in for a node: user rules first, then an explicit
-/// category shape override (which asks for a plain node), then the built-in map from
+/// category shape override (a shape other than the usual one asks for a plain node), then the built-in map from
 /// part type, family/type name, role and category.
 /// </summary>
 public static class SymbolResolver
@@ -51,7 +52,9 @@ public static class SymbolResolver
         }
 
         if (symbol is null && node.Category is not null
-            && settings.CategoryOverrides.TryGetValue(node.Category, out var over) && over.Shape is not null)
+            && settings.CategoryOverrides.TryGetValue(node.Category, out var over) && over.Shape is { } shape
+            // Asking for the shape the node has anyway changes nothing, so it must not cost it its symbol.
+            && shape != NodeSymbolCatalog.Get(node.Kind).Shape)
             symbol = nameof(SymbolKind.Plain);
 
         return new ComponentStyle(
@@ -171,6 +174,8 @@ public static class SymbolResolver
     private static SymbolKind Terminal(string category, string text)
     {
         if (Has(category, "Sprinkler")) return SymbolKind.Sprinkler;
+        // Lights, outlets and the like are terminals of a circuit, not of a duct.
+        if (Has(category, "Electrical", "Lighting", "Device")) return SymbolKind.Plain;
         if (!Has(text, "supply") && Has(text, "return", "exhaust", "extract", "grille"))
             return SymbolKind.ReturnGrille;
         return SymbolKind.SupplyDiffuser;
