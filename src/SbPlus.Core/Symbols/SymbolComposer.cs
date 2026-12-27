@@ -41,6 +41,14 @@ public static class SymbolComposer
 
             var onCriticalPath = system.CriticalPath?.ElementIds.Contains(node.ElementId) == true;
             var stroke = msagl.Attr.Color;
+            var fill = msagl.Attr.FillColor;
+            if (SymbolPalette.For(style.Symbol) is { } colors)
+            {
+                var own = node.Category is not null ? ds.CategoryOverrides.GetValueOrDefault(node.Category) : null;
+                fill = MsaglGraphAdapter.ToMsaglColor(own?.FillColor ?? colors.Fill);
+                if (!onCriticalPath) stroke = MsaglGraphAdapter.ToMsaglColor(own?.OutlineColor ?? colors.Outline);
+            }
+
             if (glyph.IsLine && !onCriticalPath && msagl.Edges.FirstOrDefault() is { } line)
                 stroke = line.Attr.Color;
 
@@ -55,7 +63,7 @@ public static class SymbolComposer
                 Snap = style.Snap,
                 RunIn = style.RunIn,
                 Stroke = stroke,
-                Fill = msagl.Attr.FillColor,
+                Fill = fill,
                 LineWidth = onCriticalPath ? 3 : glyph.IsLine ? 1 : 1.5,
                 ShowLabel = label.Visible && (userLabel || !glyph.HideDefaultLabel),
                 TypeImage = typeImage,
