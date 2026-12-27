@@ -13,9 +13,27 @@ public static class EdgeHitTester
 {
     public static EdgeHit? Nearest(Graph graph, Point point, double tolerance)
     {
-        EdgeHit? best = null;
-        var bestDistance = tolerance;
+        (EdgeHit Hit, double Distance)? best = null;
+        foreach (var candidate in Within(graph, point, tolerance))
+        {
+            if (best is null || candidate.Distance <= best.Value.Distance)
+                best = candidate;
+        }
 
+        return best?.Hit;
+    }
+
+    /// <summary>The nearest line and every line drawn on top of it there, nearest first. Lines that
+    /// leave one connection point run together, so one spot can stand for several of them.</summary>
+    public static IReadOnlyList<EdgeHit> AllNearest(Graph graph, Point point, double tolerance)
+    {
+        const double SameLine = 0.5;
+        var hits = Within(graph, point, tolerance).OrderBy(c => c.Distance).ToList();
+        return hits.Where(c => c.Distance <= hits[0].Distance + SameLine).Select(c => c.Hit).ToList();
+    }
+
+    private static IEnumerable<(EdgeHit Hit, double Distance)> Within(Graph graph, Point point, double tolerance)
+    {
         foreach (var edge in graph.Edges)
         {
             if (edge.GeometryEdge?.Curve is not { } curve)
@@ -29,17 +47,14 @@ public static class EdgeHitTester
             var parameter = curve.ClosestParameter(point);
             var onCurve = curve[parameter];
             var distance = (onCurve - point).Length;
-            if (distance > bestDistance)
+            if (distance > tolerance)
                 continue;
 
             var before = Length(curve, curve.ParStart, parameter);
             var length = before + Length(curve, parameter, curve.ParEnd);
             var fraction = length > 0 ? before / length : 0.5;
-            best = new EdgeHit(edge, Math.Clamp(fraction, 0.0, 1.0), onCurve);
-            bestDistance = distance;
+            yield return (new EdgeHit(edge, Math.Clamp(fraction, 0.0, 1.0), onCurve), distance);
         }
-
-        return best;
     }
 
     // Measured here because MSAGL's Polyline does not implement LengthPartial. Corners of polylines

@@ -396,6 +396,22 @@ systems are drawn together; the selected elements are marked in the drawing. Wit
 does not show. In 2025 and 2026 also right-click an element that was not selected before. In 2024 the panel shows in
 "Modify | Ducts" and the other contextual tabs. Done when: each bullet observed.
 
+### 32. Inspect on lines: live check (human, ~10 min)
+Inspect shows the flow behind a line for piping, duct and electrical (`RunInspector`, `CircuitInspector`). Pipe and duct
+lines use the same position mapping as Insert. Compiled for all three years; the Revit reads have not been run. In
+Inspect mode:
+
+- Move along a pipe line and a duct line: the type, flow, size and velocity match the Revit properties of the element at
+  that share of the run, and a change of size or flow along the run is listed.
+- On a tapped duct or pipe, check a line between two taps. Its flow must be the main's flow less the branches in
+  between (plus, on a return). This is worked out from the connectors (`TappedFlow`), not read from one parameter.
+- The tee at a tap shows the same flow as the line on its larger side, and the branch flow.
+- Repeat with Compact layout on and off, and on a line that stands for parallel runs.
+- On an electrical line: current, load and voltage match the circuit's properties. Where several circuits share a line,
+  and on grouped loads, all of them are listed. Repeat on a data or fire alarm panel.
+
+Done when: each bullet observed.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/
