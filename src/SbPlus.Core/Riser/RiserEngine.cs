@@ -209,7 +209,7 @@ internal static class RiserEngine
         void Add(Node node, List<Pt> route, FlowSense sense, FlowSense inwards)
         {
             if (SymbolPlacement.Of(node)?.Glyph is not { Rotates: true, Ports.Count: > 2 }) return;
-            var next = route.FirstOrDefault(p => Math.Abs(p.X - route[0].X) + Math.Abs(p.Y - route[0].Y) > 0.01, route[0]);
+            var next = route.Where(p => Math.Abs(p.X - route[0].X) + Math.Abs(p.Y - route[0].Y) > 0.01).DefaultIfEmpty(route[0]).First();
             if (!ends.TryGetValue(node, out var lines)) ends[node] = lines = [];
             lines.Add(new LineEnd(next.X - route[0].X, next.Y - route[0].Y, sense == FlowSense.Unknown ? null : sense == inwards));
         }
