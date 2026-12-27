@@ -340,7 +340,11 @@ return or exhaust system, and with a duct that has a real tee fitting. "Keep str
 drawing. Rules: `docs\design\duct-layout.md`. Done when: each bullet observed; failures become new items here.
 
 ### 28. Selection border live check (human, ~5 min)
-Selected components get a border in Revit's selection colour (`ColorOptions.SelectionColor`) instead of the pale
+One effect for every discipline, decided in Core by `SelectionMarks`: a component gets a border, a pipe, duct or
+circuit gets coloured lines. The dots where branches tap a duct take the line's colour and get no border of their own.
+SA 1: select the trunk duct, it reads as one coloured line like a pipe on CHWS 1. AHU 3-19 is drawn as the same air
+handler in the same colours on SA 1, CHWS 2 and its power circuit (`SymbolPalette`: colour follows the symbol, not the
+piping role). Saved PNG, SVG and To Sheet show no selection. Selected components get a border in Revit's selection colour (`ColorOptions.SelectionColor`) instead of the pale
 yellow fill, in every discipline (`SelectionOverlay`). Compiled, not seen in the pane. Select a duct elbow, a valve, a
 VAV box and a panel, in Revit and by clicking the schematic: each gets the border within a second; a pipe folded into a
 run colours its line; clicking a circuit's line colours that line; the border follows a drag, stays visible zoomed out,
