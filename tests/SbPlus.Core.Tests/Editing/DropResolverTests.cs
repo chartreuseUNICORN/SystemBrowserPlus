@@ -30,14 +30,14 @@ public class DropResolverTests
     }
 
     [Fact]
-    public void FullLayout_EdgeIsAJoint()
+    public void FullLayout_EdgeRunsFromElementToElement()
     {
         var source = RunResolverTests.Graph("A-s1 s1-f1 f1-s2 s2-B");
 
         var drop = Assert.Single(DropResolver.OnEdge(source, source, "s2", "f1", 0.9));
 
         Assert.Equal(["B", "s2", "f1", "s1", "A"], drop.Run.NodeIds);
-        Assert.Equal(new DropPoint.AfterNode(1), drop.At);
+        Assert.Equal(new DropPoint.BetweenNodes(1, 0.9), drop.At);
     }
 
     [Fact]

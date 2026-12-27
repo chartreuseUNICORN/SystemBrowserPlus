@@ -10,8 +10,10 @@ public abstract record DropPoint
     /// <summary>A fraction of the run's real length, from <see cref="ConductorRun.FromId"/>.</summary>
     public sealed record Fraction(double Value) : DropPoint;
 
-    /// <summary>The joint between two neighbouring entries of <see cref="ConductorRun.NodeIds"/>.</summary>
-    public sealed record AfterNode(int Index) : DropPoint;
+    /// <summary>Between the middle of one entry of <see cref="ConductorRun.NodeIds"/> and the middle of
+    /// the next. The first and last entries count as the ends of the run, not as their own middle.
+    /// <paramref name="Along"/> is 0 at the first of the two and 1 at the second.</summary>
+    public sealed record BetweenNodes(int Index, double Along) : DropPoint;
 
     /// <summary>The middle of one entry of <see cref="ConductorRun.NodeIds"/>.</summary>
     public sealed record MiddleOfNode(int Index) : DropPoint;
@@ -45,11 +47,11 @@ public static class DropResolver
         if (RunResolver.Containing(source, drawnFromId, drawnToId) is not { } containing)
             return [];
 
-        // Between two anchors the edge IS the run (two taps of one pipe, say). Otherwise it is only
-        // the joint between two elements that are both drawn as nodes.
+        // Between two anchors the edge IS the run (two taps of one pipe, say). Otherwise both ends are
+        // elements drawn as nodes, and the line between them runs from the one's middle to the other's.
         return containing.NodeIds.Count == 2
             ? [new DropCandidate(containing, new DropPoint.Fraction(fraction))]
-            : [new DropCandidate(containing, new DropPoint.AfterNode(JointIndex(containing, drawnFromId, drawnToId)))];
+            : [new DropCandidate(containing, new DropPoint.BetweenNodes(JointIndex(containing, drawnFromId, drawnToId), fraction))];
     }
 
     /// <summary>The run through a pipe that is drawn as a node, aimed at the pipe's middle. Null for
