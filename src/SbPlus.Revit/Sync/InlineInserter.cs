@@ -1,41 +1,46 @@
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
 using Autodesk.Revit.DB.Structure;
 using Autodesk.Revit.UI;
 using SbPlus.Core.Editing;
+using SbPlus.Core.Model;
 using SbPlus.Revit.App;
 
 namespace SbPlus.Revit.Sync;
 
 /// <summary>A family type the palette can offer.</summary>
-public sealed record InsertableType(long TypeId, string Family, string Type, string Category)
+/// <param name="Discipline">Null when only placing it tells what it connects to.</param>
+public sealed record InsertableType(long TypeId, string Family, string Type, string Category, Discipline? Discipline)
 {
     public string Display => $"{Family} : {Type}";
 }
 
-public sealed record InsertRequest(IReadOnlyList<RunStop> Run, DropPoint At, long TypeId);
+public sealed record InsertRequest(IReadOnlyList<RunStop> Run, DropPoint At, long TypeId, Discipline Discipline);
 
 /// <param name="Message">Always set; says what happened in terms the user can act on.</param>
 /// <param name="IsStale">The model no longer matches the schematic, so it should be re-read.</param>
 public sealed record InsertResult(bool Inserted, string Message, bool IsStale = false);
 
 /// <summary>
-/// Inserts an inline component into the pipe run behind a schematic edge: split the pipe, place and
+/// Inserts an inline component into the pipe or duct run behind a schematic edge: split it, place and
 /// align the family, match its size, trim and connect both sides. Everything happens in one
 /// transaction group, so it is a single undo step, and any failure rolls all of it back.
 /// </summary>
+/// <remarks>Everything is told apart by connector domain and shape, never by family or system.</remarks>
 public static class InlineInserter
 {
-    /// <summary>Pipe left on each side of the component, in feet (1 inch).</summary>
+    /// <summary>Pipe or duct left on each side of the component, in feet (1 inch).</summary>
     private const double EndClearance = 1.0 / 12.0;
 
     private const double Tolerance = 1e-3;
 
     public static List<InsertableType> ListTypes(Document doc)
     {
-        // Equipment is offered only when its family is made to break into a pipe; most is not inline.
-        return Symbols(doc, BuiltInCategory.OST_PipeAccessory, _ => true)
-            .Concat(Symbols(doc, BuiltInCategory.OST_MechanicalEquipment, p => p == PartType.BreaksInto))
+        // Equipment is offered only when its family is made to break into a line; most is not inline.
+        return Symbols(doc, BuiltInCategory.OST_PipeAccessory, Discipline.Piping, _ => true)
+            .Concat(Symbols(doc, BuiltInCategory.OST_DuctAccessory, Discipline.Duct, _ => true))
+            .Concat(Symbols(doc, BuiltInCategory.OST_MechanicalEquipment, null, p => p == PartType.BreaksInto))
             .OrderBy(t => t.Display, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -47,7 +52,10 @@ public static class InlineInserter
         if (doc.GetElement(new ElementId(request.TypeId)) is not FamilySymbol symbol)
             return new(false, "That component type is no longer in the model. Reopen the Insert list.");
 
-        var pieces = RunMeasurer.Measure(doc, request.Run);
+        if (request.Discipline is not (Discipline.Piping or Discipline.Duct))
+            return new(false, "Components can only be inserted into pipe and duct.");
+
+        var pieces = RunMeasurer.Measure(doc, request.Run, DomainOf(request.Discipline));
         if (pieces is null)
             return new(false, "The model changed since this was drawn. The schematic was refreshed, so drop again.", IsStale: true);
 
@@ -73,6 +81,9 @@ public static class InlineInserter
         }
     }
 
+    private static Domain DomainOf(Discipline discipline) =>
+        discipline == Discipline.Duct ? Domain.DomainHvac : Domain.DomainPiping;
+
     private static (ElementId InstanceId, string Message) InsertInGroup(
         Document doc, InsertRequest request, FamilySymbol symbol, List<MeasuredPiece> pieces)
     {
@@ -85,43 +96,46 @@ public static class InlineInserter
         using (var tx = Begin(doc, "Insert inline component"))
         {
             var corePieces = pieces.Select(p => p.Piece).ToList();
-            var distance = RunPlacement.DistanceAt(corePieces, request.At);
+            var distance = RunPlacement.DistanceAt(corePieces, request.At, request.Run.Count - 1);
 
             // Length and size are only known once the family is placed, so place it, measure, then
-            // decide where it fits. A first guess that ignores length picks the pipe to size against.
+            // decide where it fits. A first guess that ignores length picks the line to size against.
             var guess = RunPlacement.Locate(corePieces, distance, 0, EndClearance);
             if (guess.Outcome != PlacementOutcome.Placed)
                 throw Refuse(doc, guess);
 
-            var instance = Place(doc, symbol, (Pipe)doc.GetElement(pieces[guess.PieceIndex].ElementId), pieces[guess.PieceIndex].Start);
-            var length = FitToPipe(doc, instance, (Pipe)doc.GetElement(pieces[guess.PieceIndex].ElementId));
+            var nearest = (MEPCurve)doc.GetElement(pieces[guess.PieceIndex].ElementId);
+            var instance = Place(doc, symbol, nearest, pieces[guess.PieceIndex].Start);
+            var length = FitToLine(doc, instance, nearest);
 
             placement = RunPlacement.Locate(corePieces, distance, length, EndClearance);
             if (placement.Outcome != PlacementOutcome.Placed)
                 throw Refuse(doc, placement);
 
             var piece = pieces[placement.PieceIndex];
-            var pipe = (Pipe)doc.GetElement(piece.ElementId);
-            CheckEditable(doc, pipe);
+            var line = (MEPCurve)doc.GetElement(piece.ElementId);
+            CheckEditable(doc, line);
             if (placement.PieceIndex != guess.PieceIndex)
-                FitToPipe(doc, instance, pipe);
+                FitToLine(doc, instance, line);
 
-            systemId = pipe.MEPSystem?.Id;
+            systemId = line.MEPSystem?.Id;
             var along = (piece.End - piece.Start).Normalize();
             var center = piece.Start + along * placement.OffsetInPiece;
-            Align(doc, instance, center, along, FlowAlong(pipe, along));
+            Align(doc, instance, line, center, along);
 
-            var newId = PlumbingUtils.BreakCurve(doc, pipe.Id, center);
+            var newId = line is Duct
+                ? MechanicalUtils.BreakCurve(doc, line.Id, center)
+                : PlumbingUtils.BreakCurve(doc, line.Id, center);
             if (newId == ElementId.InvalidElementId)
-                throw new InsertRefusedException("Revit could not split the pipe there.");
+                throw new InsertRefusedException($"Revit could not split the {Noun(line)} there.");
             doc.Regenerate();
 
-            halves = [pipe.Id, newId];
+            halves = [line.Id, newId];
             foreach (var id in halves)
-                TrimAndConnect(doc, (Pipe)doc.GetElement(id), instance, center);
+                TrimAndConnect(doc, (MEPCurve)doc.GetElement(id), instance, center);
             doc.Regenerate();
 
-            if (Opposed(instance).Any(c => !c.IsConnected))
+            if (Opposed(instance, line).Any(c => !c.IsConnected))
                 throw new InsertRefusedException("The component did not connect on both sides.");
 
             instanceId = instance.Id;
@@ -129,7 +143,7 @@ public static class InlineInserter
             Commit(tx);
         }
 
-        EnsureSystem(doc, systemId, instanceId, halves);
+        EnsureSystem(doc, DomainOf(request.Discipline), systemId, instanceId, halves);
 
         var message = $"Inserted {typeName}.";
         if (Math.Abs(placement.Shift) > EndClearance)
@@ -139,7 +153,7 @@ public static class InlineInserter
 
     // ---- placing -------------------------------------------------------------------------------
 
-    private static FamilyInstance Place(Document doc, FamilySymbol symbol, Pipe pipe, XYZ point)
+    private static FamilyInstance Place(Document doc, FamilySymbol symbol, MEPCurve line, XYZ point)
     {
         if (!symbol.IsActive)
         {
@@ -147,7 +161,7 @@ public static class InlineInserter
             doc.Regenerate();
         }
 
-        var instance = pipe.ReferenceLevel is { } level
+        var instance = line.ReferenceLevel is { } level
             ? doc.Create.NewFamilyInstance(point, symbol, level, StructuralType.NonStructural)
             : doc.Create.NewFamilyInstance(point, symbol, StructuralType.NonStructural);
         doc.Regenerate();
@@ -155,25 +169,31 @@ public static class InlineInserter
     }
 
     /// <summary>
-    /// Gives the component the pipe's size, by its own size parameter or else by the type of the same
+    /// Gives the component the line's size, by its own size parameters or else by the type of the same
     /// family that has it, and returns the length between its connectors.
     /// </summary>
-    private static double FitToPipe(Document doc, FamilyInstance instance, Pipe pipe)
+    private static double FitToLine(Document doc, FamilyInstance instance, MEPCurve line)
     {
-        var radius = RunMeasurer.Ends(pipe).First().Radius;
+        var target = RunMeasurer.Ends(line, DomainOf(line)).First();
 
-        if (!HasRadius(instance, radius))
+        if (!Fits())
         {
-            foreach (var connector in Opposed(instance))
+            foreach (var connector in Opposed(instance, line))
             {
-                try { connector.Radius = radius; }
+                try
+                {
+                    if (target.Shape == ConnectorProfileType.Round)
+                        connector.Radius = target.Radius;
+                    else
+                        (connector.Width, connector.Height) = (target.Width, target.Height);
+                }
                 catch (Autodesk.Revit.Exceptions.ApplicationException) { /* size is set by the type */ }
             }
 
             doc.Regenerate();
         }
 
-        if (!HasRadius(instance, radius))
+        if (!Fits())
         {
             var original = instance.Symbol.Id;
             foreach (var typeId in instance.Symbol.GetSimilarTypes()
@@ -182,26 +202,44 @@ public static class InlineInserter
             {
                 instance.ChangeTypeId(typeId);
                 doc.Regenerate();
-                if (HasRadius(instance, radius)) break;
+                if (Fits()) break;
             }
         }
 
-        if (!HasRadius(instance, radius))
-            throw new InsertRefusedException($"{instance.Symbol.FamilyName} has no type that matches this {Length(doc, 2 * radius)} pipe.");
+        if (!Fits())
+            throw new InsertRefusedException($"{instance.Symbol.FamilyName} has no type that matches this {SizeText(doc, target)} {Noun(line)}.");
 
-        var ends = Opposed(instance);
+        var ends = Opposed(instance, line);
         return ends[0].Origin.DistanceTo(ends[1].Origin);
+
+        bool Fits() => Opposed(instance, line).All(c => SameSize(c, target));
     }
 
-    private static bool HasRadius(FamilyInstance instance, double radius) =>
-        Opposed(instance).All(c => Math.Abs(c.Radius - radius) < Tolerance);
+    private static bool SameSize(Connector a, Connector b) =>
+        a.Shape == b.Shape && (a.Shape == ConnectorProfileType.Round
+            ? Math.Abs(a.Radius - b.Radius) < Tolerance
+            : Math.Abs(a.Width - b.Width) < Tolerance && Math.Abs(a.Height - b.Height) < Tolerance);
 
-    /// <summary>The two connectors a pipe can run through, or a refusal when the family is not inline.</summary>
-    private static List<Connector> Opposed(FamilyInstance instance)
+    private static string SizeText(Document doc, Connector connector) =>
+        connector.Shape == ConnectorProfileType.Round
+            ? Length(doc, 2 * connector.Radius)
+            : $"{Length(doc, connector.Width)} x {Length(doc, connector.Height)}";
+
+    private static Domain DomainOf(MEPCurve line) => line is Duct ? Domain.DomainHvac : Domain.DomainPiping;
+
+    private static string Noun(MEPCurve line) => line is Duct ? "duct" : "pipe";
+
+    /// <summary>The two connectors a line can run through, or a refusal when the family is not inline.</summary>
+    private static List<Connector> Opposed(FamilyInstance instance, MEPCurve line)
     {
-        var ends = RunMeasurer.PipingConnectors(instance).ToList();
-        if (ends.Count == 2 && ends.All(c => c.Shape == ConnectorProfileType.Round))
+        var ends = RunMeasurer.Connectors(instance, DomainOf(line)).ToList();
+        if (ends.Count == 2)
         {
+            var shape = RunMeasurer.Ends(line, DomainOf(line)).First().Shape;
+            if (ends.Any(c => c.Shape != shape))
+                throw new InsertRefusedException(
+                    $"{instance.Symbol.FamilyName} doesn't have the same shape of connection as this {shape.ToString().ToLowerInvariant()} {Noun(line)}.");
+
             var axis = ends[1].Origin - ends[0].Origin;
             if (axis.GetLength() > Tolerance
                 && ends[0].CoordinateSystem.BasisZ.DotProduct(axis.Normalize()) < -0.999
@@ -210,40 +248,56 @@ public static class InlineInserter
         }
 
         throw new InsertRefusedException(
-            $"{instance.Symbol.FamilyName} can't go inline: it needs exactly two pipe connections, directly opposite each other.");
+            $"{instance.Symbol.FamilyName} can't go inline: it needs exactly two {Noun(line)} connections, directly opposite each other.");
     }
 
-    /// <summary>Turns the component onto the pipe, inlet upstream when both directions are known, and
+    /// <summary>Turns the component onto the line, inlet upstream when both directions are known, and
     /// centres it between its connectors.</summary>
-    private static void Align(Document doc, FamilyInstance instance, XYZ center, XYZ along, XYZ? flow)
+    private static void Align(Document doc, FamilyInstance instance, MEPCurve line, XYZ center, XYZ along)
     {
-        var target = flow ?? along;
-        var axis = Axis(instance);
+        var target = FlowAlong(line, along) ?? along;
+        var axis = Axis(instance, line);
         var origin = ((LocationPoint)instance.Location).Point;
 
-        // Turn on plan first and tilt second, so a valve on a level or sloped pipe stays upright.
+        // Turn on plan first and tilt second, so a component on a level or sloped line stays upright.
         var flatTarget = new XYZ(target.X, target.Y, 0);
         var flatAxis = new XYZ(axis.X, axis.Y, 0);
         if (flatTarget.GetLength() > Tolerance && flatAxis.GetLength() > Tolerance)
         {
             Turn(doc, instance, origin, XYZ.BasisZ, flatAxis.Normalize().AngleOnPlaneTo(flatTarget.Normalize(), XYZ.BasisZ));
-            axis = Axis(instance);
+            axis = Axis(instance, line);
         }
 
         var tiltAxis = axis.CrossProduct(target);
         if (tiltAxis.GetLength() > Tolerance)
             Turn(doc, instance, origin, tiltAxis.Normalize(), axis.AngleTo(target));
 
-        if (Axis(instance).DotProduct(target) < 1 - 1e-6)
-            throw new InsertRefusedException($"{instance.Symbol.FamilyName} can't be turned to follow this pipe.");
+        if (Axis(instance, line).DotProduct(target) < 1 - 1e-6)
+            throw new InsertRefusedException($"{instance.Symbol.FamilyName} can't be turned to follow this {Noun(line)}.");
 
-        var ends = Opposed(instance);
+        MatchRoll(doc, instance, line, origin, target);
+
+        var ends = Opposed(instance, line);
         ElementTransformUtils.MoveElement(doc, instance.Id, center - (ends[0].Origin + ends[1].Origin) / 2);
         doc.Regenerate();
 
-        ends = Opposed(instance);
+        ends = Opposed(instance, line);
         if (((ends[0].Origin + ends[1].Origin) / 2).DistanceTo(center) > Tolerance)
-            throw new InsertRefusedException($"{instance.Symbol.FamilyName} can't be placed at the height of this pipe.");
+            throw new InsertRefusedException($"{instance.Symbol.FamilyName} can't be placed at the height of this {Noun(line)}.");
+    }
+
+    /// <summary>Rolls a component with flat sides about its axis until its sides line up with the line's.</summary>
+    private static void MatchRoll(Document doc, FamilyInstance instance, MEPCurve line, XYZ origin, XYZ axis)
+    {
+        var target = RunMeasurer.Ends(line, DomainOf(line)).First();
+        if (target.Shape == ConnectorProfileType.Round) return;
+
+        // Half a turn looks the same to the line, so take the smaller one and keep the component upright.
+        var angle = Opposed(instance, line)[0].CoordinateSystem.BasisX.AngleOnPlaneTo(target.CoordinateSystem.BasisX, axis) % Math.PI;
+        Turn(doc, instance, origin, axis, angle > Math.PI / 2 ? angle - Math.PI : angle);
+
+        if (Math.Abs(Opposed(instance, line)[0].CoordinateSystem.BasisX.DotProduct(target.CoordinateSystem.BasisX)) < 1 - 1e-6)
+            throw new InsertRefusedException($"{instance.Symbol.FamilyName} can't be turned to line up with this {Noun(line)}.");
     }
 
     private static void Turn(Document doc, FamilyInstance instance, XYZ origin, XYZ about, double angle)
@@ -254,18 +308,18 @@ public static class InlineInserter
     }
 
     /// <summary>From inlet to outlet when the family says which is which, otherwise between connectors.</summary>
-    private static XYZ Axis(FamilyInstance instance)
+    private static XYZ Axis(FamilyInstance instance, MEPCurve line)
     {
-        var ends = Opposed(instance);
+        var ends = Opposed(instance, line);
         if (Direction(ends[0]) == FlowDirectionType.Out || Direction(ends[1]) == FlowDirectionType.In)
             ends.Reverse();
         return (ends[1].Origin - ends[0].Origin).Normalize();
     }
 
-    /// <summary>The direction water moves in the pipe, or null when Revit does not know.</summary>
-    private static XYZ? FlowAlong(Pipe pipe, XYZ along)
+    /// <summary>The direction of flow in the line, or null when Revit does not know.</summary>
+    private static XYZ? FlowAlong(MEPCurve line, XYZ along)
     {
-        var ends = RunMeasurer.Ends(pipe).ToList();
+        var ends = RunMeasurer.Ends(line, DomainOf(line)).ToList();
         var inlet = ends.FirstOrDefault(c => Direction(c) == FlowDirectionType.In);
         var outlet = ends.FirstOrDefault(c => Direction(c) == FlowDirectionType.Out);
         if (inlet is null || outlet is null) return null;
@@ -282,24 +336,24 @@ public static class InlineInserter
 
     /// <summary>
     /// Shortens one half to the component's connector and joins them. ConnectTo alone reports success
-    /// but leaves the pipe running into the middle of the component.
+    /// but leaves the line running into the middle of the component.
     /// </summary>
-    private static void TrimAndConnect(Document doc, Pipe half, FamilyInstance instance, XYZ center)
+    private static void TrimAndConnect(Document doc, MEPCurve half, FamilyInstance instance, XYZ center)
     {
         var curve = (Line)((LocationCurve)half.Location).Curve;
         var cutAtStart = curve.GetEndPoint(0).DistanceTo(center) < curve.GetEndPoint(1).DistanceTo(center);
         var outer = curve.GetEndPoint(cutAtStart ? 1 : 0);
-        var side = Opposed(instance).OrderBy(c => c.Origin.DistanceTo(outer)).First();
+        var side = Opposed(instance, half).OrderBy(c => c.Origin.DistanceTo(outer)).First();
 
         ((LocationCurve)half.Location).Curve = cutAtStart
             ? Line.CreateBound(side.Origin, outer)
             : Line.CreateBound(outer, side.Origin);
         doc.Regenerate();
 
-        side = Opposed(instance).OrderBy(c => c.Origin.DistanceTo(outer)).First();
-        var open = RunMeasurer.Ends(half).OrderBy(c => c.Origin.DistanceTo(side.Origin)).First();
+        side = Opposed(instance, half).OrderBy(c => c.Origin.DistanceTo(outer)).First();
+        var open = RunMeasurer.Ends(half, DomainOf(half)).OrderBy(c => c.Origin.DistanceTo(side.Origin)).First();
         if (open.Origin.DistanceTo(side.Origin) > Tolerance)
-            throw new InsertRefusedException("The pipe could not be trimmed to the component.");
+            throw new InsertRefusedException($"The {Noun(half)} could not be trimmed to the component.");
         if (!open.IsConnectedTo(side))
             open.ConnectTo(side);
     }
@@ -309,13 +363,13 @@ public static class InlineInserter
     /// connected. IsWellConnected does not notice, so membership is checked on the elements. Each
     /// repair is its own transaction because Revit settles systems on commit.
     /// </summary>
-    private static void EnsureSystem(Document doc, ElementId? systemId, ElementId instanceId, ElementId[] halves)
+    private static void EnsureSystem(Document doc, Domain domain, ElementId? systemId, ElementId instanceId, ElementId[] halves)
     {
         if (systemId is null || InSystem()) return;
 
         using (var tx = Begin(doc, "Rejoin system"))
         {
-            foreach (var connector in halves.SelectMany(id => RunMeasurer.PipingConnectors(doc.GetElement(id))).ToList())
+            foreach (var connector in halves.SelectMany(id => RunMeasurer.Connectors(doc.GetElement(id), domain)).ToList())
             {
                 foreach (var neighbour in RunMeasurer.Neighbours(connector))
                 {
@@ -335,8 +389,12 @@ public static class InlineInserter
             var systemType = doc.GetElement(systemId)?.GetTypeId();
             foreach (var id in halves)
             {
-                if (systemType is not null && doc.GetElement(id) is Pipe { MEPSystem: null } pipe)
-                    pipe.SetSystemType(systemType);
+                if (systemType is null) break;
+                switch (doc.GetElement(id))
+                {
+                    case Pipe { MEPSystem: null } pipe: pipe.SetSystemType(systemType); break;
+                    case Duct { MEPSystem: null } duct: duct.SetSystemType(systemType); break;
+                }
             }
 
             Commit(tx);
@@ -344,14 +402,14 @@ public static class InlineInserter
 
         DebugLog.Write("Insert", $"System after reassigning the type: ok={InSystem()}");
         if (!InSystem())
-            throw new InsertRefusedException("Not inserted: Revit left part of the pipe out of its system. The model is unchanged.");
+            throw new InsertRefusedException("Not inserted: Revit left part of the line out of its system. The model is unchanged.");
 
         // Revit may keep the old system or replace it with a new one; what matters is that both
         // halves and the component share one.
         bool InSystem()
         {
             var ids = halves.Append(instanceId)
-                .SelectMany(id => RunMeasurer.PipingConnectors(doc.GetElement(id)))
+                .SelectMany(id => RunMeasurer.Connectors(doc.GetElement(id), domain))
                 .Select(c => c.MEPSystem?.Id)
                 .Distinct().ToList();
             return ids is [not null];
@@ -360,30 +418,32 @@ public static class InlineInserter
 
     // ---- shared --------------------------------------------------------------------------------
 
-    private static void CheckEditable(Document doc, Pipe pipe)
+    private static void CheckEditable(Document doc, MEPCurve line)
     {
-        if (pipe.GroupId != ElementId.InvalidElementId)
-            throw new InsertRefusedException("That pipe is in a model group. Edit the group or ungroup it first.");
-        if (pipe.Pinned)
-            throw new InsertRefusedException("That pipe is pinned. Unpin it first.");
+        if (line.GroupId != ElementId.InvalidElementId)
+            throw new InsertRefusedException($"That {Noun(line)} is in a model group. Edit the group or ungroup it first.");
+        if (line.Pinned)
+            throw new InsertRefusedException($"That {Noun(line)} is pinned. Unpin it first.");
         if (doc.IsWorkshared
-            && WorksharingUtils.GetCheckoutStatus(doc, pipe.Id, out var owner) == CheckoutStatus.OwnedByOtherUser)
-            throw new InsertRefusedException($"That pipe is checked out by {owner}.");
+            && WorksharingUtils.GetCheckoutStatus(doc, line.Id, out var owner) == CheckoutStatus.OwnedByOtherUser)
+            throw new InsertRefusedException($"That {Noun(line)} is checked out by {owner}.");
     }
 
     private static InsertRefusedException Refuse(Document doc, Placement placement) => new(
         placement.Outcome == PlacementOutcome.NoStraightPiece
-            ? "This run has no straight pipe to insert into."
-            : $"No straight pipe in this run is long enough: it needs {Length(doc, placement.RequiredLength)}, and the longest is {Length(doc, placement.LongestAvailable)}.");
+            ? "This run has nothing straight to insert into."
+            : $"Nothing straight in this run is long enough: it needs {Length(doc, placement.RequiredLength)}, and the longest is {Length(doc, placement.LongestAvailable)}.");
 
     private static string Length(Document doc, double feet) =>
-        UnitFormatUtils.Format(doc.GetUnits(), SpecTypeId.Length, feet, false);
+        UnitFormatUtils.Format(
+            doc.GetUnits(), SpecTypeId.Length, feet, false,
+            new FormatValueOptions { AppendUnitSymbol = true });
 
-    private static IEnumerable<InsertableType> Symbols(Document doc, BuiltInCategory category, Func<PartType, bool> accepts) =>
+    private static IEnumerable<InsertableType> Symbols(Document doc, BuiltInCategory category, Discipline? discipline, Func<PartType, bool> accepts) =>
         new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).OfCategory(category).Cast<FamilySymbol>()
             .Where(s => s.Family.FamilyPlacementType == FamilyPlacementType.OneLevelBased
                 && accepts((PartType)(s.Family.get_Parameter(BuiltInParameter.FAMILY_CONTENT_PART_TYPE)?.AsInteger() ?? -1)))
-            .Select(s => new InsertableType(s.Id.Value, s.FamilyName, s.Name, s.Category?.Name ?? ""));
+            .Select(s => new InsertableType(s.Id.Value, s.FamilyName, s.Name, s.Category?.Name ?? "", discipline));
 
     private static Transaction Begin(Document doc, string name)
     {

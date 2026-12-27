@@ -53,14 +53,25 @@ public static class RunPlacement
     /// Distance along the run for a drop point. A piece's <see cref="RunPiece.NodeIndex"/> links it
     /// to the run; anchors and zero-length joints may have no piece of their own.
     /// </summary>
-    public static double DistanceAt(IReadOnlyList<RunPiece> pieces, DropPoint point) => point switch
+    /// <param name="lastNode">Index of the run's last node.</param>
+    public static double DistanceAt(IReadOnlyList<RunPiece> pieces, DropPoint point, int lastNode) => point switch
     {
         DropPoint.Fraction f => DistanceAtFraction(pieces, f.Value),
-        DropPoint.AfterNode a => pieces.Where(p => p.NodeIndex <= a.Index).Sum(p => p.Length),
-        DropPoint.MiddleOfNode m => pieces.Where(p => p.NodeIndex < m.Index).Sum(p => p.Length)
-            + pieces.Where(p => p.NodeIndex == m.Index).Sum(p => p.Length) / 2,
+        DropPoint.BetweenNodes b => Between(pieces, b, lastNode),
+        DropPoint.MiddleOfNode m => MiddleOf(pieces, m.Index),
         _ => throw new ArgumentOutOfRangeException(nameof(point)),
     };
+
+    private static double Between(IReadOnlyList<RunPiece> pieces, DropPoint.BetweenNodes point, int lastNode)
+    {
+        var from = point.Index == 0 ? 0 : MiddleOf(pieces, point.Index);
+        var to = point.Index + 1 == lastNode ? pieces.Sum(p => p.Length) : MiddleOf(pieces, point.Index + 1);
+        return from + (to - from) * Math.Clamp(point.Along, 0.0, 1.0);
+    }
+
+    private static double MiddleOf(IReadOnlyList<RunPiece> pieces, int node) =>
+        pieces.Where(p => p.NodeIndex < node).Sum(p => p.Length)
+        + pieces.Where(p => p.NodeIndex == node).Sum(p => p.Length) / 2;
 
     /// <summary>
     /// Finds the closest spot to <paramref name="distance"/> where a component of
