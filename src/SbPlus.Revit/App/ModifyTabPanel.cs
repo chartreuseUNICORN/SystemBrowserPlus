@@ -1,5 +1,5 @@
-#if !REVIT2025_OR_GREATER
 using System.Reflection;
+using System.Windows.Threading;
 using System.Windows.Media.Imaging;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Events;
@@ -9,8 +9,8 @@ using SbPlus.Revit.Sync;
 namespace SbPlus.Revit.App;
 
 /// <summary>
-/// Puts <see cref="ShowSelectedSystemsCommand"/> on the Modify tab, for Revit 2024, which has no API for the
-/// right-click menu. Revit shows the panels of that tab in every "Modify | ..." tab too.
+/// Puts <see cref="ShowSelectedSystemsCommand"/> on the Modify tab. For a selection Revit renames that tab to
+/// "Modify | Duct Systems" and the like and adds panels of its own, so the panel shows there too.
 /// </summary>
 /// <remarks>
 /// The Revit API adds panels only to the Add-Ins and Analyze tabs. So the panel is made there, and then moved
@@ -23,6 +23,7 @@ internal static class ModifyTabPanel
     private const string ModifyTabId = "Modify";
 
     private static Autodesk.Windows.RibbonPanel? _panel;
+    private static bool _selectionHasSystem;
 
     public static void Create(UIControlledApplication application)
     {
@@ -42,13 +43,11 @@ internal static class ModifyTabPanel
         });
 
         // The ribbon is complete only then.
-        application.ControlledApplication.ApplicationInitialized += (_, _) =>
-        {
-            if (Move()) application.SelectionChanged += OnSelectionChanged;
-        };
+        application.ControlledApplication.ApplicationInitialized += (_, _) => Move();
+        application.SelectionChanged += OnSelectionChanged;
     }
 
-    private static bool Move()
+    private static void Move()
     {
         try
         {
@@ -58,20 +57,24 @@ internal static class ModifyTabPanel
             if (modify is null || from is null)
             {
                 DebugLog.Write("App", $"ModifyTabPanel: not moved, Modify tab found={modify is not null}, panel found={from is not null}");
-                return false;
+                return;
             }
 
             var panel = from.Panels.First(IsOurs);
             modify.Panels.Add(panel);
             from.Panels.Remove(panel);
-            panel.IsVisible = false;
             _panel = panel;
-            return true;
+            UpdateVisibility();
+
+            // Revit can show our panel again when it changes the tab for a selection, and may do so after the
+            // selection event.
+            modify.Panels.CollectionChanged += (_, _) => UpdateVisibilityLater();
+            modify.PropertyChanged += (_, _) => UpdateVisibilityLater();
+            DebugLog.Write("App", "ModifyTabPanel: moved to the Modify tab");
         }
         catch (Exception ex)
         {
             DebugLog.Write("App", $"ModifyTabPanel ERROR: {ex}");
-            return false;
         }
     }
 
@@ -84,14 +87,26 @@ internal static class ModifyTabPanel
     {
         try
         {
-            var visible = SelectedSystems.Any(e.GetDocument(), e.GetSelectedElements());
-            if (_panel is not null && _panel.IsVisible != visible)
-                _panel.IsVisible = visible;
+            var hasSystem = SelectedSystems.Any(e.GetDocument(), e.GetSelectedElements());
+            if (hasSystem != _selectionHasSystem)
+                DebugLog.Write("App", $"ModifyTabPanel: selection has a system={hasSystem}");
+            _selectionHasSystem = hasSystem;
+            UpdateVisibility();
+            UpdateVisibilityLater();
         }
         catch (Exception ex)
         {
             DebugLog.Write("App", $"SelectionChanged ERROR: {ex}");
         }
     }
+
+    /// <summary>Must not call the Revit API: the ribbon's own events also lead here.</summary>
+    private static void UpdateVisibility()
+    {
+        if (_panel is not null && _panel.IsVisible != _selectionHasSystem)
+            _panel.IsVisible = _selectionHasSystem;
+    }
+
+    private static void UpdateVisibilityLater() =>
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, UpdateVisibility);
 }
-#endif

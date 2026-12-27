@@ -28,7 +28,7 @@ public class SystemBrowserPlusApp : IExternalApplication
 
         RegisterDockablePane(application);
         CreateRibbonPanel(application);
-        AddShowSystemsEntry(application);
+        AddShowSystemsEntries(application);
 
         application.ControlledApplication.DocumentOpened += OnDocumentOpened;
         application.ControlledApplication.DocumentClosing += OnDocumentClosing;
@@ -125,23 +125,27 @@ public class SystemBrowserPlusApp : IExternalApplication
     }
 
     /// <summary>
-    /// Offers <see cref="ShowSelectedSystemsCommand"/> for the selection: in the right-click menu, or on the
-    /// Modify tab in Revit 2024, whose API cannot extend that menu.
+    /// Offers <see cref="ShowSelectedSystemsCommand"/> for the selection: on the Modify tab, and in the
+    /// right-click menu, which the API of Revit 2024 cannot extend.
     /// </summary>
-    private static void AddShowSystemsEntry(UIControlledApplication application)
+    private static void AddShowSystemsEntries(UIControlledApplication application)
     {
-        try
-        {
+        Try(ModifyTabPanel.Create);
 #if REVIT2025_OR_GREATER
-            ShowSystemsContextMenu.Register(application);
-#else
-            ModifyTabPanel.Create(application);
+        Try(ShowSystemsContextMenu.Register);
 #endif
-        }
-        catch (Exception ex)
+
+        void Try(Action<UIControlledApplication> add)
         {
-            // The pane works without it.
-            DebugLog.Write("App", $"AddShowSystemsEntry ERROR: {ex}");
+            try
+            {
+                add(application);
+            }
+            catch (Exception ex)
+            {
+                // The pane works without it.
+                DebugLog.Write("App", $"AddShowSystemsEntries ERROR: {ex}");
+            }
         }
     }
 

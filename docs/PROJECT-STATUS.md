@@ -370,10 +370,12 @@ a circuit with its Wire Size property, and check a circuit without one. Done whe
 
 ### 30. Show the selected systems from Revit: live check (human, ~10 min each year)
 `ShowSelectedSystemsCommand` opens the pane with the systems of the selected elements, for ducts, pipes and electrical
-alike. Compiled for each year, never run in Revit. Only Revit 2025 and later let an add-in extend the right-click menu
-(`ShowSystemsContextMenu`). In 2024 the command is on the Modify tab, shown while the selection has a system
-(`ModifyTabPanel`). The API cannot add to that tab either, so the panel is moved there with `AdWindows`, which Autodesk
-does not support; when that fails, the panel stays on the Add-Ins tab.
+alike. It has two places:
+
+- A button on the Modify tab, in every year, shown while the selection has a system (`ModifyTabPanel`). The API cannot
+  add to that tab, so the panel is moved there with `AdWindows`, which Autodesk does not support. When that fails, the
+  panel stays on the Add-Ins tab. Never run in Revit. The log says whether the move worked.
+- The right-click menu, from Revit 2025 on; the 2024 API cannot extend it (`ShowSystemsContextMenu`). Seen in 2025.
 
 - One drawing holds one discipline. The discipline of most selected elements wins; a tie goes to duct, piping,
   electrical in that order (`SystemChoice`). The status line names what was left out.
@@ -382,8 +384,8 @@ does not support; when that fails, the panel stays on the Add-Ins tab.
 In each year, with a pipe, a duct, a light, a panel and an air handler, and with a system picked with Tab: the entry
 shows, opens the pane when it was closed, and replaces the checked systems with the right ones; several selected
 systems are drawn together; the selected elements are marked in the drawing. With a wall or nothing selected the entry
-does not show. In 2025 and 2026 also right-click an element that was not selected before. In 2024 the panel shows in
-"Modify | Ducts" and the other contextual tabs. Done when: each bullet observed.
+does not show. The button shows in "Modify | Duct Systems", "Modify | Piping Systems" and "Modify | Electrical Circuits"
+when the system itself is selected. In 2025 and 2026 also right-click an element that was not selected before. Done when: each bullet observed.
 
 ## Recently completed
 
