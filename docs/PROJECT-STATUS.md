@@ -393,6 +393,20 @@ never wider than the pane. Rendered from the real XAML outside Revit at 200 to 1
 pane from wide to its narrowest: every button stays visible and usable, and the graph keeps the space below. Done when:
 observed docked and floating.
 
+### 32. Light and dark theme live check (human, ~5 min)
+Every control in the pane takes its look from `UI/Themes/ControlStyles.xaml`, with colors from `LightTheme.xaml` or
+`DarkTheme.xaml`. The drawing goes through `DrawingPalette` (black and white swap, other hues kept); PNG, SVG and To
+Sheet always use paper colors. Rendered from the real XAML outside Revit in both themes; not seen in Revit.
+
+- Switch Revit between its light and dark theme with a system on screen: controls and drawing follow, and pan, zoom,
+  selection and moved components stay.
+- In the dark theme, hover in Inspect mode near each edge of the pane: the bubble is readable and never cut off.
+- In the dark theme, Save as PNG and SVG and use To Sheet: all three are dark lines on white, and the pane is dark again.
+- Tab through the toolbar and the Settings panel: the focused control has a clear outline.
+- Open a system whose symbols use Revit type images: they sit on a white backing in the dark theme.
+
+Done when: each bullet observed.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/
