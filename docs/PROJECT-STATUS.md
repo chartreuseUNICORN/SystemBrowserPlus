@@ -387,6 +387,12 @@ Inspect mode:
 
 Done when: each bullet observed.
 
+### 31. Toolbar packing live check (human, ~2 min)
+The toolbar wraps onto more rows as the pane narrows, Settings stays top right, and the Settings and Insert panels are
+never wider than the pane. Rendered from the real XAML outside Revit at 200 to 1000 px; not seen in Revit. Drag the
+pane from wide to its narrowest: every button stays visible and usable, and the graph keeps the space below. Done when:
+observed docked and floating.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

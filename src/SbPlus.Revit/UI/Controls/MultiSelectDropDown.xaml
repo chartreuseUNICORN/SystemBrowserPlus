@@ -4,7 +4,6 @@
              x:Name="Root">
     <Grid>
         <ToggleButton x:Name="PART_Toggle"
-                      MinWidth="200"
                       Padding="6,2"
                       HorizontalContentAlignment="Stretch"
                       Background="{DynamicResource SbComboBoxBackground}"
