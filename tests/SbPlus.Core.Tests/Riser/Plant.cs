@@ -82,9 +82,11 @@ internal sealed class Plant
         Nodes = _nodes, Edges = _edges, Classifications = ["SupplyHydronic", "ReturnHydronic"],
     };
 
-    public Graph Draw()
+    public Graph Draw() => Draw(Build());
+
+    public static Graph Draw(SystemGraph system)
     {
-        var system = GraphCompactor.Compact(Build());
+        system = GraphCompactor.Compact(system);
         var settings = new DisciplineSettings();
         var graph = MsaglGraphAdapter.ToDrawingGraph(system, settings);
         SymbolComposer.Attach(graph, system, settings);

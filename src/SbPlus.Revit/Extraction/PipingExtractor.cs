@@ -1,6 +1,7 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Plumbing;
 using SbPlus.Core.Layout;
+using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Model;
 using SbPlus.Revit.App;
 
@@ -129,15 +130,16 @@ public sealed class PipingExtractor(LevelResolver levels) : ISystemExtractor
         for (int i = 0; i < taps.Count; i++)
         {
             junctionIds[i] = $"elem_{elemId}_j{i}";
+            tapEnds[i] = ConnectorEndpointReader.Read(taps[i].TapConnector);
             _state.AddNode(junctionIds[i], elemId, NodeKind.Junction,
                 GetElementName(element), element.Category?.Name,
                 levels.AddLevelMetadata(new Dictionary<string, object?>
                 {
                     ["TapIndex"] = i,
                     ["TapCount"] = taps.Count,
+                    [DuctTreeLayout.TapConnectorKey] = tapEnds[i]?.ConnectorId,
                 }, element));
 
-            tapEnds[i] = ConnectorEndpointReader.Read(taps[i].TapConnector);
             _state.RegisterTap(junctionIds[i], tapEnds[i]?.ConnectorId);
 
             if (taps[i].ConnectedElement is { } tapped)

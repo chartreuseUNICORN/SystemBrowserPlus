@@ -1,4 +1,5 @@
 using SbPlus.Core.Model;
+using static SbPlus.Core.Layout.JunctionRun;
 
 namespace SbPlus.Core.Layout.Constructive;
 
@@ -80,9 +81,6 @@ internal sealed class DuctTree
         }
     }
 
-    private static string Far(SysEdge edge, string id) => edge.SourceId == id ? edge.TargetId : edge.SourceId;
-    private static EdgeEndpoint? EndAt(SysEdge edge, string id) => edge.SourceId == id ? edge.SourceEnd : edge.TargetEnd;
-
     // ---------------------------------------------------------------- straight or branch
 
     private string? FindStraight(string id)
@@ -105,10 +103,8 @@ internal sealed class DuctTree
         if (arrival is not null && EndAt(arrival, id)?.WorldNormal is { } back
             && onward.All(e => EndAt(e, id)?.WorldNormal is not null))
         {
-            // The way through leaves a fitting within 30 degrees of opposite the way in; a lateral
-            // branch turns at least 45.
-            var (edge, dot) = onward.Select(e => (Edge: e, Dot: Dot(EndAt(e, id)!.WorldNormal!.Value, back))).MinBy(e => e.Dot);
-            if (dot < -0.86) return Far(edge, id);
+            var edge = onward.MinBy(e => Dot(EndAt(e, id)!.WorldNormal!.Value, back))!;
+            if (IsStraight(EndAt(edge, id)!.WorldNormal!.Value, back)) return Far(edge, id);
             if (node.Kind == NodeKind.Junction) return null;
         }
 
@@ -122,18 +118,10 @@ internal sealed class DuctTree
             .First();
     }
 
-    private static int? TapOf(SysNode node) => node.Metadata.GetValueOrDefault(DuctTreeLayout.TapConnectorKey) switch
-    {
-        int i => i,
-        long l => (int)l,
-        _ => null,
-    };
-
     /// <summary>Whether two junctions are cut into the same duct.</summary>
     private bool IsSameDuct(SysNode node, SysEdge edge) => _nodes[Far(edge, node.Id)].ElementId == node.ElementId;
 
-    private bool IsTap(SysNode node, SysEdge edge) =>
-        !IsSameDuct(node, edge) && EndAt(edge, node.Id) is { } end && end.ConnectorId == TapOf(node);
+    private bool IsTap(SysNode node, SysEdge edge) => JunctionRun.IsTap(node, edge, _nodes[Far(edge, node.Id)]);
 
     // ---------------------------------------------------------------- left or right
 
@@ -188,5 +176,4 @@ internal sealed class DuctTree
     }
 
     private static Vector3 Minus(Vector3 a, Vector3 b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
-    private static double Dot(Vector3 a, Vector3 b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
 }

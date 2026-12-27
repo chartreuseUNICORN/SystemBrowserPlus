@@ -38,7 +38,12 @@ internal static class RiserEngine
 
         PlaceLoose(skeleton, diagram.Graph, layout, positions);
         foreach (var (stub, parent, edge) in skeleton.Stubs)
-            pieces.AddRange(PlaceStub(graph, stub, parent, edge, positions, pieces, lines));
+            pieces.AddRange(PlaceStub(graph, skeleton, stub, parent, edge, positions, pieces, lines));
+
+        // The tees with a dead end, which only now has a place.
+        var shaped = pieces.Select(p => p.Edge.UserData is SysEdge e ? new TeeShape.Line(p.Edge.Source, p.Edge.Target, e, e, p.Route) : null).ToList();
+        TeeShape.Straighten(shaped.OfType<TeeShape.Line>().ToList(), skeleton, positions, id => ExtentOf(graph.FindNode(id)));
+        pieces = pieces.Zip(shaped, (p, s) => (p.Edge, s?.Route ?? p.Route)).ToList();
 
         foreach (var id in layout.PumpsAboveReturn)
         {
@@ -115,6 +120,8 @@ internal static class RiserEngine
                 Turn(graph.FindNode(to), route[index], route[index + 1], conductor.IsReturn, conductor.Edges[i], from);
             }
             else piece.AddRange(route.Skip(index + 1));
+            // A tee on a bend ends one piece and starts the next at the same point.
+            if (piece.Count > 2 && piece[0] == piece[1]) piece.RemoveAt(0);
 
             if (lines.TryGetValue(Key(from, to), out var queue) && queue.TryDequeue(out var edge))
             {
@@ -144,9 +151,16 @@ internal static class RiserEngine
         var forward = flow == FlowSense.Unknown
             ? !isReturn == (b.X > a.X || (b.X == a.X && b.Y < a.Y))
             : (flow == FlowSense.Forward) == (line.SourceId == from);
-        if (!forward) (a, b) = (b, a);
+        if (forward) Turn(node, a, b); else Turn(node, b, a);
+        if (isReturn && placement.LabelSide == Side.Top) placement.LabelSide = Side.Bottom;
+    }
+
+    /// <summary>Points a symbol from one point to the other.</summary>
+    private static void Turn(Node node, Pt a, Pt b)
+    {
+        if (SymbolPlacement.Of(node) is not { Glyph.Rotates: true } placement) return;
         placement.QuarterTurns = Math.Abs(b.X - a.X) >= Math.Abs(b.Y - a.Y) ? (b.X >= a.X ? 0 : 2) : b.Y > a.Y ? 1 : 3;
-        placement.LabelSide = placement.QuarterTurns % 2 != 0 ? Side.Right : isReturn ? Side.Bottom : Side.Top;
+        placement.LabelSide = placement.QuarterTurns % 2 != 0 ? Side.Right : Side.Top;
         SetBox(node, placement);
     }
 
@@ -186,25 +200,29 @@ internal static class RiserEngine
     }
 
     private static IEnumerable<(Edge, List<Pt>)> PlaceStub(
-        Graph graph, string stub, string parent, SysEdge line, Dictionary<string, Pt> positions,
+        Graph graph, RiserSkeleton skeleton, string stub, string parent, SysEdge line, Dictionary<string, Pt> positions,
         List<(Edge Edge, List<Pt> Route)> pieces, Dictionary<(string, string), Queue<Edge>> lines)
     {
         if (!positions.TryGetValue(parent, out var at)) yield break;
 
+        // In line with the pipe it is the end of, when the model says which and that side is free.
         var used = new HashSet<(int, int)>();
-        foreach (var (edge, route) in pieces)
+        var straight = new List<(int X, int Y)>();
+        foreach (var (edge, route) in pieces.Where(p => p.Edge.Source == parent || p.Edge.Target == parent))
         {
-            if (edge.Source == parent) used.Add(Heading(route[0], route[1]));
-            if (edge.Target == parent) used.Add(Heading(route[^1], route[^2]));
+            var (x, y) = edge.Source == parent ? Heading(route[0], route[1]) : Heading(route[^1], route[^2]);
+            used.Add((x, y));
+            if (edge.UserData is SysEdge other && skeleton.IsRun(parent, line, other)) straight.Add((-x, -y));
         }
 
-        (int X, int Y)[] choices = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+        (int X, int Y)[] choices = [.. straight, (0, 1), (1, 0), (0, -1), (-1, 0)];
         var (freeX, freeY) = choices.Where(d => !used.Contains(d)).DefaultIfEmpty((1, 0)).First();
         // Measured from the outline, so a stub on equipment is not hidden under its symbol.
         var box = graph.FindNode(parent).GeometryNode.BoundingBox;
         var to = new Pt(at.X + freeX * (24 + box.Width / 2), at.Y + freeY * (24 + box.Height / 2));
         positions[stub] = to;
-        Turn(graph.FindNode(stub), at, to, false, line, parent);
+        // A dead end faces the pipe it closes, whichever way that pipe is thought to flow.
+        Turn(graph.FindNode(stub), at, to);
         if (lines.TryGetValue(Key(stub, parent), out var queue) && queue.TryDequeue(out var drawn))
         {
             drawn.Attr.LineWidth = BranchWidth;

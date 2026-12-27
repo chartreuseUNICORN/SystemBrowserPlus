@@ -87,6 +87,7 @@ internal sealed class RiserLayout
         Right = x;
         foreach (var conductor in _skeleton.Conductors.Where(c => !Routes.ContainsKey(c)))
             RouteDirect(conductor);
+        ShapeTees();
         PlaceInnerNodes();
     }
 
@@ -136,7 +137,10 @@ internal sealed class RiserLayout
 
             var siblingLinks = circuits.Where(c => c != circuit && c.Parent == circuit.Parent && c.Link is not null)
                 .Select(c => c.Link!).Where(row.ContainsKey).ToList();
-            foreach (var id in LoadOrder(circuit))
+            // The riser of a loop with its own plant comes from below, so it serves the lowest row first.
+            var served = LoadOrder(circuit);
+            if (circuit.Link is null) served.Reverse();
+            foreach (var id in served)
             {
                 var level = LevelOf(id);
                 var candidate = circuit.Link is { } own && row.TryGetValue(own, out var start) && LevelOf(own) == level ? start : 0;
@@ -173,19 +177,23 @@ internal sealed class RiserLayout
         _plantTop = y + 24;
     }
 
-    /// <summary>Loads in the order the supply pipework reaches them.</summary>
+    /// <summary>Loads in the order the supply pipework reaches them: at a tee the branch before the run.</summary>
     private List<string> LoadOrder(Circuit circuit)
     {
         var starts = circuit.Sources.Count > 0 ? circuit.Sources : circuit.Loads.Take(1).ToList();
         var seen = new HashSet<string>(starts, StringComparer.Ordinal);
         var queue = new Queue<string>(starts);
+        var arrival = new Dictionary<string, Conductor>(StringComparer.Ordinal);
         var result = new List<string>();
         var conductors = circuit.Nets.Where(n => !n.IsReturn).SelectMany(n => n.Conductors).ToHashSet();
         while (queue.TryDequeue(out var id))
         {
-            foreach (var next in _skeleton.At(id).Where(conductors.Contains).Select(c => c.Other(id)))
+            foreach (var line in _skeleton.At(id).Where(conductors.Contains)
+                         .OrderBy(c => arrival.TryGetValue(id, out var via) && _skeleton.IsRun(id, via, c)))
             {
+                var next = line.Other(id);
                 if (!seen.Add(next)) continue;
+                arrival[next] = line;
                 if (_skeleton.IsEquipment(next)) result.Add(next);
                 else queue.Enqueue(next);
             }
@@ -263,7 +271,8 @@ internal sealed class RiserLayout
         return right + PipeGap;
     }
 
-    internal double InnerWidth(Conductor conductor) => conductor.Inner.Sum(id => _extent(id).Width + 14);
+    internal double InnerWidth(Conductor conductor) => InnerWidth(conductor.Inner);
+    private double InnerWidth(List<string> ids) => ids.Sum(id => _extent(id).Width + 14);
 
     private static double Spread(int index, int count, double height) =>
         count == 2 ? (index - 0.5) * Math.Min(PipeGap, height / 2) : height * ((index + 1.0) / (count + 1) - 0.5);
@@ -329,30 +338,31 @@ internal sealed class RiserLayout
             .SelectMany(c => new[] { (End: c.A, Junction: c.B), (End: c.B, Junction: c.A) })
             .Where(p => IsEnd(p.End) && !set.Contains(p.End) && isBeyond(p.End) && !IsEnd(p.Junction))
             .OrderBy(p => _skeleton.Node(p.End).ElementId)
-            .Select(p => p.Junction)
+            .Select(p => (p.Junction, Way: _skeleton.At(p.Junction).First(c => conductors.Contains(c) && c.Other(p.Junction) == p.End)))
             .ToList();
         if (exits.Count == 0) return items.OrderBy(id => _skeleton.Node(id).ElementId).ToList();
 
         var result = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        // Depth first, nearest equipment first, keeps the members of a sub-header together.
-        void Visit(string id)
+        // Depth first, nearest equipment first, keeps the members of a sub-header together. Of two
+        // units on one tee, the one on the run is the end of the header.
+        void Visit(string id, Conductor way)
         {
             if (!seen.Add(id)) return;
             foreach (var next in _skeleton.At(id).Where(conductors.Contains)
-                         .Select(c => (Id: c.Other(id), c.Length))
-                         .OrderBy(n => IsEnd(n.Id) ? 0 : 1).ThenBy(n => n.Length ?? 0)
+                         .Select(c => (Id: c.Other(id), c.Length, Line: c))
+                         .OrderBy(n => IsEnd(n.Id) ? 0 : 1).ThenBy(n => _skeleton.IsRun(id, way, n.Line)).ThenBy(n => n.Length ?? 0)
                          .ThenBy(n => _skeleton.Node(n.Id).ElementId))
             {
                 if (set.Contains(next.Id))
                 {
                     if (seen.Add(next.Id)) result.Add(next.Id);
                 }
-                else if (!IsEnd(next.Id)) Visit(next.Id);
+                else if (!IsEnd(next.Id)) Visit(next.Id, next.Line);
             }
         }
 
-        foreach (var exit in exits) Visit(exit);
+        foreach (var (junction, way) in exits) Visit(junction, way);
         result.AddRange(items.Where(i => !result.Contains(i)).OrderBy(id => _skeleton.Node(id).ElementId));
         return result;
     }
@@ -433,30 +443,90 @@ internal sealed class RiserLayout
 
     private Pt End(Conductor conductor, string id) => TryEnd(conductor, id, out var at) ? at : default;
 
-    /// <summary>Puts the valves and fittings of each line on its longest level stretch.</summary>
+    /// <summary>Before valves and fittings take up room on the lines.</summary>
+    private void ShapeTees()
+    {
+        var lines = Routes.Select(r => (Conductor: r.Key, Line: new TeeShape.Line(r.Key.A, r.Key.B, r.Key.Edges[0], r.Key.Edges[^1], r.Value))).ToList();
+        TeeShape.Straighten(lines.Select(l => l.Line).ToList(), _skeleton, Positions, _extent);
+        foreach (var (conductor, line) in lines) Routes[conductor] = line.Route;
+    }
+
+    /// <summary>
+    /// Puts the valves and fittings of each line on its longest level stretch. A tee where the main
+    /// runs on to a dead end goes on a bend, so that the dead end can be drawn in line with the main.
+    /// </summary>
     private void PlaceInnerNodes()
     {
         foreach (var (conductor, route) in Routes)
         {
-            if (conductor.Inner.Count == 0) continue;
+            var (node, point) = (0, 0);
+            foreach (var (tee, bend) in TeesOnBends(conductor, route))
+            {
+                Spread(conductor.Inner.GetRange(node, tee - node), route.GetRange(point, bend - point + 1));
+                Positions[conductor.Inner[tee]] = route[bend];
+                (node, point) = (tee + 1, bend);
+            }
+
+            Spread(conductor.Inner.GetRange(node, conductor.Inner.Count - node), route.GetRange(point, route.Count - point));
+        }
+
+        void Spread(List<string> ids, List<Pt> route)
+        {
+            if (ids.Count == 0) return;
             var best = 1;
+            var width = InnerWidth(ids);
             double Score(int i)
             {
                 Pt a = route[i - 1], b = route[i];
                 var length = Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y);
-                return length >= InnerWidth(conductor) && a.Y == b.Y ? length + 1000 : length;
+                return length >= width && a.Y == b.Y ? length + 1000 : length;
             }
 
             for (var i = 2; i < route.Count; i++)
                 if (Score(i) > Score(best)) best = i;
 
             Pt from = route[best - 1], to = route[best];
-            for (var i = 0; i < conductor.Inner.Count; i++)
+            for (var i = 0; i < ids.Count; i++)
             {
-                var t = (i + 1.0) / (conductor.Inner.Count + 1);
-                Positions[conductor.Inner[i]] = new Pt(from.X + (to.X - from.X) * t, from.Y + (to.Y - from.Y) * t);
+                var t = (i + 1.0) / (ids.Count + 1);
+                Positions[ids[i]] = new Pt(from.X + (to.X - from.X) * t, from.Y + (to.Y - from.Y) * t);
             }
         }
+    }
+
+    /// <summary>
+    /// The tees on a line whose main runs on to a dead end while the line turns off, each with the
+    /// bend it goes on, in order: the first free bend when the branch comes before the tee, else the
+    /// last. A line with too few bends leaves its remaining tees out; <see cref="TeeShape"/> sees to those.
+    /// </summary>
+    private List<(int Tee, int Bend)> TeesOnBends(Conductor conductor, List<Pt> route)
+    {
+        var before = new List<int>();
+        var after = new List<int>();
+        for (var i = 0; i < conductor.Inner.Count; i++)
+        {
+            var id = conductor.Inner[i];
+            var ends = _skeleton.Stubs.Where(s => s.Parent == id).Select(s => s.Edge).ToList();
+            if (ends.Any(e => _skeleton.IsRun(id, e, conductor.Edges[i + 1]))) before.Add(i);
+            else if (ends.Any(e => _skeleton.IsRun(id, e, conductor.Edges[i]))) after.Add(i);
+        }
+
+        var bends = new SortedDictionary<int, int>();
+        var next = 1;
+        foreach (var tee in before)
+        {
+            if (next < route.Count - 1) bends[tee] = next++;
+        }
+
+        // Tees keep their order along the line, so each stays between its neighbours' bends.
+        var limit = route.Count - 1;
+        foreach (var tee in Enumerable.Reverse(after))
+        {
+            var highest = bends.Where(b => b.Key > tee).Select(b => b.Value).Append(limit).Min() - 1;
+            if (highest > bends.Where(b => b.Key < tee).Select(b => b.Value).DefaultIfEmpty(0).Max()) bends[tee] = highest;
+        }
+
+        return bends.Select(b => (b.Key, b.Value)).ToList();
     }
 
     // ---------------------------------------------------------------- one net
@@ -1012,13 +1082,17 @@ internal sealed class RiserLayout
             {
                 if (child.IsLeaf) return child.Rows[0];
                 var children = Children(child.Id, child.Line);
-                return IsEqualSplit(children) ? children.Average(c => c.Mid) : LevelRow(children, near).Y;
+                return IsSplit(child.Id, child.Line, children) ? Middle(children) : LevelRow(child.Id, child.Line, children, near).Y;
             }
 
-            /// <summary>Equipment first, nearest first; otherwise the smaller of the sub-branches.</summary>
-            private static (Child Child, double Y) LevelRow(List<Child> children, double near)
+            /// <summary>
+            /// What is level with its tee: equipment first, nearest first; otherwise the smaller of the
+            /// sub-branches. Of two units it is the one on the branch, as the run goes on along the header.
+            /// </summary>
+            private (Child Child, double Y) LevelRow(string id, Conductor? way, List<Child> children, double near)
             {
-                var level = children.OrderBy(c => c.IsLeaf ? 0 : 1)
+                var turning = way is null ? children : children.Where(c => !_plan._skeleton.IsRun(id, way, c.Line)).ToList();
+                var level = (turning.Any(c => c.IsLeaf) ? turning : children).OrderBy(c => c.IsLeaf ? 0 : 1)
                     .ThenBy(c => c.IsLeaf ? 0 : c.Rows.Count)
                     .ThenBy(c => c.Rows.Min(r => Math.Abs(r - near))).First();
                 return (level, level.Rows.MinBy(r => Math.Abs(r - near)));
@@ -1095,12 +1169,13 @@ internal sealed class RiserLayout
                 var near = arrivingFrom ?? children.Min(c => c.Rows.Min());
                 var side = Direction(children, x);
                 var rows = children.SelectMany(c => c.Rows).ToList();
+                var way = via ?? _skip.FirstOrDefault(c => c.A == id || c.B == id);
                 double y;
                 Child? level = null;
                 if (fixedY is { } given) y = given;
-                else if (IsEqualSplit(children))
+                else if (IsSplit(id, way, children))
                 {
-                    y = children.Average(c => c.Mid);
+                    y = Middle(children);
                     if (travel is Travel.Up or Travel.Down)
                     {
                         // A symmetrical split is entered from the side, midway between its branches.
@@ -1112,7 +1187,7 @@ internal sealed class RiserLayout
                 }
                 else
                 {
-                    (level, y) = LevelRow(children, near);
+                    (level, y) = LevelRow(id, way, children, near);
                 }
 
                 if (arrivingFrom is { } origin && travel is Travel.Up or Travel.Down)
@@ -1173,6 +1248,27 @@ internal sealed class RiserLayout
             private IEnumerable<string> Ends(string id, Conductor via) => _plan.IsEnd(id)
                 ? _ends.Contains(id) ? [id] : []
                 : _tree.Conductors.Where(c => c != via && (c.A == id || c.B == id)).SelectMany(c => Ends(c.Other(id), c));
+
+            /// <summary>Midway between two branches, but not on the row of a unit that stands between them.</summary>
+            private double Middle(List<Child> children)
+            {
+                var y = children.Average(c => c.Mid);
+                var isTaken = _plan._layout._rowTop.Keys.Any(id =>
+                    _plan._layout.Positions.TryGetValue(id, out var at) && Math.Abs(at.Y - y) < 1.5 * PipeGap);
+                return isTaken ? y + _plan._layout._pitch / 2 : y;
+            }
+
+            /// <summary>
+            /// Whether a branch point is entered from the side, midway between its two branches: when
+            /// they are the run of the tee, or, where the model does not say, when their lengths match.
+            /// </summary>
+            private bool IsSplit(string id, Conductor? way, List<Child> children)
+            {
+                if (children.Count != 2) return false;
+                Child a = children[0], b = children[1];
+                if (_plan._skeleton.IsRun(id, a.Line, b.Line)) return a.Rows.Max() < b.Rows.Min() || b.Rows.Max() < a.Rows.Min();
+                return !(way is not null && children.Any(c => _plan._skeleton.IsRun(id, way, c.Line))) && IsEqualSplit(children);
+            }
 
             /// <summary>Two branches of matching shape whose real pipe lengths agree within the tolerance.</summary>
             private bool IsEqualSplit(List<Child> children)

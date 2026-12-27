@@ -128,7 +128,7 @@ public class RiserLayoutTests
         Assert.InRange(clock.Elapsed.TotalSeconds, 0, 10);
     }
 
-    private static string? FirstOverlap(Graph graph)
+    internal static string? FirstOverlap(Graph graph)
     {
         var pieces = Pieces(graph);
         for (var i = 0; i < pieces.Count; i++)
