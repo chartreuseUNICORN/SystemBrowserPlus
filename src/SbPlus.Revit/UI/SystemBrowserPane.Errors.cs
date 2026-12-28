@@ -23,6 +23,9 @@ public partial class SystemBrowserPane
     private static readonly TimeSpan Repeating = TimeSpan.FromSeconds(1);
 
     private DateTime _lastError = DateTime.MinValue;
+    private readonly HashSet<string> _loggedErrors = [];
+    private DateTime _lastRepeatLogged = DateTime.MinValue;
+    private int _repeats;
 
     /// <summary>
     /// The last stop for errors in event handlers, timers and drawing: unhandled, they end Revit and the
@@ -32,10 +35,10 @@ public partial class SystemBrowserPane
     {
         if (e.Handled || !ErrorOrigin.IsIn(e.Exception, PaneCode)) return;
         e.Handled = true;
-        DebugLog.Write("Pane", $"UNHANDLED ERROR: {e.Exception}");
+        var now = DateTime.UtcNow;
+        LogUnhandled(e.Exception, now);
 
         // A drawing that fails each time WPF draws it would do so forever.
-        var now = DateTime.UtcNow;
         var isRepeating = now - _lastError < Repeating;
         _lastError = now;
         if (isRepeating) Dispatcher.BeginInvoke(RemoveViewer);
@@ -44,5 +47,23 @@ public partial class SystemBrowserPane
             _viewModel.StatusMessage = isRepeating
                 ? $"The drawing was closed after an error. Refresh draws it again. Details: {DebugLog.FilePath}"
                 : $"Something went wrong in the panel: {e.Exception.Message}";
+    }
+
+    /// <summary>Writes each error in full once. A handler can fail at every mouse move, so repeats are only
+    /// counted, in one line a second at most.</summary>
+    private void LogUnhandled(Exception error, DateTime now)
+    {
+        // Without the message, which can hold a value that changes each time.
+        if (_loggedErrors.Add($"{error.GetType()}{error.StackTrace}"))
+        {
+            DebugLog.Write("Pane", $"UNHANDLED ERROR: {error}");
+            return;
+        }
+
+        _repeats++;
+        if (now - _lastRepeatLogged < Repeating) return;
+        DebugLog.Write("Pane", $"UNHANDLED ERROR again, {_repeats} more since the last line: {error.GetType().Name}: {error.Message}");
+        _lastRepeatLogged = now;
+        _repeats = 0;
     }
 }
