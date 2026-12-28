@@ -84,6 +84,8 @@ public sealed class SymbolCatalog
             problems.Add($"{FamilyLinks.FileName}: {ex.Message}");
         }
 
+        problems.AddRange(links.Mistakes(name => custom.TryGetValue(name, out var own) ? own : BuiltIn.Get(name))
+            .Select(m => $"{FamilyLinks.FileName}: {m}"));
         return new SymbolCatalog(custom, problems, links);
     }
 }

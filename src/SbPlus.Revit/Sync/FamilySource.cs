@@ -23,17 +23,13 @@ internal sealed class FamilySource(UIDocument uidoc) : IFamilySource
         BuiltInCategory.OST_PlumbingEquipment, BuiltInCategory.OST_PlumbingFixtures, BuiltInCategory.OST_Sprinklers,
         BuiltInCategory.OST_PipeAccessory, BuiltInCategory.OST_PipeFitting,
         BuiltInCategory.OST_DuctAccessory, BuiltInCategory.OST_DuctFitting, BuiltInCategory.OST_DuctTerminal,
-        BuiltInCategory.OST_ElectricalEquipment, BuiltInCategory.OST_ElectricalFixtures,
-        BuiltInCategory.OST_LightingFixtures, BuiltInCategory.OST_LightingDevices,
-        BuiltInCategory.OST_DataDevices, BuiltInCategory.OST_CommunicationDevices, BuiltInCategory.OST_FireAlarmDevices,
-        BuiltInCategory.OST_NurseCallDevices, BuiltInCategory.OST_SecurityDevices, BuiltInCategory.OST_TelephoneDevices,
     ];
 
     /// <summary>Families of these categories sometimes have connectors.</summary>
     private static readonly BuiltInCategory[] MixedCategories =
     [
         BuiltInCategory.OST_GenericModel, BuiltInCategory.OST_SpecialityEquipment, BuiltInCategory.OST_FireProtection,
-        BuiltInCategory.OST_FoodServiceEquipment, BuiltInCategory.OST_MedicalEquipment, BuiltInCategory.OST_AudioVisualDevices,
+        BuiltInCategory.OST_FoodServiceEquipment, BuiltInCategory.OST_MedicalEquipment,
     ];
 
     private readonly Document _doc = uidoc.Document;
@@ -135,7 +131,8 @@ internal sealed class FamilySource(UIDocument uidoc) : IFamilySource
         ConnectorIterator.Iterate(instance.MEPModel?.ConnectorManager?.Connectors)
             .Where(c => c.ConnectorType != ConnectorType.Logical && Usable(c.Domain)).ToList();
 
-    private static bool Usable(Domain domain) => domain is Domain.DomainPiping or Domain.DomainHvac or Domain.DomainElectrical;
+    /// <summary>Circuits are not tied to a connector of the component, so a link of an electrical one would do nothing.</summary>
+    private static bool Usable(Domain domain) => domain is Domain.DomainPiping or Domain.DomainHvac;
 
     private static List<FamilyConnector> ReadInstance(FamilyInstance instance)
     {

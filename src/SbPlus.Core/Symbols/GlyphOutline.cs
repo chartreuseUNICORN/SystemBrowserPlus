@@ -25,10 +25,13 @@ internal static class GlyphOutline
         double edge = (upright ? glyph.Width : glyph.Height) / 2, along = upright ? y : x;
 
         var pieces = Pieces(glyph);
-        // Where nothing is drawn behind this place, the nearest place towards the middle that has something.
-        for (var step = 0; step <= 8; step++)
+        // Where nothing is drawn behind this place, the nearest place towards the middle that has something,
+        // else the nearest one anywhere: the drawing can be off-centre.
+        var half = (upright ? glyph.Height : glyph.Width) / 2;
+        var places = Enumerable.Range(0, 9).Select(step => along * (1 - step / 8.0))
+            .Concat(Enumerable.Range(-16, 33).Select(step => half * step / 16.0).OrderBy(p => Math.Abs(p - along)));
+        foreach (var place in places)
         {
-            var place = along * (1 - step / 8.0);
             if (Depth(pieces, side, edge, place) is not { } inset) continue;
             var (px, py) = upright ? (ox * (edge - inset), place) : (place, oy * (edge - inset));
             for (var i = 0; i < quarterTurns; i++) (px, py) = (-py, px);

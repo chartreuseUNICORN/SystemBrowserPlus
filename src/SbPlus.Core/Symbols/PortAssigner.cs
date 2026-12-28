@@ -115,7 +115,7 @@ internal static class PortAssigner
                     if (flow != PortFlow.Any && ends[e].FlowsIn is { } flowsIn && flowsIn != (flow == PortFlow.In))
                         // Upright symbols cannot turn to suit the flow, so there it is a rule.
                         cost += glyph.OneLinePerPort && !glyph.Rotates ? ForbiddenPenalty : WrongFlowPenalty;
-                    if (glyph.Ports[p].System is { } system && ends[e].System is { } own && ends[e].Port != glyph.Ports[p].Name
+                    if (glyph.Ports[p].System is { } system && ends[e].System is { } own && (ends[e].Port is null || ends[e].Port != glyph.Ports[p].Name)
                         && !system.Equals(own, StringComparison.OrdinalIgnoreCase))
                         cost += ForbiddenPenalty;
                     if (glyph.Ports[p].Wide is { } isWide && ends[e].Wide is { } wide && wide != isWide)

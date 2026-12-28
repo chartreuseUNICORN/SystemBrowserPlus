@@ -45,7 +45,7 @@ public class TeeShapeTests
         return (bent, count);
     }
 
-    private static void AssertShaped(Graph graph, int tees)
+    internal static void AssertShaped(Graph graph, int tees)
     {
         var (bent, count) = Check(graph);
         Assert.Empty(bent);

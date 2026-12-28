@@ -68,10 +68,20 @@ internal static class ComponentMetadata
     {
         if (material.UseRenderAppearanceForShading
             && material.Document.GetElement(material.AppearanceAssetId) is AppearanceAssetElement appearance
-            && appearance.GetRenderingAsset().FindByName("generic_diffuse") is Autodesk.Revit.DB.Visual.AssetPropertyDoubleArray4d diffuse
-            && diffuse.GetValueAsColor() is { IsValid: true } render)
+            && RenderColor(appearance) is { } render)
             return render;
         return material.Color is { IsValid: true } shading ? shading : null;
+    }
+
+    /// <summary>By version, which changes with every edit. Reading an asset is slow and a system has many components.</summary>
+    private static readonly Dictionary<Guid, Color?> RenderColors = [];
+
+    private static Color? RenderColor(AppearanceAssetElement appearance)
+    {
+        if (RenderColors.TryGetValue(appearance.VersionGuid, out var known)) return known;
+        var color = appearance.GetRenderingAsset().FindByName("generic_diffuse") is Autodesk.Revit.DB.Visual.AssetPropertyDoubleArray4d diffuse
+            && diffuse.GetValueAsColor() is { IsValid: true } render ? render : null;
+        return RenderColors[appearance.VersionGuid] = color;
     }
 
     /// <summary>

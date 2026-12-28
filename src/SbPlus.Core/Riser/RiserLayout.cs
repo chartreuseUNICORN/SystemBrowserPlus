@@ -34,6 +34,8 @@ internal sealed class RiserLayout
     private readonly Func<string, Extent> _extent;
     private readonly RiserDiagram _diagram;
     private readonly AttachLines _attach;
+    /// <summary>For each line, the tees on it that go on a bend, with the place of that bend in its route.</summary>
+    private readonly Dictionary<Conductor, List<(int Tee, int Bend)>> _teeBends = [];
     /// <summary>How far the supply of a plant unit leaves from its centre line.</summary>
     private readonly Dictionary<string, double> _supplyOffset = new(StringComparer.Ordinal);
 
@@ -50,6 +52,9 @@ internal sealed class RiserLayout
     public Dictionary<Conductor, List<Pt>> Routes { get; } = [];
     public HashSet<Conductor> Mains { get; } = [];
     public List<(string Name, double Y)> Floors { get; } = [];
+    /// <summary>For lines led to connection points, how many points of the route come after its last bend before the equipment.</summary>
+    public Dictionary<(Conductor Line, string Equipment), int> PointsAtEnd { get; } = [];
+
     /// <summary>How far the label of equipment moves down for lines that pass below its symbol.</summary>
     public Dictionary<string, double> LabelDrops { get; } = new(StringComparer.Ordinal);
     public double Right { get; private set; }
@@ -98,7 +103,11 @@ internal sealed class RiserLayout
         foreach (var conductor in _skeleton.Conductors.Where(c => !Routes.ContainsKey(c)))
             RouteDirect(conductor);
         ShapeTees();
+        // Before the ways round equipment add bends of their own.
+        var tees = Routes.ToDictionary(r => r.Key, r => TeesOnBends(r.Key, r.Value).Select(t => (t.Tee, At: r.Value[t.Bend])).ToList());
         LeadToPorts();
+        foreach (var (line, route) in Routes)
+            _teeBends[line] = tees[line].Select(t => (t.Tee, route.FindIndex(p => Math.Abs(p.X - t.At.X) + Math.Abs(p.Y - t.At.Y) < 0.01))).ToList();
         PlaceInnerNodes();
     }
 
@@ -464,7 +473,9 @@ internal sealed class RiserLayout
             {
                 var route = own[i].Route;
                 route.RemoveAt(route.Count - 1);
+                var bends = route.Count;
                 foreach (var point in paths[i]) Extend(route, point);
+                PointsAtEnd[(own[i].Line, id)] = route.Count - bends;
                 if (own[i].Line.A == id) route.Reverse();
                 Routes[own[i].Line] = route;
             }
@@ -549,7 +560,7 @@ internal sealed class RiserLayout
     private IEnumerable<Part> Parts(Conductor conductor, List<Pt> route)
     {
         var (node, point) = (0, 0);
-        foreach (var (tee, bend) in TeesOnBends(conductor, route))
+        foreach (var (tee, bend) in _teeBends[conductor])
         {
             if (tee > node) yield return new Part(conductor.Inner.GetRange(node, tee - node), point, bend);
             (node, point) = (tee + 1, bend);
@@ -581,7 +592,7 @@ internal sealed class RiserLayout
     private void PlaceInnerNodes()
     {
         foreach (var (conductor, route) in Routes)
-            foreach (var (tee, bend) in TeesOnBends(conductor, route)) Positions[conductor.Inner[tee]] = route[bend];
+            foreach (var (tee, bend) in _teeBends[conductor]) Positions[conductor.Inner[tee]] = route[bend];
 
         foreach (var conductor in Routes.Keys.ToList())
         {

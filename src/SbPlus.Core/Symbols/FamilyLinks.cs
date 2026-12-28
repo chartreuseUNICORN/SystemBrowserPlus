@@ -17,7 +17,7 @@ namespace SbPlus.Core.Symbols;
 /// <param name="Origin">Its position in the family, in feet.</param>
 /// <param name="Direction">The way it faces in the family.</param>
 public sealed record ConnectorLink(
-    int Id, string Port, string? Description = null, string? System = null, Vector3? Origin = null, Vector3? Direction = null);
+    [property: JsonRequired] int Id, string Port, string? Description = null, string? System = null, Vector3? Origin = null, Vector3? Direction = null);
 
 /// <summary>The symbol of one family, and how its connectors reach it.</summary>
 /// <param name="Family">Revit family name.</param>
@@ -117,6 +117,24 @@ public sealed class FamilyLinks
         }
 
         return new(families);
+    }
+
+    /// <summary>What is wrong with links that can be read: they name what does not exist, or the same thing twice.</summary>
+    internal IEnumerable<string> Mistakes(Func<string, SymbolGlyph?> symbol)
+    {
+        foreach (var link in Families)
+        {
+            var name = link.Type is null ? $"\"{link.Family}\"" : $"\"{link.Family}\", type \"{link.Type}\"";
+            if (Families.First(l => l.Family.Equals(link.Family, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(l.Type, link.Type, StringComparison.OrdinalIgnoreCase)) != link)
+                yield return $"{name} is listed twice; the first entry counts";
+            if (link.Connectors.Where(c => c.Id >= 0).GroupBy(c => c.Id).FirstOrDefault(g => g.Count() > 1) is { } twice)
+                yield return $"{name} lists connector {twice.Key} twice; the first one counts";
+            if (symbol(link.Symbol) is not { } glyph)
+                yield return $"{name} uses the symbol \"{link.Symbol}\", which does not exist";
+            else if (link.Connectors.FirstOrDefault(c => !glyph.Ports.Any(p => c.Port.Equals(p.Name, StringComparison.OrdinalIgnoreCase))) is { } lost)
+                yield return $"{name} uses the port \"{lost.Port}\", which \"{link.Symbol}\" does not have";
+        }
     }
 
     public string Write() => JsonSerializer.Serialize(new FileDto([.. Families]), Options);

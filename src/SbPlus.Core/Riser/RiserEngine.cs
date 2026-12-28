@@ -56,7 +56,7 @@ internal static class RiserEngine
             route.Reverse();
         }
 
-        TurnToLines(graph, pieces);
+        TurnToLines(graph, pieces, layout);
 
         foreach (var id in layout.PumpsAboveReturn)
         {
@@ -70,7 +70,7 @@ internal static class RiserEngine
         }
 
         foreach (var (edge, route) in pieces)
-            SchematicLayoutEngine.SetCurve(edge, Trim(edge, route).Select(p => new Point(p.X, -p.Y)).ToList());
+            SchematicLayoutEngine.SetCurve(edge, Trim(edge, route, layout).Select(p => new Point(p.X, -p.Y)).ToList());
         foreach (var edge in graph.Edges.Where(e => pieces.All(p => p.Edge != e)))
             SchematicLayoutEngine.SetCurve(edge, [edge.SourceNode.GeometryNode.Center, edge.TargetNode.GeometryNode.Center]);
 
@@ -108,12 +108,12 @@ internal static class RiserEngine
     }
 
     /// <summary>
-    /// The connection points for the lines of a piece of equipment, or null when its symbol has none.
+    /// The connection points for the lines of a piece of equipment, or null when its symbol has none of the user's.
     /// Equipment stays upright in this drawing.
     /// </summary>
     private static Attachment[]? Attach(Node node, IReadOnlyList<(SysEdge Line, Side From)> lines)
     {
-        if (SymbolPlacement.Of(node) is not { Glyph: { Ports.Count: > 0 } glyph } placement) return null;
+        if (SymbolPlacement.Of(node) is not { Glyph: { Ports.Count: > 0, OneLinePerPort: true } glyph } placement) return null;
         var ends = lines.Select(l =>
         {
             var (x, y) = PortAssigner.Outward(l.From);
@@ -213,7 +213,7 @@ internal static class RiserEngine
     /// Turns tees and other symbols with three or more connection points so that each drawn line
     /// meets one of them. Only the lines count, whichever of them the layout treats as the branch.
     /// </summary>
-    private static void TurnToLines(Graph graph, List<(Edge Edge, List<Pt> Route)> pieces)
+    private static void TurnToLines(Graph graph, List<(Edge Edge, List<Pt> Route)> pieces, RiserLayout layout)
     {
         var ends = new Dictionary<Node, List<LineEnd>>();
         foreach (var (edge, route) in pieces)
@@ -236,7 +236,7 @@ internal static class RiserEngine
 
         void Add(Node node, List<Pt> route, FlowSense sense, FlowSense inwards)
         {
-            if (SymbolPlacement.Of(node)?.Glyph is not { Rotates: true, Ports.Count: > 2 }) return;
+            if (SymbolPlacement.Of(node)?.Glyph is not { Rotates: true, Ports.Count: > 2 } || layout.LabelDrops.ContainsKey(node.Id)) return;
             var next = route.Where(p => Math.Abs(p.X - route[0].X) + Math.Abs(p.Y - route[0].Y) > 0.01).DefaultIfEmpty(route[0]).First();
             if (!ends.TryGetValue(node, out var lines)) ends[node] = lines = [];
             lines.Add(new LineEnd(next.X - route[0].X, next.Y - route[0].Y, sense == FlowSense.Unknown ? null : sense == inwards));
@@ -344,7 +344,7 @@ internal static class RiserEngine
     }
 
     /// <summary>Ends each line at the edge of the symbols it joins rather than at their centres.</summary>
-    private static List<Pt> Trim(Edge edge, List<Pt> route)
+    private static List<Pt> Trim(Edge edge, List<Pt> route, RiserLayout layout)
     {
         var result = route.ToList();
         if (result.Count < 2) return [result[0], result[0]];
@@ -352,11 +352,14 @@ internal static class RiserEngine
         result[^1] = Clip(edge.TargetNode, result[^1], result[^2]);
         return result;
 
-        static Pt Clip(Node node, Pt end, Pt next)
+        Pt Clip(Node node, Pt end, Pt next)
         {
+            // A connection point can be anywhere, also in the middle.
+            if (layout.LabelDrops.ContainsKey(node.Id)) return end;
             var center = node.GeometryNode.Center;
-            // Lines to equipment already end on its outline.
-            if (Math.Abs(center.X - end.X) > ShortestLeg || Math.Abs(-center.Y - end.Y) > ShortestLeg) return end;
+            // Lines to equipment already end at the edge of its box.
+            if (Math.Abs(center.X - end.X) > ShortestLeg || Math.Abs(-center.Y - end.Y) > ShortestLeg)
+                return OntoOutline(node, new Pt(end.X - center.X, end.Y + center.Y)) is var (x, y) ? new Pt(center.X + x, y - center.Y) : end;
             var box = node.GeometryNode.BoundingBox;
             double dx = next.X - end.X, dy = next.Y - end.Y;
             var length = Math.Abs(dx) + Math.Abs(dy);
@@ -364,6 +367,18 @@ internal static class RiserEngine
             var cut = Math.Min(Math.Abs(dx) >= Math.Abs(dy) ? box.Width / 2 : box.Height / 2, length * 0.45);
             return new Pt(end.X + dx / length * cut, end.Y + dy / length * cut);
         }
+    }
+
+    /// <summary>Straight in from the edge of a symbol without connection points to what is drawn of it.</summary>
+    private static (double X, double Y)? OntoOutline(Node node, Pt edge)
+    {
+        if (SymbolPlacement.Of(node) is not { Glyph: { Ports.Count: 0 } glyph, QuarterTurns: 0 }) return null;
+        double x = Math.Abs(edge.X) - glyph.Width / 2, y = Math.Abs(edge.Y) - glyph.Height / 2;
+        if (Math.Min(Math.Abs(x), Math.Abs(y)) > 0.5) return null;
+        var side = Math.Abs(x) < Math.Abs(y) ? edge.X > 0 ? Side.Right : Side.Left : edge.Y > 0 ? Side.Bottom : Side.Top;
+        var at = GlyphOutline.Reach(glyph, 0, new Attachment(edge.X, edge.Y, side));
+        // Where nothing is drawn behind it the line would have to turn.
+        return Math.Abs(side is Side.Left or Side.Right ? at.Y - edge.Y : at.X - edge.X) < 0.01 ? (at.X, at.Y) : null;
     }
 
     private static List<Crossing> Crossings(List<(Edge Edge, List<Pt> Route)> pieces)
@@ -418,7 +433,8 @@ internal static class RiserEngine
 
             var (width, height) = measure(size, RiserDiagram.SizeTextHeight);
             var toLoad = load is not null && conductor.A == load ? Enumerable.Reverse(route).ToList() : route;
-            var last = toLoad.Count - 1;
+            // Beside connection points the line can go round the unit; the size belongs before that.
+            var last = toLoad.Count - (load is null ? 1 : layout.PointsAtEnd.GetValueOrDefault((conductor, load), 1));
             // On a drop the size belongs on the level stretch before it.
             if (last > 1 && toLoad[last].X == toLoad[last - 1].X) last--;
             if (load is not null && Math.Abs(toLoad[last].X - toLoad[last - 1].X) > width + 8)
