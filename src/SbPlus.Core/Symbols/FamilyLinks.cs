@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using SbPlus.Core.Model;
 using SbPlus.Core.Serialization;
+using SbPlus.Core.Symbols.Editing;
 
 namespace SbPlus.Core.Symbols;
 
@@ -9,7 +10,7 @@ namespace SbPlus.Core.Symbols;
 /// Ties one connector of a family to a connection point of its symbol. The other facts find the
 /// connector again when a change to the family gave it a new id.
 /// </summary>
-/// <param name="Id">Revit <c>Connector.Id</c>.</param>
+/// <param name="Id">Revit <c>Connector.Id</c>, or <see cref="FamilyConnector.UnknownId"/>, which no connector has.</param>
 /// <param name="Port">Name of the connection point.</param>
 /// <param name="Description">The connector's description in the family, to show to the user.</param>
 /// <param name="System">Its system classification, such as "SupplyHydronic".</param>
@@ -35,9 +36,12 @@ public sealed record FamilyLink(string Family, string Symbol, string? Type = nul
             ? glyph.Ports.Select(p => p.Name).FirstOrDefault(n => link.Port.Equals(n, StringComparison.OrdinalIgnoreCase))
             : null;
 
-    private ConnectorLink? Match(EdgeEndpoint end, string? system)
+    internal bool IsFor(string family, string? type) =>
+        Family.Equals(family, StringComparison.OrdinalIgnoreCase) && string.Equals(Type, type, StringComparison.OrdinalIgnoreCase);
+
+    internal ConnectorLink? Match(EdgeEndpoint end, string? system)
     {
-        var byId = Connectors.FirstOrDefault(c => c.Id == end.ConnectorId);
+        var byId = Connectors.FirstOrDefault(c => c.Id == end.ConnectorId && c.Id != FamilyConnector.UnknownId);
         // Another type of the family can be larger, so a connector may move but not turn.
         if (byId is not null && Faces(byId, end) != false) return byId;
 
@@ -96,8 +100,7 @@ public sealed class FamilyLinks
     public FamilyLinks With(FamilyLink link)
     {
         ArgumentNullException.ThrowIfNull(link);
-        return new([.. Families.Where(l => !l.Family.Equals(link.Family, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(l.Type, link.Type, StringComparison.OrdinalIgnoreCase)), link]);
+        return new([.. Families.Where(l => !l.IsFor(link.Family, link.Type)), link]);
     }
 
     /// <exception cref="FormatException">The file is valid JSON but a link is incomplete.</exception>

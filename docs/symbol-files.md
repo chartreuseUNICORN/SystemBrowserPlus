@@ -56,7 +56,8 @@ capitals with the letter repeated before every point. `fill` is `None` (default)
 
 **Images.** Use `"file": "valve.png"` for a PNG or JPEG beside the symbol file, or `"typeImage": true` for the Type
 Image of the component's family type in Revit. `width` and `height` default to the size of the symbol, `x` and `y` to
-its centre. The picture keeps its proportions. When a type has no image, the paths are drawn alone; without paths
+its centre. The picture keeps its proportions. `"recolor": true` draws a PNG with a
+transparent background in the line colour of the component, whatever its own colours are. When a type has no image, the paths are drawn alone; without paths
 either, a plain frame is drawn.
 
 ```json
@@ -86,7 +87,7 @@ room for it.
 ## Linking a family to a symbol
 
 A file named `families.links` in the symbol folder gives a family its symbol and ties the family's connectors to the
-connection points. It wins over component rules. The symbol window that will write this file is not built yet.
+connection points. It wins over component rules. The symbol window writes this file.
 
 ```json
 {
@@ -106,4 +107,5 @@ connection points. It wins over component rules. The symbol window that will wri
 `id` is the connector's id in Revit and `port` the name of a connection point. Add `"type"` to an entry to give one
 family type a link of its own. A linked connector goes to its point even when the `system` or `flow` of the point says
 otherwise. When a change to the family gives a connector a new id, it is found again by `origin` and `direction`
-(`{ "x": 0, "y": 0, "z": 0 }`, in feet, in the family), or by `system` when only one connector has it.
+(`{ "x": 0, "y": 0, "z": 0 }`, in feet, in the family), or by `system` when only one connector has it. An `id` of -1 means that
+it was not known, so the connector is always found that way.
