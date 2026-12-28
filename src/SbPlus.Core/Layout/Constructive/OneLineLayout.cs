@@ -51,7 +51,12 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
         var unused = graph.Edges.Where(OneLineView.IsUnusedWay).Select(e => e.TargetId).ToHashSet();
 
         var tallest = columns.Keys.Select(id => sizes[id].Height).DefaultIfEmpty(0).Max();
-        var rowStep = Math.Max(_options.RowSpacing, tallest + _options.MinClearance);
+        // Lines that cross over to a second feed need heights of their own between the rows.
+        var feeds = graph.Edges.Count(e => e.SourceId != e.TargetId && columns.ContainsKey(e.SourceId) && columns.ContainsKey(e.TargetId));
+        var crossing = feeds - columns.Values.Sum(c => c.Sum(column => column.Nodes.Count));
+        var clearance = _options.MinClearance
+            + (crossing > 1 ? Math.Min(crossing, _options.MaxTracks) * _options.TrackSpacing : 0);
+        var rowStep = Math.Max(_options.RowSpacing, tallest + clearance);
 
         var bands = new Dictionary<string, Band>();
         var offsets = new Dictionary<string, double>();

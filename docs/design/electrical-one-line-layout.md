@@ -86,7 +86,8 @@ Y is up. Sources are at `y = 0` and rows go down.
 - A feed that **closes a cycle** is ignored for placement. The walk starts at the real sources. When
   boards only feed each other, it starts at `RootNodeId`, then at the lowest `ElementId`.
 - All rows are the same distance apart: `RowSpacing`, or the tallest box plus `MinClearance` if that
-  is more.
+  is more. When several second feeds cross over, each adds `TrackSpacing` to the clearance, up to
+  `MaxTracks` of them, so that their lines do not lie on each other.
 
 ### Order below a board
 
@@ -117,7 +118,8 @@ board takes the first of them.
 - Every load of a circuit has its own column, so a full panel in `LoadDepth.EveryCircuit` is very wide.
 - With `Connections`, the lines of a full panel share the narrow space below the board, so many of them lie on
   top of each other and read as one bus.
-- The second feed of a node may cross other lines. Placement does not try to avoid that.
+- The second feed of a node may cross other lines. Placement does not try to avoid that. With many
+  more than `MaxTracks` of them, some can lie on each other.
 - A graph merged from several systems keeps one edge per pair of nodes (`GraphMerger`), so a load on
   two circuits is ordered by whichever circuit was kept, and the other breaker is missing.
 - A panel prefix that ends in a digit, with no separator, is read as part of the number: `"LP110"` is 110.

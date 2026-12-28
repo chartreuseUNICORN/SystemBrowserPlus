@@ -26,5 +26,11 @@ public sealed record OneLineLayoutOptions
     /// <summary>Clear vertical gap that is always kept, however tall the boxes are.</summary>
     public double MinClearance { get; init; } = 24;
 
+    /// <summary>Added to <see cref="MinClearance"/> for every line that crosses over, when there are several.</summary>
+    public double TrackSpacing { get; init; } = 14;
+
+    /// <summary>The most lines that room is made for.</summary>
+    public int MaxTracks { get; init; } = 8;
+
     public SlotOrder SlotOrder { get; init; } = SlotOrder.Numeric;
 }
