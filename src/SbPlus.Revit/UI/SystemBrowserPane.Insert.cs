@@ -15,6 +15,10 @@ public partial class SystemBrowserPane
     /// <summary>How close to a line, in screen pixels, a drop has to be.</summary>
     private const double DropReach = 14;
 
+    /// <summary>How far, in screen pixels, a drawn component has to be taken before it counts as moved.
+    /// More than the hand slips in a click, and more than <see cref="DropReach"/>.</summary>
+    private const double ShortestMove = 24;
+
     private System.Windows.Point? _dragStart;
     private InsertableType? _dragType;
 
@@ -22,7 +26,8 @@ public partial class SystemBrowserPane
     private string? _draggedComponent;
 
     /// <summary>A drawn component on its way to another spot.</summary>
-    private sealed record DrawnComponent(string NodeId);
+    /// <param name="From">Where it was picked up, in the panel.</param>
+    private sealed record DrawnComponent(string NodeId, System.Windows.Point From);
 
     /// <summary>What lies under the pointer: a drawn line, a pipe that is drawn as a node, or a component.</summary>
     private sealed record DropSpot(EdgeHit? Edge, Node? Pipe, Node? Component, System.Windows.Point Screen);
@@ -56,9 +61,9 @@ public partial class SystemBrowserPane
         }
 
         e.Handled = true;
-        if (!IsDrag(e.GetPosition(GraphPanel) - start)) return;
+        if ((e.GetPosition(GraphPanel) - start).Length < ShortestMove) return;
         _componentDragStart = null;
-        Drag(GraphPanel, new DrawnComponent(id), DragDropEffects.Move);
+        Drag(GraphPanel, new DrawnComponent(id, start), DragDropEffects.Move);
     }
 
     // Runs after the click handler, so a press without a drag still selects the component.
@@ -137,12 +142,20 @@ public partial class SystemBrowserPane
 
     // ---- dropping ------------------------------------------------------------------------------
 
+    /// <summary>Where a drawn component can go: not onto another, and not back near where it came from,
+    /// which is how to call a move off.</summary>
+    private DropSpot? FindMoveSpot(DragEventArgs e, DrawnComponent moved) =>
+        (e.GetPosition(GraphPanel) - moved.From).Length >= ShortestMove && FindDropSpot(e) is { Component: null } spot
+            ? spot
+            : null;
+
     private void OnComponentDragOver(object sender, DragEventArgs e)
     {
         e.Handled = true;
         var isNew = e.Data.GetDataPresent(typeof(InsertableType));
-        var spot = isNew || e.Data.GetDataPresent(typeof(DrawnComponent)) ? FindDropSpot(e) : null;
-        if (!isNew && spot?.Component is not null) spot = null; // a component can't move onto another
+        var spot = isNew ? FindDropSpot(e)
+            : e.Data.GetData(typeof(DrawnComponent)) is DrawnComponent moved ? FindMoveSpot(e, moved)
+            : null;
         e.Effects = spot is null ? DragDropEffects.None : isNew ? DragDropEffects.Copy : DragDropEffects.Move;
 
         if (spot is null)
@@ -163,7 +176,9 @@ public partial class SystemBrowserPane
     {
         e.Handled = true;
         DropMarker.Visibility = System.Windows.Visibility.Collapsed;
-        if (_viewModel is not { } viewModel || FindDropSpot(e) is not { } spot) return;
+        if (_viewModel is not { } viewModel) return;
+        var moved = e.Data.GetData(typeof(DrawnComponent)) as DrawnComponent;
+        if ((moved is null ? FindDropSpot(e) : FindMoveSpot(e, moved)) is not { } spot) return;
 
         Action<DropCandidate> put;
         if (e.Data.GetData(typeof(InsertableType)) is InsertableType type)
@@ -176,7 +191,7 @@ public partial class SystemBrowserPane
 
             put = candidate => _ = viewModel.InsertAsync(type, candidate);
         }
-        else if (e.Data.GetData(typeof(DrawnComponent)) is DrawnComponent moved && spot.Component is null)
+        else if (moved is not null)
         {
             put = candidate => _ = viewModel.MoveComponentAsync(moved.NodeId, candidate);
         }

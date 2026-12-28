@@ -15,6 +15,7 @@ internal sealed class NetworkSnapshot
 
     private readonly Dictionary<ElementId, Dictionary<int, Port>> _ports = [];
     private readonly Domain _domain;
+    public Domain Domain => _domain;
     private readonly List<XYZ> _outerEnds;
 
     /// <summary>Reads the network around <paramref name="edited"/>: the lines and the component about to
@@ -55,8 +56,8 @@ internal sealed class NetworkSnapshot
         return _outerEnds.All(end => ends.Any(e => e.DistanceTo(end) < Tolerance)) ? null : parts[0];
     }
 
-    /// <summary>Whether everything that shared a system still does. Revit may give the system a new id,
-    /// so only the grouping counts.</summary>
+    /// <summary>Whether everything that shared a system still does, and separate systems are still
+    /// separate. Revit may give a system a new id, so only the grouping counts.</summary>
     public bool SystemsKept(Document doc)
     {
         var now = new Dictionary<ElementId, ElementId>();
@@ -73,7 +74,7 @@ internal sealed class NetworkSnapshot
             }
         }
 
-        return true;
+        return now.Values.Distinct().Count() == now.Count;
     }
 
     private Dictionary<int, Port> Read(Element element) =>

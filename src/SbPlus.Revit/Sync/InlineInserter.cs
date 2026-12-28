@@ -16,7 +16,9 @@ public sealed record InsertableType(long TypeId, string Family, string Type, str
     public string Display => $"{Family} : {Type}";
 }
 
-public sealed record InsertRequest(IReadOnlyList<RunStop> Run, DropPoint At, long TypeId, Discipline Discipline);
+/// <param name="Document">The model the schematic was read from. Element ids repeat across models, so
+/// an edit must never go into another one.</param>
+public sealed record InsertRequest(Document Document, IReadOnlyList<RunStop> Run, DropPoint At, long TypeId, Discipline Discipline);
 
 /// <param name="Message">Always set; says what happened in terms the user can act on.</param>
 /// <param name="IsStale">The model no longer matches the schematic, so it should be re-read.</param>
@@ -49,6 +51,7 @@ public static partial class InlineInserter
     public static InsertResult Insert(UIDocument uidoc, InsertRequest request)
     {
         var doc = uidoc.Document;
+        if (OtherModel(doc, request.Document) is { } refusal) return refusal;
         if (doc.IsReadOnly) return new(false, "This model is read-only.");
         if (doc.GetElement(new ElementId(request.TypeId)) is not FamilySymbol symbol)
             return new(false, "That component type is no longer in the model. Reopen the Edit list.");
@@ -61,6 +64,13 @@ public static partial class InlineInserter
             return new(false, "The model changed since this was drawn. The schematic was refreshed, so drop again.", IsStale: true);
 
         return AsOneStep(uidoc, $"Insert {symbol.FamilyName}", () => InsertInGroup(doc, request, symbol, pieces));
+    }
+
+    private static InsertResult? OtherModel(Document active, Document drawn)
+    {
+        if (drawn.IsValidObject && active.Equals(drawn)) return null;
+        var source = drawn.IsValidObject ? $"“{drawn.Title}”" : "a model that was closed";
+        return new(false, $"Nothing changed: this schematic is of {source}, and the active model is “{active.Title}”. Go back to a view of the first, or check the systems again to draw them from the active model.");
     }
 
     /// <summary>Runs an edit as a single undo step, or leaves the model as it was. The edit returns the
@@ -151,9 +161,8 @@ public static partial class InlineInserter
             Commit(tx);
         }
 
-        EnsureSystem(doc, DomainOf(request.Discipline), systemId, halves, instanceId);
-
-        CheckNeighbours(doc, before, halves);
+        EnsureSystem(doc, DomainOf(request.Discipline), [.. halves.Select(h => new LineInSystem(h, systemId))], instanceId);
+        CheckNetwork(doc, before, halves);
 
         var message = $"Inserted {typeName}.";
         if (Math.Abs(placement.Shift) > EndClearance)
@@ -165,11 +174,19 @@ public static partial class InlineInserter
         $" It sits {Length(doc, Math.Abs(placement.Shift))} from where you dropped it, to clear the end.";
 
     /// <summary>Checked after the last commit, because Revit can still adjust connected elements then.</summary>
-    private static void CheckNeighbours(Document doc, NetworkSnapshot before, IEnumerable<ElementId> lines)
+    private static void CheckNetwork(Document doc, NetworkSnapshot before, IReadOnlyList<ElementId> lines)
     {
         if (before.FirstChange(doc, lines) is { } changed)
             throw new InsertRefusedException($"Revit would have changed something connected to it ({Describe(doc, changed)}).");
+        if (!before.SystemsKept(doc) || !lines.All(id => SharesSystem(doc.GetElement(id), before.Domain)))
+            throw new InsertRefusedException("Revit would have split a system or merged two.");
     }
+
+    /// <summary>Whether an element is in the same system as whatever it is joined to.</summary>
+    private static bool SharesSystem(Element element, Domain domain) =>
+        RunMeasurer.Connectors(element, domain).All(c =>
+            c.MEPSystem?.Id is not { } system
+            || RunMeasurer.Neighbours(c).All(n => n.MEPSystem?.Id is not { } other || other == system));
 
     // ---- placing -------------------------------------------------------------------------------
 
@@ -293,7 +310,10 @@ public static partial class InlineInserter
         }
 
         var tiltAxis = axis.CrossProduct(target);
-        if (tiltAxis.GetLength() > Tolerance)
+        // Facing the other way on a vertical line, any axis square to it turns the component over.
+        if (tiltAxis.GetLength() <= Tolerance && axis.DotProduct(target) < 0)
+            Turn(doc, instance, origin, Opposed(instance, line)[0].CoordinateSystem.BasisX, Math.PI);
+        else if (tiltAxis.GetLength() > Tolerance)
             Turn(doc, instance, origin, tiltAxis.Normalize(), axis.AngleTo(target));
 
         if (Axis(instance, line).DotProduct(target) < 1 - 1e-6)
@@ -406,18 +426,22 @@ public static partial class InlineInserter
             open.ConnectTo(side);
     }
 
+    /// <param name="Before">The system it has to be in, or null when it was in none.</param>
+    private sealed record LineInSystem(ElementId Id, ElementId? Before);
+
     /// <summary>
     /// A split leaves the new half outside its system, and the component with it, even though both are
     /// connected. IsWellConnected does not notice, so membership is checked on the elements. Each
     /// repair is its own transaction because Revit settles systems on commit.
     /// </summary>
-    private static void EnsureSystem(Document doc, Domain domain, ElementId? systemId, IReadOnlyList<ElementId> lines, ElementId? instanceId = null)
+    private static void EnsureSystem(Document doc, Domain domain, IReadOnlyList<LineInSystem> all, ElementId? instanceId = null)
     {
-        if (systemId is null || InSystem()) return;
+        var lines = all.Where(l => l.Before is not null).ToList();
+        if (lines.Count == 0 || InSystem()) return;
 
         using (var tx = Begin(doc, "Rejoin system"))
         {
-            foreach (var connector in lines.SelectMany(id => RunMeasurer.Connectors(doc.GetElement(id), domain)).ToList())
+            foreach (var connector in lines.SelectMany(l => RunMeasurer.Connectors(doc.GetElement(l.Id), domain)).ToList())
             {
                 foreach (var neighbour in RunMeasurer.Neighbours(connector))
                 {
@@ -434,10 +458,9 @@ public static partial class InlineInserter
 
         using (var tx = Begin(doc, "Reassign system type"))
         {
-            var systemType = doc.GetElement(systemId)?.GetTypeId();
-            foreach (var id in lines)
+            foreach (var (id, before) in lines)
             {
-                if (systemType is null) break;
+                if (doc.GetElement(before)?.GetTypeId() is not { } systemType) continue;
                 switch (doc.GetElement(id))
                 {
                     case Pipe { MEPSystem: null } pipe: pipe.SetSystemType(systemType); break;
@@ -452,16 +475,20 @@ public static partial class InlineInserter
         if (!InSystem())
             throw new InsertRefusedException("Revit left part of the line out of its system.");
 
-        // Revit may keep the old system or replace it with a new one; what matters is that the
-        // lines and the component share one.
+        // Revit may keep the old system or replace it with a new one; what matters is that lines that
+        // shared one still do, together with what they are joined to.
         bool InSystem()
         {
-            var ids = lines.Concat(instanceId is null ? [] : [instanceId])
-                .SelectMany(id => RunMeasurer.Connectors(doc.GetElement(id), domain))
-                .Select(c => c.MEPSystem?.Id)
-                .Distinct().ToList();
-            return ids is [not null];
+            var systems = lines.GroupBy(l => l.Before)
+                .Select(g => g.SelectMany(l => SystemsOf(l.Id)).Distinct().ToList()).ToList();
+            return systems.All(ids => ids is [not null])
+                && systems.Select(ids => ids[0]).Distinct().Count() == systems.Count
+                && (instanceId is null || SystemsOf(instanceId).All(id => id is not null))
+                && lines.All(l => SharesSystem(doc.GetElement(l.Id), domain));
         }
+
+        IEnumerable<ElementId?> SystemsOf(ElementId id) =>
+            RunMeasurer.Connectors(doc.GetElement(id), domain).Select(c => c.MEPSystem?.Id);
     }
 
     // ---- shared --------------------------------------------------------------------------------

@@ -22,7 +22,7 @@ public abstract record ComponentEdit
     public sealed record Move(IReadOnlyList<RunStop> Run, DropPoint At) : ComponentEdit;
 }
 
-public sealed record EditRequest(long ComponentId, ComponentEdit Edit, Discipline Discipline);
+public sealed record EditRequest(Document Document, long ComponentId, ComponentEdit Edit, Discipline Discipline);
 
 /// <summary>
 /// Moves, swaps and removes components. The element itself is kept wherever it stays in the model, with
@@ -30,20 +30,27 @@ public sealed record EditRequest(long ComponentId, ComponentEdit Edit, Disciplin
 /// </summary>
 public static partial class InlineInserter
 {
+    /// <summary>Shortest move worth telling the user about, in feet (1/16 inch).</summary>
+    private const double Noticeable = 1.0 / 192.0;
+
     /// <summary>One end of a component. <see cref="Line"/> is null when it sits directly against a
     /// fitting; <see cref="Outer"/> is then where the two meet.</summary>
-    private sealed record Side(MEPCurve? Line, XYZ Outer, ElementId NeighbourId, int NeighbourPort);
+    private sealed record Side(MEPCurve? Line, XYZ Outer, ElementId NeighbourId, int NeighbourPort, ElementId? SystemId);
 
     /// <summary>Where a component stands. <see cref="Axis"/> points from A to B.</summary>
-    private sealed record Site(FamilyInstance Instance, Domain Domain, XYZ Center, XYZ Axis, Side A, Side B, ElementId? SystemId)
+    private sealed record Site(
+        FamilyInstance Instance, Domain Domain, XYZ Center, XYZ Axis, double Length, Side A, Side B, HashSet<ElementId> Circuits)
     {
         public IEnumerable<MEPCurve> Lines => new[] { A.Line, B.Line }.OfType<MEPCurve>();
+        public List<LineInSystem> LinesInSystem =>
+            [.. new[] { A, B }.Where(s => s.Line is not null).Select(s => new LineInSystem(s.Line!.Id, s.SystemId))];
         public double Along(XYZ point) => (point - Center).DotProduct(Axis);
     }
 
     public static InsertResult Edit(UIDocument uidoc, EditRequest request)
     {
         var doc = uidoc.Document;
+        if (OtherModel(doc, request.Document) is { } refusal) return refusal;
         if (doc.IsReadOnly) return new(false, "This model is read-only.");
         if (request.Discipline is not (Discipline.Piping or Discipline.Duct))
             return new(false, "Only components in pipe and duct can be changed here.");
@@ -82,19 +89,22 @@ public static partial class InlineInserter
         Site site;
         NetworkSnapshot before;
         ElementId joined;
+        var lost = 0;
         using (var tx = Begin(doc, "Remove inline component"))
         {
             site = ReadSite(doc, instance, domain);
+            if (site.Circuits.Count > 0)
+                throw new InsertRefusedException($"{name} is on an electrical circuit, which would lose it. Take it off the circuit first.");
             before = new NetworkSnapshot([instance, .. site.Lines], domain);
             Release(doc, instance, domain);
-            joined = CloseGap(doc, site).Id;
-            doc.Delete(instance.Id);
+            joined = CloseGap(doc, site, ref lost).Id;
+            lost += Delete(doc, instance.Id);
             Commit(tx);
         }
 
-        EnsureSystem(doc, domain, site.SystemId, [joined]);
+        EnsureSystem(doc, domain, [new LineInSystem(joined, site.A.SystemId)]);
         CheckNetwork(doc, before, [joined]);
-        return (null, $"Removed {name} and closed the gap.");
+        return (null, $"Removed {name} and closed the gap.{LostNote(lost)}");
     }
 
     private static (ElementId? Select, string Message) SwapInGroup(
@@ -112,7 +122,6 @@ public static partial class InlineInserter
         using (var tx = Begin(doc, "Swap inline component"))
         {
             site = ReadSite(doc, instance, domain);
-            foreach (var each in site.Lines) CheckEditable(doc, each);
             var line = site.Lines.FirstOrDefault()
                 ?? throw new InsertRefusedException($"{old} sits directly between two fittings, so there is nothing to take up a different length.");
             if (site is { A.Line: { } a, B.Line: { } b } && !SameSize(FirstEnd(a), FirstEnd(b)))
@@ -135,10 +144,11 @@ public static partial class InlineInserter
         }
 
         var lines = site.Lines.Select(l => l.Id).ToList();
-        EnsureSystem(doc, domain, site.SystemId, lines, instance.Id);
+        EnsureSystem(doc, domain, site.LinesInSystem, instance.Id);
         CheckNetwork(doc, before, lines);
+        CheckCircuits(site);
         var message = $"Swapped {old} for {instance.Symbol.FamilyName} : {instance.Symbol.Name}.";
-        if (Math.Abs(placement.Shift) > EndClearance)
+        if (Math.Abs(placement.Shift) > Noticeable)
             message += $" It moved {Length(doc, Math.Abs(placement.Shift))} to fit.";
         return (instance.Id, message);
     }
@@ -162,13 +172,13 @@ public static partial class InlineInserter
         NetworkSnapshot before;
         Placement placement;
         ElementId? targetSystem;
-        List<ElementId> lines;
-        ElementId? closed = null;
+        List<LineInSystem> lines;
+        LineInSystem? closed = null;
+        var lost = 0;
         using (var tx = Begin(doc, "Move inline component"))
         {
             site = ReadSite(doc, instance, domain);
             CheckEditable(doc, target);
-            foreach (var each in site.Lines) CheckEditable(doc, each);
             targetSystem = target.MEPSystem?.Id;
             before = new NetworkSnapshot(
                 new Element[] { instance, target }.Concat(site.Lines).DistinctBy(e => e.Id).ToList(), domain);
@@ -176,22 +186,21 @@ public static partial class InlineInserter
             if (SlidesTo(site, target, point))
             {
                 Release(doc, instance, domain);
-                var ends = Opposed(instance, domain);
-                placement = Seat(doc, site, point, ends[0].Origin.DistanceTo(ends[1].Origin), center =>
+                placement = Seat(doc, site, point, site.Length, center =>
                 {
                     ElementTransformUtils.MoveElement(doc, instance.Id, center - site.Center);
                     doc.Regenerate();
                 });
-                lines = site.Lines.Select(l => l.Id).ToList();
+                lines = site.LinesInSystem;
             }
             else
             {
                 var flow = FlowAlong(target, direction) ?? direction;
                 var isBeside = site.Lines.Any(l => l.Id == target.Id);
                 Release(doc, instance, domain);
-                var joined = CloseGap(doc, site);
+                var joined = CloseGap(doc, site, ref lost);
                 if (isBeside) target = joined;
-                else closed = joined.Id;
+                else closed = new LineInSystem(joined.Id, site.A.SystemId);
 
                 var length = FitToLine(doc, instance, target);
                 var stretch = RunMeasurer.Stretch(target, point, domain)
@@ -205,24 +214,25 @@ public static partial class InlineInserter
                 TakeLevel(doc, instance, target);
                 var center = stretch.Start + along * placement.OffsetInPiece;
                 Align(doc, instance, target, center, flow);
-                lines = [.. Split(doc, target, instance, center)];
+                lines = [.. Split(doc, target, instance, center).Select(id => new LineInSystem(id, targetSystem))];
             }
 
             Commit(tx);
         }
 
-        EnsureSystem(doc, domain, targetSystem, lines, instance.Id);
+        EnsureSystem(doc, domain, lines, instance.Id);
         if (closed is not null)
         {
-            EnsureSystem(doc, domain, site.SystemId, [closed]);
+            EnsureSystem(doc, domain, [closed]);
             lines.Add(closed);
         }
 
-        CheckNetwork(doc, before, lines);
+        CheckNetwork(doc, before, lines.Select(l => l.Id).ToList());
+        CheckCircuits(site);
         var message = $"Moved {instance.Symbol.FamilyName}.";
         if (Math.Abs(placement.Shift) > EndClearance)
             message += ShiftNote(doc, placement);
-        return (instance.Id, message);
+        return (instance.Id, message + LostNote(lost));
     }
 
     // ---- where it stands -----------------------------------------------------------------------
@@ -230,10 +240,15 @@ public static partial class InlineInserter
     private static Site ReadSite(Document doc, FamilyInstance instance, Domain domain)
     {
         CheckEditable(doc, instance);
+        if (RunMeasurer.JoinedOutside(instance, domain).FirstOrDefault() is { } other)
+            throw new InsertRefusedException($"{instance.Symbol.FamilyName} is also connected to something else ({Describe(doc, other.Id)}), so change it in Revit.");
+
         var ends = Opposed(instance, domain);
-        return new Site(
+        var site = new Site(
             instance, domain, (ends[0].Origin + ends[1].Origin) / 2, (ends[1].Origin - ends[0].Origin).Normalize(),
-            ReadSide(ends[0]), ReadSide(ends[1]), ends[0].MEPSystem?.Id ?? ends[1].MEPSystem?.Id);
+            ends[0].Origin.DistanceTo(ends[1].Origin), ReadSide(ends[0]), ReadSide(ends[1]), CircuitsOf(instance));
+        foreach (var each in site.Lines) CheckEditable(doc, each);
+        return site;
 
         Side ReadSide(Connector end)
         {
@@ -246,8 +261,18 @@ public static partial class InlineInserter
             var outer = isPlainLine
                 ? RunMeasurer.Ends(line!, domain).First(c => c.Id != neighbour.Id).Origin
                 : neighbour.Origin;
-            return new Side(isPlainLine ? line : null, outer, neighbour.Owner.Id, neighbour.Id);
+            return new Side(isPlainLine ? line : null, outer, neighbour.Owner.Id, neighbour.Id,
+                neighbour.MEPSystem?.Id ?? end.MEPSystem?.Id);
         }
+    }
+
+    private static HashSet<ElementId> CircuitsOf(FamilyInstance instance) =>
+        instance.MEPModel?.GetElectricalSystems()?.Select(s => s.Id).ToHashSet() ?? [];
+
+    private static void CheckCircuits(Site site)
+    {
+        if (!CircuitsOf(site.Instance).SetEquals(site.Circuits))
+            throw new InsertRefusedException($"Revit would have taken {site.Instance.Symbol.FamilyName} off its electrical circuit.");
     }
 
     private static Connector FirstEnd(MEPCurve line) => RunMeasurer.Ends(line, DomainOf(line)).First();
@@ -295,20 +320,12 @@ public static partial class InlineInserter
     /// </summary>
     private static Placement Seat(Document doc, Site site, XYZ wanted, double length, Action<XYZ> place)
     {
-        var (from, takenFrom) = Limit(site, site.A);
-        var (to, takenTo) = Limit(site, site.B);
-        // No clearance is needed on a side that touches a fitting, so give that side its share back.
-        var spare = (site.A.Line is null ? EndClearance : 0, site.B.Line is null ? EndClearance : 0);
-        var piece = new RunPiece(0, to - from + spare.Item1 + spare.Item2, true) { TakenAtStart = takenFrom, TakenAtEnd = takenTo };
-        var start = from - spare.Item1;
-
-        var at = site.A.Line is null ? 0 : site.B.Line is null ? piece.Length : site.Along(wanted) - start;
-        var placement = RunPlacement.Locate([piece], Math.Clamp(at, 0, piece.Length), length, EndClearance);
+        var placement = RunPlacement.Refit(RoomOn(site.A, -1), RoomOn(site.B, 1), site.Length, site.Along(wanted), length, EndClearance);
         if (placement.Outcome != PlacementOutcome.Placed)
             throw new InsertRefusedException(
                 $"{site.Instance.Symbol.FamilyName} doesn't fit there. It needs at least {Length(doc, placement.RequiredLength)} of straight length, and there is {Length(doc, placement.AvailableLength)}.");
 
-        var center = site.Center + site.Axis * (start + placement.OffsetInPiece);
+        var center = site.Center + site.Axis * placement.OffsetInPiece;
         place(center);
         foreach (var side in new[] { site.A, site.B })
         {
@@ -319,7 +336,13 @@ public static partial class InlineInserter
         doc.Regenerate();
         if (Opposed(site.Instance, site.Domain).Any(c => !c.IsConnected))
             throw new InsertRefusedException("the component did not connect on both sides.");
-        return placement with { Shift = site.Along(center) - site.Along(wanted) };
+        return placement;
+
+        SideRoom RoomOn(Side side, int sign)
+        {
+            var (at, taken) = Limit(site, side);
+            return new SideRoom(sign * at - taken, side.Line is null);
+        }
     }
 
     // ---- closing the gap -----------------------------------------------------------------------
@@ -328,18 +351,20 @@ public static partial class InlineInserter
     /// Makes one line of what is left on both sides of a released component, and returns it. A line
     /// with branches tapped into it is the one that stays, because its branches go with it.
     /// </summary>
-    private static MEPCurve CloseGap(Document doc, Site site)
+    /// <param name="lost">Goes up by the tags and dimensions that went with the other line.</param>
+    private static MEPCurve CloseGap(Document doc, Site site, ref int lost)
     {
         var name = site.Instance.Symbol.FamilyName;
-        foreach (var each in site.Lines) CheckEditable(doc, each);
+        if (!Equals(site.A.SystemId, site.B.SystemId))
+            throw new InsertRefusedException($"{name} stands between two systems, and closing the gap would merge them.");
 
         if (site is { A.Line: { } a, B.Line: { } b })
         {
             var noun = Noun(a);
             if (a.GetTypeId() != b.GetTypeId() || !SameSize(FirstEnd(a), FirstEnd(b)))
                 throw new InsertRefusedException($"the {noun} changes type or size at {name}, so the two sides can't become one.");
-            if (InsulationLiningBase.GetInsulationIds(doc, a.Id).Count != InsulationLiningBase.GetInsulationIds(doc, b.Id).Count)
-                throw new InsertRefusedException($"the {noun} is insulated on only one side of {name}, so the two sides can't become one.");
+            if (!Covering(doc, a).SequenceEqual(Covering(doc, b)))
+                throw new InsertRefusedException($"the {noun} has different insulation or lining on the two sides of {name}, so they can't become one.");
 
             var measurer = new RunMeasurer(site.Domain);
             if (measurer.HasTaps(a) && measurer.HasTaps(b))
@@ -350,9 +375,9 @@ public static partial class InlineInserter
             var beyond = RunMeasurer.Ends(drop.Line!, site.Domain)
                 .Where(c => c.Origin.DistanceTo(drop.Outer) < Tolerance)
                 .SelectMany(RunMeasurer.Neighbours)
-                .Select(c => new Side(null, drop.Outer, c.Owner.Id, c.Id))
+                .Select(c => new Side(null, drop.Outer, c.Owner.Id, c.Id, drop.SystemId))
                 .FirstOrDefault();
-            doc.Delete(drop.Line!.Id);
+            lost += Delete(doc, drop.Line!.Id);
             doc.Regenerate();
             return Extend(doc, keep, drop.Outer, beyond);
         }
@@ -364,6 +389,58 @@ public static partial class InlineInserter
 
         static double LengthOf(MEPCurve line) => ((LocationCurve)line.Location).Curve.Length;
     }
+
+    /// <summary>The insulation and lining on a line, by type and thickness.</summary>
+    private static List<(long Type, long Thickness)> Covering(Document doc, MEPCurve line)
+    {
+        var ids = InsulationLiningBase.GetInsulationIds(doc, line.Id).AsEnumerable();
+        if (line is Duct) ids = ids.Concat(InsulationLiningBase.GetLiningIds(doc, line.Id)); // refuses pipe
+        return ids.Select(doc.GetElement).OfType<InsulationLiningBase>()
+            .Select(c => (c.GetTypeId().Value, (long)Math.Round(c.Thickness / Tolerance)))
+            .Order().ToList();
+    }
+
+    /// <summary>
+    /// Deletes a line or a component, and returns how many tags and dimensions went with it. Refuses
+    /// when that would take another component along, such as a sensor placed on a duct.
+    /// </summary>
+    private static int Delete(Document doc, ElementId id)
+    {
+        // Only deleting tells what goes along, and only elements that are still there tell what they are.
+        ICollection<ElementId> gone;
+        using (var trial = new SubTransaction(doc))
+        {
+            trial.Start();
+            gone = doc.Delete(id);
+            trial.RollBack();
+        }
+
+        var others = gone.Where(g => g != id).Select(doc.GetElement).Where(e => e is not null).ToList();
+        if (others.OfType<FamilyInstance>().FirstOrDefault(i => i.OwnerViewId == ElementId.InvalidElementId && !IsPart(i)) is { } hosted)
+            throw new InsertRefusedException($"{hosted.Symbol.FamilyName} is placed on it and would be deleted too ({Describe(doc, hosted.Id)}).");
+
+        var notes = others.Count(e => e is Dimension or IndependentTag
+            || (e.OwnerViewId != ElementId.InvalidElementId && e.Category?.CategoryType == CategoryType.Annotation));
+        doc.Delete(id);
+        return notes;
+
+        bool IsPart(FamilyInstance instance)
+        {
+            for (var parent = instance.SuperComponent; parent is not null; parent = (parent as FamilyInstance)?.SuperComponent)
+            {
+                if (parent.Id == id) return true;
+            }
+
+            return false;
+        }
+    }
+
+    private static string LostNote(int lost) => lost switch
+    {
+        0 => "",
+        1 => " A tag or dimension went with it.",
+        _ => $" {lost} tags or dimensions went with it.",
+    };
 
     /// <summary>Lengthens a line to a point and joins it to what is there, if anything.</summary>
     private static MEPCurve Extend(Document doc, Side side, XYZ to, Side? beyond)
@@ -409,12 +486,5 @@ public static partial class InlineInserter
         if (instance.get_Parameter(BuiltInParameter.FAMILY_LEVEL_PARAM) is not { IsReadOnly: false } parameter) return;
         parameter.Set(level.Id);
         doc.Regenerate();
-    }
-
-    private static void CheckNetwork(Document doc, NetworkSnapshot before, IReadOnlyList<ElementId> lines)
-    {
-        CheckNeighbours(doc, before, lines);
-        if (!before.SystemsKept(doc))
-            throw new InsertRefusedException("Revit would have split the system in two.");
     }
 }

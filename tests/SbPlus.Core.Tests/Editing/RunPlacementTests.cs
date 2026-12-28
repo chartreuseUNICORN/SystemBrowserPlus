@@ -124,4 +124,50 @@ public class RunPlacementTests
 
         Assert.Equal(12.0, end, 9);
     }
+
+    private const double Inch = 1.0 / 12;
+
+    private static Placement Refit(double before, double after, double wanted, double length, bool touchesBefore = false) =>
+        RunPlacement.Refit(new(before, touchesBefore), new(after, false), currentLength: 1, wanted, length, endClearance: Inch);
+
+    [Theory]
+    [InlineData(0.5, 5.0)] // half an inch of line on one side
+    [InlineData(0.5, 0.5)] // and on both
+    [InlineData(-0.2, 5.0)] // a branch that reaches in
+    public void Refit_SameLength_StaysWhereItIs_HoweverLittleLineIsLeft(double inchesBefore, double inchesAfter)
+    {
+        var placement = Refit(0.5 + inchesBefore * Inch, 0.5 + inchesAfter * Inch, wanted: 0, length: 1);
+        Assert.Equal(PlacementOutcome.Placed, placement.Outcome);
+        Assert.Equal(0, placement.OffsetInPiece, 9);
+        Assert.Equal(0, placement.Shift, 9);
+    }
+
+    [Fact]
+    public void Refit_LongerComponent_ShiftsToTheRoomThereIs_OrIsRefused()
+    {
+        var shifted = Refit(0.5 + 0.5 * Inch, 2, wanted: 0, length: 1.5);
+        Assert.Equal(PlacementOutcome.Placed, shifted.Outcome);
+        Assert.Equal(0.25, shifted.Shift, 9);
+
+        var refused = Refit(0.5 + 0.5 * Inch, 0.5 + 0.5 * Inch, wanted: 0, length: 1.01);
+        Assert.Equal(PlacementOutcome.TooShort, refused.Outcome);
+        Assert.True(refused.RequiredLength > refused.AvailableLength);
+    }
+
+    [Fact]
+    public void Refit_Slide_GoesWhereAsked_AndKeepsClearOfTheEnds()
+    {
+        Assert.Equal(1.5, Refit(3, 3, wanted: 1.5, length: 1).OffsetInPiece, 9);
+
+        var atEnd = Refit(3, 3, wanted: 3, length: 1);
+        Assert.Equal(3 - Inch - 0.5, atEnd.OffsetInPiece, 9);
+        Assert.Equal(atEnd.OffsetInPiece - 3, atEnd.Shift, 9);
+    }
+
+    [Fact]
+    public void Refit_AgainstAFitting_StaysAgainstIt()
+    {
+        var placement = Refit(0.5, 4, wanted: 0, length: 0.8, touchesBefore: true);
+        Assert.Equal(-0.1, placement.OffsetInPiece, 9);
+    }
 }

@@ -91,18 +91,25 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return catalogue;
         });
 
-    private readonly AsyncRequestExternalEvent<List<long>, SystemGraph?> _extractSystemsEvent =
+    /// <summary>A graph with the model it was read from, because element ids repeat across open models.</summary>
+    private sealed record Extracted(SystemGraph Graph, Document Document)
+    {
+        public static Extracted? From(Document? doc, Func<Document, SystemGraph?> extract) =>
+            doc is not null && extract(doc) is { } graph ? new Extracted(graph, doc) : null;
+    }
+
+    private readonly AsyncRequestExternalEvent<List<long>, Extracted?> _extractSystemsEvent =
         new((app, systemIds) =>
         {
             var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? null : RevitSystemService.ExtractSystems(doc, systemIds);
+            return Extracted.From(doc, d => RevitSystemService.ExtractSystems(d, systemIds));
         });
 
-    private readonly AsyncRequestExternalEvent<List<long>, SystemGraph?> _extractPanelsEvent =
+    private readonly AsyncRequestExternalEvent<List<long>, Extracted?> _extractPanelsEvent =
         new((app, panelIds) =>
         {
             var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? null : RevitSystemService.ExtractElectricalPanels(doc, panelIds);
+            return Extracted.From(doc, d => RevitSystemService.ExtractElectricalPanels(d, panelIds));
         });
 
     private readonly AsyncRequestExternalEvent<List<long>, bool> _setSelectionEvent =
@@ -256,8 +263,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return doc is null ? null : RevitSystemService.ExtractCriticalPath(doc, systemIds);
         });
 
-    private readonly AsyncRequestExternalEvent<List<InsertableType>> _listInsertableEvent =
-        new(app => app.ActiveUIDocument is { } uidoc ? InlineInserter.ListTypes(uidoc.Document) : []);
+    private readonly AsyncRequestExternalEvent<Document, List<InsertableType>> _listInsertableEvent =
+        new((_, doc) => doc.IsValidObject ? InlineInserter.ListTypes(doc) : []);
 
     private readonly AsyncRequestExternalEvent<InsertRequest, InsertResult> _insertEvent =
         new((app, request) => app.ActiveUIDocument is { } uidoc
@@ -271,6 +278,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     private List<InsertableType> _insertableTypes = [];
     private bool _insertInFlight;
+
+    /// <summary>The model <see cref="_sourceGraph"/> was read from. Edits go there or nowhere.</summary>
+    private Document? _sourceDocument;
 
     /// <summary>An insert's outcome, put back after the redraw it causes has written its own status.</summary>
     private string? _statusAfterRefresh;
@@ -1132,7 +1142,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return;
         }
 
-        if (_sourceGraph?.Discipline is not (Discipline.Piping or Discipline.Duct))
+        if (_sourceGraph?.Discipline is not (Discipline.Piping or Discipline.Duct) || _sourceDocument is not { } document)
         {
             OnPropertyChanged(nameof(IsInsertOpen)); // un-press the toggle
             StatusMessage = "Show a piping or duct system first. Components go into pipe and duct.";
@@ -1141,7 +1151,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         try
         {
-            _insertableTypes = await _listInsertableEvent.RaiseAsync();
+            _insertableTypes = await _listInsertableEvent.RaiseAsync(document);
+            if (_sourceDocument is null || !document.Equals(_sourceDocument)) return; // another model was drawn meanwhile
             FilterInsertableTypes();
             IsInsertOpen = true;
             StatusMessage = ListedInsertableTypes.Count > 0 || InsertFilter.Length > 0
@@ -1192,9 +1203,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     public Task InsertAsync(InsertableType type, DropCandidate drop)
     {
-        if (_sourceGraph is not { } graph || StopsOf(drop.Run) is not { } stops) return Task.CompletedTask;
+        if (_sourceGraph is not { } graph || _sourceDocument is not { } document || StopsOf(drop.Run) is not { } stops) return Task.CompletedTask;
         return ChangeModelAsync($"Inserting {type.Display}…",
-            () => _insertEvent.RaiseAsync(new InsertRequest(stops, drop.At, type.TypeId, graph.Discipline)));
+            () => _insertEvent.RaiseAsync(new InsertRequest(document, stops, drop.At, type.TypeId, graph.Discipline)));
     }
 
     /// <summary>Whether a drawn component can be moved, swapped or removed; see <see cref="DropResolver.IsInline"/>.</summary>
@@ -1219,10 +1230,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     private Task EditComponentAsync(string nodeId, string doing, ComponentEdit edit)
     {
-        if (_sourceGraph is not { } graph || graph.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { } node)
+        if (_sourceGraph is not { } graph || _sourceDocument is not { } document
+            || graph.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { } node)
             return Task.CompletedTask;
         return ChangeModelAsync($"{doing} {ComponentName(nodeId)}…",
-            () => _editEvent.RaiseAsync(new EditRequest(node.ElementId, edit, graph.Discipline)));
+            () => _editEvent.RaiseAsync(new EditRequest(document, node.ElementId, edit, graph.Discipline)));
     }
 
     /// <summary>Runs one edit at a time and reports what came of it. The redraw follows from Revit's own
@@ -1613,9 +1625,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         try
         {
-            var graph = isElectrical
+            var extracted = isElectrical
                 ? await _extractPanelsEvent.RaiseAsync(ids)
                 : await _extractSystemsEvent.RaiseAsync(ids);
+            var graph = extracted?.Graph;
 
             DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
             if (graph is not null && ShowCriticalPath && !isElectrical)
@@ -1626,10 +1639,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 && !DeriveDisplayGraph(graph).IsRiser && !DeriveDisplayGraph(_sourceGraph).IsRiser
                 && SystemGraphComparer.DrawsTheSame(_sourceGraph, graph))
             {
+                AdoptDocument(extracted!.Document);
                 AdoptWithoutRedraw(graph);
                 return;
             }
 
+            AdoptDocument(extracted?.Document);
             KeepViewOnUpdate = _displayedIds.SetEquals(ids);
             try
             {
@@ -1657,6 +1672,13 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             IsLoading = false;
             await DrainLatchedRequestsAsync();
         }
+    }
+
+    /// <summary>Remembers which model is drawn. The Edit list belongs to one model, so it closes with it.</summary>
+    private void AdoptDocument(Document? document)
+    {
+        if (document is null || _sourceDocument is null || !document.Equals(_sourceDocument)) IsInsertOpen = false;
+        _sourceDocument = document;
     }
 
     /// <summary>Keeps the drawing but takes the new graph's data, such as moved tap positions.</summary>
@@ -1854,6 +1876,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         DebugLog.Write("VM", "OnDocumentClosing: clearing all state");
         IsSettingsOpen = false;
         CategorySettings.Clear();
+        AdoptDocument(null);
         _modelChangeTimer?.Stop();
         _modelChangePending = false;
         _systemListStale = false;

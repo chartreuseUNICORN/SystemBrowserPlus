@@ -80,7 +80,16 @@ internal sealed class RunMeasurer(Domain domain)
         return pieces;
     }
 
-    public static IEnumerable<Connector> Connectors(Element element, Domain domain)
+    public static IEnumerable<Connector> Connectors(Element element, Domain domain) =>
+        Connectors(element).Where(c => c.Domain == domain);
+
+    /// <summary>What an element is joined to outside <paramref name="domain"/>, such as the hot water
+    /// pipes of a heating coil in a duct. Circuits are not included, because nothing is drawn between them.</summary>
+    public static IEnumerable<Element> JoinedOutside(Element element, Domain domain) =>
+        Connectors(element).Where(c => c.Domain != domain).SelectMany(Neighbours)
+            .Select(c => c.Owner).Where(e => e is not MEPSystem);
+
+    private static IEnumerable<Connector> Connectors(Element element)
     {
         var connectors = element switch
         {
@@ -89,7 +98,7 @@ internal sealed class RunMeasurer(Domain domain)
             _ => null,
         };
         return ConnectorIterator.Iterate(connectors)
-            .Where(c => c.Domain == domain && c.ConnectorType != ConnectorType.Logical);
+            .Where(c => c.ConnectorType != ConnectorType.Logical);
     }
 
     public static IEnumerable<Connector> Ends(Element element, Domain domain) =>

@@ -47,10 +47,18 @@ public sealed record Placement
     public double AvailableLength { get; init; }
 }
 
+/// <summary>The room on one side of a component that is already in a line.</summary>
+/// <param name="Reach">From the component's centre to the end of the straight, or to the nearest branch.</param>
+/// <param name="Touches">A fitting is joined straight to the component, so it stays against it.</param>
+public sealed record SideRoom(double Reach, bool Touches);
+
 /// <summary>Turns a point on a schematic run into a place on a real pipe.</summary>
 public static class RunPlacement
 {
     private const double Tolerance = 1e-9;
+
+    /// <summary>How far measured lengths may be off, in the unit of the run.</summary>
+    private const double FitTolerance = 1e-6;
 
     /// <summary>Distance along the run for a fraction of its real length, clamped to [0, 1].</summary>
     public static double DistanceAtFraction(IReadOnlyList<RunPiece> pieces, double fraction) =>
@@ -91,6 +99,38 @@ public static class RunPlacement
         }
 
         return -1;
+    }
+
+    /// <summary>
+    /// Finds the new centre for a component that slides, or is swapped for one of another length,
+    /// between the same two neighbours. It keeps <paramref name="endClearance"/> on both sides, or
+    /// less where there is less already, so what stands close to an end may stay there.
+    /// <see cref="Placement.OffsetInPiece"/> and <paramref name="wanted"/> are measured from the
+    /// centre it has now, positive toward <paramref name="after"/>.
+    /// </summary>
+    public static Placement Refit(
+        SideRoom before, SideRoom after, double currentLength, double wanted, double length, double endClearance)
+    {
+        var half = currentLength / 2;
+        // It stands there now, so a branch that seems to reach into it leaves at least its own half.
+        var (reachBefore, reachAfter) = (Math.Max(before.Reach, half), Math.Max(after.Reach, half));
+        var (clearBefore, clearAfter) = (Clearance(before, reachBefore), Clearance(after, reachAfter));
+
+        var first = -reachBefore + clearBefore + length / 2;
+        var last = reachAfter - clearAfter - length / 2;
+        var center = before.Touches ? first : after.Touches ? last : Math.Clamp(wanted, first, Math.Max(first, last));
+        var fits = last - first > -FitTolerance;
+        return new Placement
+        {
+            Outcome = fits ? PlacementOutcome.Placed : PlacementOutcome.TooShort,
+            PieceIndex = fits ? 0 : -1,
+            OffsetInPiece = center,
+            Shift = center - wanted,
+            RequiredLength = length + clearBefore + clearAfter,
+            AvailableLength = reachBefore + reachAfter,
+        };
+
+        double Clearance(SideRoom side, double reach) => side.Touches ? 0 : Math.Min(endClearance, reach - half);
     }
 
     /// <summary>

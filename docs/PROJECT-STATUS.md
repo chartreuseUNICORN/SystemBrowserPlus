@@ -311,11 +311,16 @@ and on a rectangular duct, level and vertical. TechDemo has no duct accessories 
 The user confirmed insertion on a pipe and a duct in Revit on 2026-12-28.
 Move, swap and remove (`InlineInserter.Edit.cs`) keep the element with its parameters and tags. A component slides between
 the lines beside it when no branch is in between; otherwise the gap is closed (one half is deleted, the other extended) and
-the component is put into the new line. Refused, with the reason: no room; a neighbour or the system would change; the two
-sides differ in type, size or insulation; branches tapped into both sides (remove, or move past them); a swap across
-categories. **Not run in Revit.** Task, on a copy of the model: slide a valve along its pipe, move one to another line and
+the component is put into the new line. Refused, with the reason: another model is active than the one drawn; no room; a
+neighbour or a system would change, split or merge; a component also joined to something of another discipline (a coil's
+hot water pipes), or on a circuit when it is removed; the two sides differ in type, size, insulation or lining; branches
+tapped into both sides (remove, or move past them); something placed on the deleted half; a swap across categories. Tags
+and dimensions lost with a deleted half are counted in the status line. **Not run in Revit.** Task, on a copy of the model: slide a valve along its pipe, move one to another line and
 another level, swap a valve for one of another length, remove one; the same with a damper; one undo each; then a component
 against a fitting, on a tapped line, and with a tag, which should stay on it.
+Also: a model and its copy both open, where an edit must be refused after switching to the other; remove a duct coil with
+its pipes connected (refused); remove a pump on a circuit (refused) and slide it (stays on the circuit); swap a valve with
+under 1 in. of pipe beside it (stays put); move a valve between risers that flow opposite ways; a tag on the shorter half.
 Done when: each case behaves as the design says.
 
 ### 24. Building levels live check (human, ~10 min)
