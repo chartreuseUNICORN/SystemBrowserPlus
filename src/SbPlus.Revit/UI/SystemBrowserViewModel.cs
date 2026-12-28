@@ -1194,7 +1194,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         try
         {
             _insertableTypes = await _listInsertableEvent.RaiseAsync(document);
-            if (_sourceDocument is null || !document.Equals(_sourceDocument)) return; // another model was drawn meanwhile
+            if (!IsDrawn(document)) return; // it was closed, or another model was drawn meanwhile
             FilterInsertableTypes();
             IsInsertOpen = true;
             StatusMessage = ListedInsertableTypes.Count > 0 || InsertFilter.Length > 0
@@ -1676,6 +1676,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             var extracted = isElectrical
                 ? await _extractPanelsEvent.RaiseAsync(ids)
                 : await _extractSystemsEvent.RaiseAsync(ids);
+            if (extracted is { Document.IsValidObject: false })
+            {
+                ClearGraph("Document closed"); // while its systems were on the way
+                return;
+            }
+
             var graph = extracted?.Graph;
 
             DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
@@ -1725,9 +1731,13 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// <summary>Remembers which model is drawn. The Edit list belongs to one model, so it closes with it.</summary>
     private void AdoptDocument(Document? document)
     {
-        if (document is null || _sourceDocument is null || !document.Equals(_sourceDocument)) IsInsertOpen = false;
+        if (!IsDrawn(document)) IsInsertOpen = false;
         _sourceDocument = document;
     }
+
+    /// <summary>Whether the drawing shows this model. Comparing with a closed document fails in Revit.</summary>
+    private bool IsDrawn(Document? document) =>
+        document is { IsValidObject: true } && _sourceDocument is { IsValidObject: true } drawn && document.Equals(drawn);
 
     /// <summary>Keeps the drawing but takes the new graph's data, such as moved tap positions.</summary>
     private void AdoptWithoutRedraw(SystemGraph graph)
