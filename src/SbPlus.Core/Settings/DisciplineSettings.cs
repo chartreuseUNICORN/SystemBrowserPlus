@@ -3,7 +3,7 @@ namespace SbPlus.Core.Settings;
 public sealed record DisciplineSettings
 {
     public LayoutDirection Layout { get; init; } = LayoutDirection.SugiyamaLeftToRight;
-    public Dictionary<string, CategorySymbolConfig> CategoryOverrides { get; init; } = new();
+    public Dictionary<string, CategorySymbolConfig> CategoryOverrides { get; init => field = value ?? new(); } = new();
 
     /// <summary>
     /// When true and the graph is hydronic, the layout adapter picks the riser drawing or
@@ -54,7 +54,7 @@ public sealed record DisciplineSettings
     public double RunInLength { get; init; } = 14;
 
     /// <summary>Per-component symbol, snap and run-in rules; earlier rules win.</summary>
-    public List<ComponentRule> ComponentRules { get; init; } = [];
+    public List<ComponentRule> ComponentRules { get; init => field = value ?? []; } = [];
 
     /// <summary>
     /// Fittings that stay visible where fittings are folded into lines, even without a symbol from the user:
@@ -63,5 +63,5 @@ public sealed record DisciplineSettings
     /// </summary>
     public List<string>? ShownFittings { get; init; }
 
-    public OneLineSettings OneLine { get; init; } = new();
+    public OneLineSettings OneLine { get; init => field = value ?? new(); } = new();
 }
