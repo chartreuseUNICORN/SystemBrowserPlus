@@ -201,12 +201,20 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     private void RemoveViewer()
     {
         // The viewer holds the mouse while it is panned.
-        if (_viewer?.GraphCanvas.IsMouseCaptureWithin == true) Mouse.Capture(null);
+        var holder = _viewer?.GraphCanvas.IsMouseCaptureWithin == true ? Mouse.Captured : null;
         GraphPanel.Children.Clear();
         _viewer = null;
         _riserOverlay = null;
         _flowArrows = null;
         _selectionOverlay = null;
+        if (holder is null) return;
+
+        // Only now: letting go makes WPF send a mouse move, and a canvas still in the pane would take the mouse again.
+        Mouse.Capture(null);
+        if (Mouse.Captured != holder) return;
+        // WPF keeps the holder when another window took the mouse from it. Taking the mouse back replaces it.
+        Mouse.Capture(GraphPanel);
+        Mouse.Capture(null);
     }
 
     /// <summary>
