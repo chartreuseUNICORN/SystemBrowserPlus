@@ -16,6 +16,12 @@ internal sealed class NetworkSnapshot
     private readonly Dictionary<ElementId, Dictionary<int, Port>> _ports = [];
     private readonly Domain _domain;
 
+    /// <summary>What is mounted on the edited lines, such as a sensor on a duct or a hanger.</summary>
+    private readonly Dictionary<ElementId, Mounted> _mounted;
+
+    /// <param name="IsOnLine">Whether it stood between the ends of its line, and not past them.</param>
+    private sealed record Mounted(XYZ Origin, bool IsOnLine);
+
     /// <summary>Connections next to the edit that were in another system than what they are joined to.</summary>
     private readonly HashSet<(ElementId Owner, int Port)> _apart = [];
     private readonly List<XYZ> _outerEnds;
@@ -30,6 +36,8 @@ internal sealed class NetworkSnapshot
             .Where(c => !RunMeasurer.Neighbours(c).Any(n => seen.Contains(n.Owner.Id)))
             .Select(c => c.Origin).ToList();
 
+        _mounted = edited.OfType<MEPCurve>().SelectMany(MountedOn).DistinctBy(e => e.Id)
+            .ToDictionary(e => e.Id, e => new Mounted(OriginOf(e), IsOnLine(e)));
         _apart.UnionWith(edited.SelectMany(OtherSystems));
 
         var stack = new Stack<Element>(edited);
@@ -56,8 +64,48 @@ internal sealed class NetworkSnapshot
         }
 
         var parts = lines.ToList();
+        foreach (var (id, before) in _mounted)
+        {
+            if (doc.GetElement(id) is not { } element
+                || HostOf(element) is not { } host || !parts.Contains(host)
+                || OriginOf(element).DistanceTo(before.Origin) > Tolerance
+                || (before.IsOnLine && !IsOnLine(element)))
+                return id;
+        }
+
         var ends = parts.SelectMany(id => RunMeasurer.Ends(doc.GetElement(id), _domain)).Select(c => c.Origin).ToList();
         return _outerEnds.All(end => ends.Any(e => e.DistanceTo(end) < Tolerance)) ? null : parts[0];
+    }
+
+    private static IEnumerable<Element> MountedOn(MEPCurve line)
+    {
+        var all = new FilteredElementCollector(line.Document)
+            .WherePasses(new ElementMulticlassFilter([typeof(FamilyInstance), typeof(FabricationPart)]));
+        if (line.get_BoundingBox(null) is { } box)
+        {
+            // Looking only near the line keeps this quick in a large model.
+            var margin = new XYZ(1, 1, 1);
+            all = all.WherePasses(new BoundingBoxIntersectsFilter(new Outline(box.Min - margin, box.Max + margin)));
+        }
+
+        return all.Where(e => Equals(HostOf(e), line.Id));
+    }
+
+    private static ElementId? HostOf(Element element) => element switch
+    {
+        FamilyInstance instance => instance.Host?.Id,
+        FabricationPart part => part.GetHostedInfo()?.HostId,
+        _ => null,
+    };
+
+    private static XYZ OriginOf(Element element) =>
+        element is FabricationPart part ? part.Origin : ((FamilyInstance)element).GetTransform().Origin;
+
+    private static bool IsOnLine(Element element)
+    {
+        if (element.Document.GetElement(HostOf(element))?.Location is not LocationCurve { Curve: Line line }) return true;
+        var at = (OriginOf(element) - line.GetEndPoint(0)).DotProduct(line.Direction);
+        return at >= -Tolerance && at <= line.Length + Tolerance;
     }
 
     /// <summary>Whether everything that shared a system still does, and separate systems are still

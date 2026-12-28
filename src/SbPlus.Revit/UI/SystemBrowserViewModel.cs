@@ -297,6 +297,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// <summary>The model <see cref="_sourceGraph"/> was read from. Edits go there or nowhere.</summary>
     private Document? _sourceDocument;
 
+    /// <summary>How often the shown model was closed, to notice that during a read.</summary>
+    private int _closings;
+
     /// <summary>An insert's outcome, put back after the redraw it causes has written its own status.</summary>
     private string? _statusAfterRefresh;
     private bool _runPreviewInFlight;
@@ -1194,7 +1197,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         try
         {
             _insertableTypes = await _listInsertableEvent.RaiseAsync(document);
-            if (_sourceDocument is null || !document.Equals(_sourceDocument)) return; // another model was drawn meanwhile
+            if (!IsDrawn(document)) return; // another model was drawn meanwhile
             FilterInsertableTypes();
             IsInsertOpen = true;
             StatusMessage = ListedInsertableTypes.Count > 0 || InsertFilter.Length > 0
@@ -1681,6 +1684,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var label = $"{ids.Count} systems";
         var note = _showNote;
         _showNote = "";
+        var closings = _closings;
 
         _revitRequestInFlight = true;
         if (!quiet)
@@ -1700,6 +1704,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             if (graph is not null && ShowCriticalPath && !isElectrical)
                 graph = graph with { CriticalPath = await _criticalPathEvent.RaiseAsync(graph.SystemIds) };
 
+            // The model can be closed during any of the reads above, and what they returned is then of no use.
+            if (closings != _closings || extracted is { Document.IsValidObject: false })
+            {
+                AdoptDocument(null);
+                ClearGraph("Document closed");
+                return;
+            }
+
             // A drawing by floor also shows levels, lengths and sizes, which the comparer leaves out.
             if (quiet && graph is not null && _sourceGraph is not null
                 && !DeriveDisplayGraph(graph).IsByFloor && !DeriveDisplayGraph(_sourceGraph).IsByFloor
@@ -1710,9 +1722,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 return;
             }
 
-            // The model can be closed while its critical path is read.
-            if (extracted is { Document.IsValidObject: false }) graph = null;
-            AdoptDocument(graph is null ? null : extracted!.Document);
+            AdoptDocument(extracted?.Document);
             KeepViewOnUpdate = _displayedIds.SetEquals(ids);
             try
             {
@@ -1745,7 +1755,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// <summary>Remembers which model is drawn. The Edit list belongs to one model, so it closes with it.</summary>
     private void AdoptDocument(Document? document)
     {
-        if (document is null || _sourceDocument is null || !document.Equals(_sourceDocument)) IsInsertOpen = false;
+        if (!IsDrawn(document)) IsInsertOpen = false;
         _sourceDocument = document;
     }
 
@@ -1956,6 +1966,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         DebugLog.Write("VM", "OnDocumentClosing: clearing all state");
         IsSettingsOpen = false;
         CategorySettings.Clear();
+        _closings++;
         AdoptDocument(null);
         _modelChangeTimer?.Stop();
         _modelChangePending = false;

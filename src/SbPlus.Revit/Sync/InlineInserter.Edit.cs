@@ -363,6 +363,8 @@ public static partial class InlineInserter
             var noun = Noun(a);
             if (a.GetTypeId() != b.GetTypeId() || !SameSize(FirstEnd(a), FirstEnd(b)))
                 throw new InsertRefusedException($"the {noun} changes type or size at {name}, so the two sides can't become one.");
+            if (Difference(a, b) is { } difference)
+                throw new InsertRefusedException($"the {noun} has a different {difference} on the two sides of {name}, so they can't become one.");
             if (!Covering(doc, a).SequenceEqual(Covering(doc, b)))
                 throw new InsertRefusedException($"the {noun} has different insulation or lining on the two sides of {name}, so they can't become one.");
 
@@ -388,6 +390,17 @@ public static partial class InlineInserter
         throw new InsertRefusedException($"{name} sits directly between two fittings, so there is no pipe or duct to close the gap with.");
 
         static double LengthOf(MEPCurve line) => ((LocationCurve)line.Location).Curve.Length;
+    }
+
+    /// <summary>What one of two lines would silently take from the other if they became one, or null.</summary>
+    private static string? Difference(MEPCurve a, MEPCurve b)
+    {
+        if (!Equals(Segment(a), Segment(b))) return "pipe segment";
+        if (!Equals(a.CreatedPhaseId, b.CreatedPhaseId) || !Equals(a.DemolishedPhaseId, b.DemolishedPhaseId)) return "phase";
+        if (!Equals(a.WorksetId, b.WorksetId)) return "workset";
+        return Equals(a.DesignOption?.Id, b.DesignOption?.Id) ? null : "design option";
+
+        static ElementId? Segment(MEPCurve line) => line.get_Parameter(BuiltInParameter.RBS_PIPE_SEGMENT_PARAM)?.AsElementId();
     }
 
     /// <summary>The insulation and lining on a line, by type and thickness.</summary>

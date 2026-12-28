@@ -314,7 +314,8 @@ Move, swap and remove (`InlineInserter.Edit.cs`) keep the element with its param
 the lines beside it when no branch is in between; otherwise the gap is closed (one half is deleted, the other extended) and
 the component is put into the new line. Refused, with the reason: another model is active than the one drawn; no room; a
 neighbour or a system would change, split or merge; a component also joined to something of another discipline (a coil's
-hot water pipes), or on a circuit when it is removed; the two sides differ in type, size, insulation or lining; branches
+hot water pipes), or on a circuit when it is removed; the two sides differ in type, size, insulation, lining, pipe segment, phase, workset or design option; something mounted on a
+line that would move or be left past its end; branches
 tapped into both sides (remove, or move past them); something placed on the deleted half; a swap across categories. Tags,
 dimensions and anything else lost with a deleted half are listed in the status line. Fittings that stay visible
 (`ShownFittings`) can be edited like valves; one whose ends are not in line, such as a trap, is refused. **Not run in Revit.** Task, on a copy of the model: slide a valve along its pipe, move one to another line and
