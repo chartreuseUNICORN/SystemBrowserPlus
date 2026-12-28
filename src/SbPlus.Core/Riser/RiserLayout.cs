@@ -65,6 +65,10 @@ internal sealed class RiserLayout
         .SelectMany(c => c.Nets).Where(n => !n.IsReturn).SelectMany(n => n.Conductors)
         .SelectMany(c => new[] { c.A, c.B }).Where(_skeleton.IsPump).Distinct();
 
+    /// <summary>Pumps on the line of one plant unit. The plant leaves room for a label under each.</summary>
+    public IEnumerable<string> SourcePumps => _skeleton.Circuits.Where(c => c.Link is null).SelectMany(c => c.Sources)
+        .SelectMany(_skeleton.At).SelectMany(c => c.Inner).Where(_skeleton.IsPump).Distinct();
+
     /// <summary>
     /// Where a line meets a component. <see cref="Line"/> is the height at which it runs towards
     /// the component; <see cref="At"/> differs from that when the last stretch is a vertical drop.
@@ -88,7 +92,7 @@ internal sealed class RiserLayout
         AssignRows();
         _plantPitch = _skeleton.Conductors.SelectMany(c => new[] { c.A, c.B }).Distinct()
             .Where(id => _skeleton.IsPump(id) || _skeleton.Circuits.Any(c => c.Link is null && c.Sources.Contains(id)))
-            .Select(id => _extent(id)).Select(e => e.Height + e.LabelHeight + 18).Append(MinPlantPitch).Max();
+            .Concat(SourcePumps).Select(id => _extent(id)).Select(e => e.Height + e.LabelHeight + 18).Append(MinPlantPitch).Max();
 
         double x = 0;
         foreach (var band in _skeleton.Circuits.GroupBy(c => c.Band).OrderBy(g => g.Key))
@@ -254,10 +258,10 @@ internal sealed class RiserLayout
         }
         else
         {
-            x = left + (returns.Count > 0 ? 2 * Step : 0);
+            x = left + (returns.Count > 0 && !circuit.IsOnRight(true) ? 2 * Step : 0);
             var bottom = PlaceSources(circuit, ref x);
             pumpBottom = bottom;
-            returnY = bottom + PipeGap;
+            returnY = circuit.IsOnRight(true) ? startY : bottom + PipeGap;
         }
 
         var trunk = x + PipeGap;
@@ -266,9 +270,10 @@ internal sealed class RiserLayout
             plan.PlaceColumns(ref trunk, startY, ref pumpBottom);
         }
 
-        if (circuit.Link is null) returnY = Math.Max(returnY, pumpBottom + PipeGap);
+        var aroundPlant = circuit.Link is null && !circuit.IsOnRight(true);
+        if (aroundPlant) returnY = Math.Max(returnY, pumpBottom + PipeGap);
 
-        var returnTrunk = circuit.Link is null ? left + 2 * Step : trunk;
+        var returnTrunk = aroundPlant ? left + 2 * Step : trunk;
         foreach (var plan in laidReturn)
         {
             double unused = 0;
@@ -294,6 +299,10 @@ internal sealed class RiserLayout
 
     internal double InnerWidth(Conductor conductor) => conductor.Inner.Sum(id => _extent(id).Width + 14);
 
+    /// <summary>The same with room for labels, which on the line of a plant unit are under the pumps.</summary>
+    private double LabelledWidth(Conductor conductor) =>
+        conductor.Inner.Sum(id => (_skeleton.IsPump(id) ? _extent(id).FullWidth : _extent(id).Width) + 14);
+
     private static double Spread(int index, int count, double height) =>
         count == 2 ? (index - 0.5) * Math.Min(PipeGap, height / 2) : height * ((index + 1.0) / (count + 1) - 0.5);
 
@@ -311,8 +320,8 @@ internal sealed class RiserLayout
             var at = new Pt(x + width / 2, y + extent.Height / 2);
             Positions[id] = at;
             var own = _skeleton.At(id).ToList();
-            var offsets = PortHeights(id, own.Select(c => (c, c.IsReturn ? Side.Left : Side.Right)).ToList());
-            if (offsets is not null) _supplyOffset[id] = own.Zip(offsets, (c, o) => (c, o)).FirstOrDefault(p => !p.c.IsReturn).o;
+            var offsets = PortHeights(id, own.Select(c => (c, circuit.IsOnRight(c.IsReturn) ? Side.Right : Side.Left)).ToList());
+            if (offsets is not null) _supplyOffset[id] = own.Zip(offsets, (c, o) => (c, o)).FirstOrDefault(p => circuit.IsOnRight(p.c.IsReturn)).o;
             foreach (var side in own.GroupBy(c => c.IsReturn))
             {
                 var lines = side.ToList();
@@ -320,7 +329,7 @@ internal sealed class RiserLayout
                 {
                     var py = offsets is not null ? at.Y + offsets[own.IndexOf(lines[i])]
                         : lines.Count == 1 ? at.Y : at.Y + Spread(i, lines.Count, extent.Height);
-                    _ports[(lines[i], id)] = new Port(new Pt(at.X + (side.Key ? -1 : 1) * extent.Width / 2, py), py);
+                    _ports[(lines[i], id)] = new Port(new Pt(at.X + (circuit.IsOnRight(side.Key) ? 1 : -1) * extent.Width / 2, py), py);
                 }
             }
 
@@ -342,7 +351,7 @@ internal sealed class RiserLayout
     private List<string> OrderPlant(Circuit circuit)
     {
         var sources = circuit.Sources.ToHashSet(StringComparer.Ordinal);
-        var net = circuit.Nets.FirstOrDefault(n => !n.IsReturn && n.Conductors.Any(c => sources.Contains(c.A) || sources.Contains(c.B)));
+        var net = circuit.Nets.FirstOrDefault(n => circuit.IsOnRight(n.IsReturn) && n.Conductors.Any(c => sources.Contains(c.A) || sources.Contains(c.B)));
         return net is null ? circuit.Sources : OrderAlongHeader(net, circuit.Sources, id => !sources.Contains(id));
     }
 
@@ -594,6 +603,7 @@ internal sealed class RiserLayout
         foreach (var (conductor, route) in Routes)
             foreach (var (tee, bend) in _teeBends[conductor]) Positions[conductor.Inner[tee]] = route[bend];
 
+        var columns = new List<(bool IsLevel, string Id)>();
         foreach (var conductor in Routes.Keys.ToList())
         {
             foreach (var part in Parts(conductor, Routes[conductor]).ToList())
@@ -618,15 +628,24 @@ internal sealed class RiserLayout
 
                 var gap = (place.Length - sizes.Sum()) / (sizes.Count + 1);
                 var along = place.Low + gap;
+                if (sizes.Count == 1) along = InColumn(along + sizes[0] / 2, place, sizes[0], columns) - sizes[0] / 2;
                 for (var i = 0; i < sizes.Count; i++)
                 {
                     var next = place.Forward ? i : sizes.Count - 1 - i;
                     Positions[part.Ids[next]] = place.At(along + sizes[next] / 2);
                     along += sizes[next] + gap;
                 }
+
+                if (sizes.Count == 1) columns.Add((place.IsLevel, part.Ids[0]));
             }
         }
     }
+
+    /// <summary>In line with a symbol on a neighbouring line when it is nearly so and there is room, like the pumps of two boilers.</summary>
+    private double InColumn(double along, Stretch place, double size, List<(bool IsLevel, string Id)> columns) => columns
+        .Where(c => c.IsLevel == place.IsLevel).Select(c => place.IsLevel ? Positions[c.Id].X : Positions[c.Id].Y)
+        .Where(other => Math.Abs(other - along) < Step / 2 && other - size / 2 >= place.Low + SymbolGap && other + size / 2 <= place.High - SymbolGap)
+        .OrderBy(other => Math.Abs(other - along)).Append(along).First();
 
     private Stretch StretchFor(Conductor conductor, Part part, double thickness, double room)
     {
@@ -885,7 +904,7 @@ internal sealed class RiserLayout
             // Where the near side ends and the far side begins, and the plain run between them.
             var path = PathBetween(tree, nearSpan, farSpan);
             var start = path.Start;
-            var isSourceReturn = _net.IsReturn && _circuit.Link is null && near.Any(_circuit.Sources.Contains);
+            var isSourceReturn = !_circuit.IsOnRight(_net.IsReturn) && _circuit.Link is null && near.Any(_circuit.Sources.Contains);
 
             Pt from;
             if (isSourceReturn)
@@ -895,6 +914,8 @@ internal sealed class RiserLayout
                 if (IsEnd(start)) from = PortOf(path.Conductors.FirstOrDefault() ?? tree.Conductors.First(), start).At;
                 else
                 {
+                    // A pump or valve of one unit goes on the line between the header and that unit.
+                    min -= near.SelectMany(At).Where(conductors.Contains).Select(_layout.LabelledWidth).DefaultIfEmpty(0).Max();
                     var draw = new Drawer(this, tree, near, path.Conductors, start, shared: nearSpan.Overlaps(farSpan) ? far : []);
                     draw.Place(start, min - PipeGap, null, Travel.None, null);
                     // Sub-headers grow towards the plant; make room for them.
@@ -911,7 +932,7 @@ internal sealed class RiserLayout
                 if (!_layout.Positions.ContainsKey(start))
                 {
                     var draw = new Drawer(this, tree, near, path.Conductors, start, shared: []);
-                    var width = near.Where(IsEnd).SelectMany(At).Where(conductors.Contains).Select(_layout.InnerWidth).DefaultIfEmpty(0).Max();
+                    var width = near.Where(IsEnd).SelectMany(At).Where(conductors.Contains).Select(_layout.LabelledWidth).DefaultIfEmpty(0).Max();
                     x += width + PipeGap;
                     draw.Place(start, x, null, Travel.None, null);
                     // Sub-headers of the near side grow to the left; make room for them.
@@ -948,7 +969,7 @@ internal sealed class RiserLayout
                 {
                     var extent = _layout._extent(pump);
                     // The first pump is in line with the header, so a single pump makes no jog.
-                    var py = pump == ordered[0] ? (loads.Count == 0 && !_net.IsReturn && _circuit.Link is null ? _layout.PlantLine(_circuit, y) : y) : rowY;
+                    var py = pump == ordered[0] ? (loads.Count == 0 && _circuit.IsOnRight(_net.IsReturn) && _circuit.Link is null ? _layout.PlantLine(_circuit, y) : y) : rowY;
                     _layout.Positions[pump] = new Pt(center, py);
                     foreach (var c in At(pump))
                     {

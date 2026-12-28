@@ -37,7 +37,9 @@ internal static class RiserEngine
         var lines = LinesByEnds(graph);
         var pieces = new List<(Edge Edge, List<Pt> Route)>();
         foreach (var (conductor, route) in layout.Routes)
-            pieces.AddRange(Cut(graph, conductor, route, positions, lines));
+            pieces.AddRange(Cut(graph, skeleton, conductor, route, positions, lines));
+
+        TurnPumps(graph, skeleton, pieces);
 
         PlaceLoose(skeleton, diagram.Graph, layout, positions);
         foreach (var (stub, parent, edge) in skeleton.Stubs)
@@ -61,6 +63,11 @@ internal static class RiserEngine
         foreach (var id in layout.PumpsAboveReturn)
         {
             if (SymbolPlacement.Of(graph.FindNode(id)) is { } pump) pump.LabelSide = Side.Top;
+        }
+
+        foreach (var id in layout.SourcePumps)
+        {
+            if (SymbolPlacement.Of(graph.FindNode(id)) is { QuarterTurns: 0 or 2 } pump) pump.LabelSide = Side.Bottom;
         }
 
         foreach (var node in graph.Nodes)
@@ -132,7 +139,7 @@ internal static class RiserEngine
 
     /// <summary>Cuts a route at the valves and fittings on it and gives each piece to its line.</summary>
     private static IEnumerable<(Edge, List<Pt>)> Cut(
-        Graph graph, Conductor conductor, List<Pt> route, Dictionary<string, Pt> positions,
+        Graph graph, RiserSkeleton skeleton, Conductor conductor, List<Pt> route, Dictionary<string, Pt> positions,
         Dictionary<(string, string), Queue<Edge>> lines)
     {
         var from = conductor.A;
@@ -148,7 +155,7 @@ internal static class RiserEngine
                 while (index < route.Count - 1 && !Lies(at, route[index], route[index + 1])) piece.Add(route[++index]);
                 piece.Add(at);
                 start = at;
-                Turn(graph.FindNode(to), route[index], route[index + 1], conductor.IsReturn, conductor.Edges[i], from);
+                Turn(graph.FindNode(to), route[index], route[index + 1], conductor.IsReturn, conductor.Edges[i], from, skeleton.RunsForward(conductor));
             }
             else piece.AddRange(route.Skip(index + 1));
             // A tee on a bend ends one piece and starts the next at the same point.
@@ -169,17 +176,35 @@ internal static class RiserEngine
         && p.Y >= Math.Min(a.Y, b.Y) - 0.1 && p.Y <= Math.Max(a.Y, b.Y) + 0.1;
 
     /// <summary>Points an in-line symbol along its line, with the flow when that is known.</summary>
-    private static void Turn(Node node, Pt a, Pt b, bool isReturn, SysEdge line, string from)
+    private static void Turn(Node node, Pt a, Pt b, bool isReturn, SysEdge line, string from, bool? expected = null)
     {
         if (SymbolPlacement.Of(node) is not { Glyph: { } glyph } placement || !glyph.Rotates) return;
         if (glyph == SymbolLibrary.Get(SymbolKind.Elbow)) placement.Glyph = SymbolLibrary.StraightElbow;
 
         var flow = EdgeFlow.Get(line);
         var forward = flow == FlowSense.Unknown
-            ? !isReturn == (b.X > a.X || (b.X == a.X && b.Y < a.Y))
+            ? expected ?? !isReturn == (b.X > a.X || (b.X == a.X && b.Y < a.Y))
             : (flow == FlowSense.Forward) == (line.SourceId == from);
         if (forward) Turn(node, a, b); else Turn(node, b, a);
         if (isReturn && placement.LabelSide == Side.Top) placement.LabelSide = Side.Bottom;
+    }
+
+    /// <summary>Points the pumps that lines end at with the flow; those on a line are turned with it.</summary>
+    private static void TurnPumps(Graph graph, RiserSkeleton skeleton, List<(Edge Edge, List<Pt> Route)> pieces)
+    {
+        foreach (var id in skeleton.Conductors.SelectMany(c => new[] { c.A, c.B }).Where(skeleton.IsPump).Distinct())
+        {
+            var node = graph.FindNode(id);
+            var lines = pieces.Where(p => p.Route.Count > 1 && p.Edge.UserData is SysEdge && (p.Edge.Source == id || p.Edge.Target == id)).ToList();
+            if (lines.Count != 2 || SymbolPlacement.Of(node) is not { } placement) continue;
+
+            var (edge, route) = lines.OrderBy(p => EdgeFlow.Get((SysEdge)p.Edge.UserData) == FlowSense.Unknown).First();
+            var (a, b) = edge.Target == id ? (route[^2], route[^1]) : (route[0], route[1]);
+            var line = (SysEdge)edge.UserData;
+            var side = placement.LabelSide;
+            Turn(node, a, b, PipeData.Text(line.Metadata, PipeData.Side) == PipeData.Return, line, edge.Source);
+            placement.LabelSide = side;
+        }
     }
 
     /// <summary>Points a symbol from one point to the other.</summary>

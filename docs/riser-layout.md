@@ -14,6 +14,11 @@ Code: `src/SbPlus.Core/Riser/`. Tests: `tests/SbPlus.Core.Tests/Riser/`.
 - A loop fed by another loop starts at the equipment that links them, on that equipment's real level, and grows to
   the right on the same floor lines. Loops that need the same floors stand side by side.
 
+- A pump that serves only some of the sources, such as the circulator of one boiler, stands on the line of that
+  source, whatever its height in the model. Pumps that serve all sources get a column of their own.
+- Supply leaves the plant on the right and return comes round to the left of it. Return shown without its supply
+  comes in on the right.
+
 **Headers are drawn as installed**
 - Branches leave a header in the order they are connected, and pipe enters and leaves it at the end it does in the
   model. So direct return and reverse return look different, and reverse return on a riser shows as a third pipe.
@@ -58,6 +63,8 @@ levels all loads share one unnamed floor; without lengths no header counts as eq
 
 ## Limits
 
+- Two or more pumps in parallel for one source of several get columns like shared pumps, and their lines then
+  overlap with those of the next source.
 - Valves and other in-line components go on a clear stretch of their line, between its tees. Where none is long
   enough the whole drawing is pulled apart there (`RiserLayout.Widen`), so rows can end up uneven.
 - A dead end, with any valves on it, goes to the first spot where neither it nor its line meets anything else. Where

@@ -383,4 +383,41 @@ public class RiserLayoutTests
             Assert.All(Pieces(graph), p => Assert.True(Math.Abs(p.A.X - p.B.X) < 0.01 || Math.Abs(p.A.Y - p.B.Y) < 0.01, $"slanted, seed {seed}: {p.Edge.Source}-{p.Edge.Target}"));
         }
     }
+
+    /// <summary>A pump of one boiler stands beside that boiler, in line with the pumps of the others.</summary>
+    [Theory]
+    [InlineData(2, true, true, 0)]
+    [InlineData(2, true, false, 0)]
+    [InlineData(2, false, true, 0)]
+    [InlineData(2, false, false, 0)]
+    [InlineData(3, true, true, 0)]
+    [InlineData(3, false, false, 0)]
+    [InlineData(3, true, false, 1)]
+    [InlineData(2, false, true, 1)]
+    public void PumpOfOneBoiler_IsDrawnOnTheLineOfThatBoiler(int boilers, bool onReturn, bool otherSide, int without)
+    {
+        var graph = Plant.BoilerPumps(boilers, onReturn, otherSide, without: without).Draw();
+
+        Assert.Null(FirstOverlap(graph));
+        Assert.Null(FirstCollision(graph));
+        Assert.Null(FirstLineThroughASymbol(graph));
+        var pumps = Enumerable.Range(1, boilers - without).Select(i => graph.FindNode($"P-{i}")).ToList();
+        for (var i = 0; i < pumps.Count; i++)
+        {
+            var boiler = graph.FindNode($"B-{i + 1}").GeometryNode.Center;
+            Assert.Equal(boiler.Y, pumps[i].GeometryNode.Center.Y, 1);
+            Assert.Equal(pumps[0].GeometryNode.Center.X, pumps[i].GeometryNode.Center.X, 1);
+            // Supply leaves on the right and return comes in on the left, or on the right when it is alone.
+            Assert.Equal(!onReturn || !otherSide, pumps[i].GeometryNode.Center.X > boiler.X);
+            Assert.Equal(onReturn && !otherSide ? 2 : 0, SymbolPlacement.Of(pumps[i])!.QuarterTurns);
+        }
+    }
+
+    [Fact]
+    public void SharedPumpsOnTheReturn_PointWithTheFlow()
+    {
+        var graph = Plant.BoilerPumps(2, onReturn: false, otherSide: true).Draw();
+
+        Assert.All(new[] { "HWP-1r", "HWP-2r" }, id => Assert.Equal(2, SymbolPlacement.Of(graph.FindNode(id))!.QuarterTurns));
+    }
 }
