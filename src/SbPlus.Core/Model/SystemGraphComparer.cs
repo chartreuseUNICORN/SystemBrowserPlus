@@ -35,14 +35,12 @@ public static class SystemGraphComparer
     }
 
     /// <summary>
-    /// The new graph for a drawing that stays as it is, or null when it has to be drawn again. It keeps the
-    /// root the drawing was made with, because extraction can start elsewhere each time and a root ends a run:
-    /// with another one, a drawn line would no longer be found, or only one of two parallel runs.
+    /// The new graph for a drawing that stays as it is (<see cref="DrawsTheSame"/>). It keeps the root the
+    /// drawing was made with, because extraction can start elsewhere each time and a root ends a run: with
+    /// another one, a drawn line would no longer be found, or only one of two parallel runs.
     /// </summary>
-    public static SystemGraph? Refresh(SystemGraph drawn, SystemGraph fresh) =>
-        !DrawsTheSame(drawn, fresh) ? null
-        : drawn.RootNodeId == fresh.RootNodeId ? fresh
-        : fresh with { RootNodeId = drawn.RootNodeId };
+    public static SystemGraph KeepStart(SystemGraph drawn, SystemGraph fresh) =>
+        drawn.RootNodeId == fresh.RootNodeId ? fresh : fresh with { RootNodeId = drawn.RootNodeId };
 
     private static (string, long, NodeKind, string?, string?, NodeRole, string?, string?, string?, string?, string?) NodeKey(SysNode n) =>
         (n.Id, n.ElementId, n.Kind, n.Name, n.Category, n.Role, Text(n.Metadata, SymbolResolver.FamilyKey),

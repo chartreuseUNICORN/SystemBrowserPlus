@@ -53,7 +53,7 @@ The drawing is used when all of these hold:
 - at least half the nodes have a `LevelElevation`;
 - the settings "Riser layout" and component symbols are on. With either off, the chosen layout direction applies.
 
-Plain pipe, elbows and other two-ended fittings are folded into the lines, as in every drawing by floor
+Plain pipe and two-ended fittings, except those that stay visible (rule 7), are folded into the lines, as in every drawing by floor
 (`LayoutSelector.Fold`, `IsByFloor`), whatever "Compact layout" says. Without that, a building sanitary system came out
 85 times as wide as high.
 
@@ -89,13 +89,16 @@ At the outlet of a drain, the source of a supply and the open end of a vent. `Sy
 equipment that is not a fixture, and nodes all known flow runs out of (into, for a drain), in the largest connected part.
 Of these it takes, in this order:
 
-1. the one all flow runs out of, or into for a drain; flow says nothing in a vent;
-2. equipment: any for a supply, except something that heats cold water; for a drain only below, and for a vent only above
-   all other candidates, such as a pit or a roof cap;
-3. the largest pipe, because a main is larger than a stub left open;
-4. the lowest, or the highest for a vent.
+1. the one all flow runs out of, or into for a drain; flow says nothing in a vent. In hot water a heater comes before a
+   pump, also when its return comes back to it;
+2. equipment: any for a supply; for a drain only below, and for a vent only above all other candidates, such as a pit or a
+   roof cap. Cold water can feed anything, so while its flow is unknown only a pump, tank, booster set, meter or backflow
+   preventer counts;
+3. for a vent, what is within 3 ft of the highest;
+4. the largest pipe, because a main is larger than a stub left open. Skipped when the size of any of them is missing;
+5. the lowest, or the highest for a vent.
 
-Edit and Inspect look a drawn line up in the graph before folding. That graph gets the same start (`LayoutSelector.Start`),
+Edit and Inspect look a drawn line up in the graph before folding. That graph gets the same start (`LayoutSelector.Prepare`),
 because a line ends at the start and must stand for the same pipe in both.
 
 When none is found, the root the extractor gave stays. The pane opens around the start.
@@ -129,6 +132,21 @@ They are stacked vertically to the right of the drawing, centred on it, in eleme
 
 Every ordering ends in element id and then node id, so reversing the node and edge lists changes nothing.
 
+### 7. Fittings that stay visible
+
+This rule is the same for every drawing that folds, in every discipline (`ShownFittings`, applied by `LayoutSelector.Prepare`).
+A fitting with two connections stays when the user gave it a symbol, by a component rule or a family link, or when it is on
+the list "Fittings that stay visible" in the settings (`DisciplineSettings.ShownFittings`). Every other one is part of its
+line, also when nothing is known about it: only components that are not fittings become a labelled box for that reason.
+
+- An entry of the list is a Revit part type, part of a family or type name, or one of `Trap`, `Cleanout` and `Union`. Those
+  three are told by name: Revit has no part type for a trap or cleanout, and calls couplings unions.
+- By default the list has these three for piping and nothing for duct. A listed fitting without a symbol is a labelled box.
+- Tees, crosses and other fittings with three or more lines are junctions and are always drawn. Pipe, duct, flex pipe and
+  flex duct are never drawn by themselves.
+- A line ends at a visible fitting, for Edit and Inspect too, because the mark is on the graph they look in.
+- Drawings that do not fold, such as duct without "Compact layout", show every fitting as before.
+
 ## Example
 
 One floor of a sanitary stack: the tee on the stack, three tees along the branch with a fixture each, and the last fixture
@@ -156,10 +174,15 @@ at the end of the pipe.
 6. **Dead-end stubs stay as bare nodes**, as in every layout (PROJECT-STATUS item 16).
 7. **Separate parts stand side by side**, which can widen a drawing with much debris.
 
-8. **A single two-ended fitting cannot be picked on the drawing.** A trap, reducer, coupling, cleanout or flex pipe is part
-   of its line; clicking the line selects all of it. Selecting the fitting in Revit marks the line.
+8. **A folded fitting cannot be picked on the drawing.** Clicking its line selects all of the line, and selecting the
+   fitting in Revit marks the line. Give its family a symbol, or list it, to see it (rule 7).
 9. **A drain assigned to the floor below its fixtures gives a very wide drawing**, because every fixture is then a riser of
    its own.
+
+10. **The start can still be wrong with unknown flow**: at a pit or drain pump with a lower stub or main, at a hot water
+    return with a stub, and at a roof cap modelled as a fixture.
+11. **Lines can run through boxes** in hot water loops, with drains assigned to the floor below, and where a separate part
+    stands beside more than 100 nested branches.
 
 ## Adding an example
 

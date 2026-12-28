@@ -74,12 +74,11 @@ public class SystemStartTests
 
     [Theory]
     [InlineData("Sanitary", "P9")]
-    [InlineData("Vent", "P3")]
     [InlineData("DomesticColdWater", "P9")]
     public void AStub_IsSmallerThanTheMain(string classification, string main)
     {
         var graph = System(classification, "P3-T5", "T5-P9", "T5-F1");
-        graph = With(With(graph, main, size: "4\""), main == "P3" ? "P9" : "P3", size: "1 1/2\"");
+        graph = With(With(graph, main, size: "4\""), "P3", size: "1 1/2\"");
 
         Assert.Equal(main, SystemStart.Find(graph));
     }
@@ -90,8 +89,44 @@ public class SystemStartTests
     [InlineData("2 1/2\"", "2\"")]
     [InlineData("100 mm", "50 mm")]
     [InlineData("12,5 mm", "12 mm")]
+    [InlineData("0' - 6\"", "0' - 4\"")]
+    [InlineData("1' - 0\"", "0' - 10 1/2\"")]
+    [InlineData("1½\"", "1 1/4\"")]
+    [InlineData("¾\"", "½\"")]
+    [InlineData("1,000 mm", "900 mm")]
+    [InlineData("1 000 mm", "900 mm")]
+    [InlineData("ø150", "ø100")]
     public void Sizes_AreReadInAnyUnit(string larger, string smaller) =>
         Assert.Equal("P9", SystemStart.Find(With(With(System("Sanitary", "P3-T5", "T5-P9"), "P9", size: larger), "P3", size: smaller)));
+
+    [Fact]
+    public void AVent_EndsAtTheTop_WhateverItsSize() =>
+        Assert.Equal("P40", SystemStart.Find(With(With(System("Vent", "P3-T5", "T5-P40", "T5-F6"), "P3", size: "6\""), "P40", size: "4\"")));
+
+    [Fact]
+    public void AMissingSize_IsNotASmallOne() =>
+        Assert.Equal("P3", SystemStart.Find(With(System("Sanitary", "P3-T5", "T5-P9", "T5-F20"), "P9", size: "2\"")));
+
+    [Fact]
+    public void HotWater_StartsAtTheHeater_NotAtARecirculationPump()
+    {
+        var beside = System("DomesticHotWater", "E8>T5", "E4>T5", "T5>F1");
+        Assert.Equal("E8", SystemStart.Find(With(With(beside, "E8", "Water heater"), "E4", "Recirculation pump")));
+
+        var returning = System("DomesticHotWater", "E8>T5", "T6>E8", "E4>T6", "T5>T6", "T5>F1");
+        Assert.Equal("E8", SystemStart.Find(With(With(returning, "E8", "Water heater"), "E4", "Recirculation pump")));
+    }
+
+    /// <summary>Cold water can feed anything, so nothing counts as its source but what is known to be one.</summary>
+    [Theory]
+    [InlineData("Calorifier")]
+    [InlineData("Ice machine")]
+    [InlineData("Washer extractor")]
+    [InlineData("Water softener")]
+    [InlineData("Water heater tank")]
+    [InlineData("Expansion tank")]
+    public void ColdWater_DoesNotStartAtWhatItFeeds(string name) =>
+        Assert.Equal("P3", SystemStart.Find(With(System("DomesticColdWater", "E8-T5", "T5-P3", "T5-F1"), "E8", name)));
 
     [Fact]
     public void KnownFlow_CountsMoreThanAnOpenEnd() =>
@@ -129,7 +164,7 @@ public class SystemStartTests
         var settings = new DisciplineSettings();
         var extracted = b.Build();
 
-        var source = LayoutSelector.Start(extracted, settings);
+        var source = LayoutSelector.Prepare(extracted, settings);
         var displayed = LayoutSelector.Fold(extracted, settings);
 
         Assert.Equal("Out", source.RootNodeId);

@@ -309,6 +309,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private string _symbolFolder = "";
     [ObservableProperty] private string _symbolProblems = "";
     [ObservableProperty] private ObservableCollection<ComponentRuleItemViewModel> _componentRules = [];
+    /// <summary>One fitting per line.</summary>
+    [ObservableProperty] private string _shownFittings = "";
     [ObservableProperty] private bool _isElectricalGraph;
     [ObservableProperty] private LoadDepth _selectedLoadDepth;
     [ObservableProperty] private SpareDisplay _selectedSpareDisplay;
@@ -352,9 +354,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     private List<SystemInfo> _allSystems = [];
     private ElementIdMap? _elementIdMap;
-    /// <summary>The raw extracted graph (every modeled element). Survives compaction so the
-    /// display graph can be rebuilt whenever the CompactLayout setting changes.</summary>
-    /// <summary>Everything extracted, with the root of the drawing (see <see cref="Adopt"/>). Lines are looked up here for Edit and Inspect.</summary>
+    /// <summary>Everything extracted, before folding, prepared for the drawing (see <see cref="Adopt"/>). The display
+    /// graph is made from it whenever a setting changes, and Edit and Inspect look lines up in it.</summary>
     private SystemGraph? _sourceGraph;
     /// <summary>The root as extracted; another layout may start there.</summary>
     private string? _extractedRoot;
@@ -363,8 +364,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private UserSettings? _userSettings;
     internal volatile bool SuppressNextModelSync;
     private HashSet<long> _lastKnownSelection = [];
-    /// <summary>Like <see cref="_lastKnownSelection"/>, but a new drawing does not reset it.</summary>
-    private HashSet<long> _lastRevitSelection = [];
+    /// <summary>Like <see cref="_lastKnownSelection"/>, but a new drawing does not reset it. Null until a selection is read for an open system.</summary>
+    private HashSet<long>? _lastRevitSelection;
 
     /// <summary>Something else was selected in Revit, and is marked now. Not raised when only the drawing changed.</summary>
     public event Action<SelectionMarks?>? RevitSelectionChanged;
@@ -933,6 +934,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 Snap = SelectedSnapMode,
                 RunInLength = RunInLength,
                 ComponentRules = ComponentRules.Select(r => r.ToRule()).Where(r => r.Match.Length > 0).ToList(),
+                ShownFittings = ReadShownFittings(discipline),
                 OneLine = ds.OneLine with
                 {
                     Depth = SelectedLoadDepth,
@@ -956,6 +958,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         var isDark = _themeService?.ShouldUseDarkMode(SelectedColorScheme) ?? false;
         ThemeChanged?.Invoke(isDark);
+    }
+
+    /// <summary>The list as typed, or null when it is the default one, so that a better default still arrives.</summary>
+    private List<string>? ReadShownFittings(Discipline discipline)
+    {
+        var typed = (ShownFittings ?? "").Split('\n', ',').Select(f => f.Trim()).Where(f => f.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return typed.SequenceEqual(SbPlus.Core.Layout.ShownFittings.DefaultFor(discipline), StringComparer.OrdinalIgnoreCase) ? null : typed;
     }
 
     [RelayCommand]
@@ -1005,6 +1015,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         SelectedSnapMode = ds.Snap;
         RunInLength = ds.RunInLength;
         ComponentRules = new(ds.ComponentRules.Select(r => ComponentRuleItemViewModel.From(r, Symbols)));
+        ShownFittings = string.Join(Environment.NewLine, ds.ShownFittings ?? SbPlus.Core.Layout.ShownFittings.DefaultFor(discipline));
         SymbolProblems = string.Join("\n", Symbols.Problems.Concat(ds.ComponentRules
             .Where(r => r.Symbol is not null && !Symbols.Contains(r.Symbol))
             .Select(r => $"Rule \"{r.Match}\": there is no symbol called {r.Symbol}")));
@@ -1414,15 +1425,17 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             }
 
             (var currentSelection, SelectionColor) = await _getSelectionEvent.RaiseAsync();
+            if (_elementIdMap is null) return; // closed while waiting
+            // What was selected before the drawing opened is marked but does not move the view.
+            var isNew = _lastRevitSelection is { } last && !currentSelection.SetEquals(last);
+            _lastRevitSelection = currentSelection;
             if (currentSelection.SetEquals(_lastKnownSelection)) return;
 
             _lastKnownSelection = currentSelection;
 
             MarkedSelection = _currentGraph is null ? null : SelectionMarks.Find(_currentGraph, currentSelection);
 
-            if (currentSelection.SetEquals(_lastRevitSelection)) return;
-            _lastRevitSelection = currentSelection;
-            RevitSelectionChanged?.Invoke(MarkedSelection);
+            if (isNew) RevitSelectionChanged?.Invoke(MarkedSelection);
         }
         catch
         {
@@ -1601,9 +1614,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             // A drawing by floor also shows levels, lengths and sizes, which the comparer leaves out.
             if (quiet && graph is not null && _sourceGraph is not null
                 && !DeriveDisplayGraph(graph).IsByFloor && !DeriveDisplayGraph(_sourceGraph).IsByFloor
-                && SystemGraphComparer.Refresh(_sourceGraph, graph) is { } same)
+                && SystemGraphComparer.DrawsTheSame(_sourceGraph, graph))
             {
-                AdoptWithoutRedraw(same);
+                AdoptWithoutRedraw(graph);
                 return;
             }
 
@@ -1639,7 +1652,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// <summary>Keeps the drawing but takes the new graph's data, such as moved tap positions.</summary>
     private void AdoptWithoutRedraw(SystemGraph graph)
     {
-        Adopt(graph);
+        Adopt(SystemGraphComparer.KeepStart(_sourceGraph!, graph));
         _currentGraph = DeriveDisplayGraph(_sourceGraph!).Display;
         _elementIdMap = ElementIdMap.Build(_currentGraph);
     }
@@ -1658,12 +1671,13 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         RefreshDisplayGraph(label);
     }
 
-    /// <summary>Takes an extracted graph with the root the current settings draw it from. A line must
-    /// resolve to the same run in it as on the drawing, and a root ends a run.</summary>
+    /// <summary>Takes an extracted graph the way the current settings draw it. A line must resolve to the same
+    /// run in it as on the drawing, and a root or a visible fitting ends a run.</summary>
     private void Adopt(SystemGraph extracted)
     {
         _extractedRoot = extracted.RootNodeId;
-        _sourceGraph = LayoutSelector.Start(extracted, _userSettings?.GetDiscipline(extracted.Discipline) ?? new DisciplineSettings());
+        _sourceGraph = LayoutSelector.Prepare(
+            extracted, _userSettings?.GetDiscipline(extracted.Discipline) ?? new DisciplineSettings(), _settingsStore?.Symbols);
     }
 
     /// <summary>What the current settings show of an extracted graph: the one-line reduction for
@@ -1673,7 +1687,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         var ds = _userSettings?.GetDiscipline(source.Discipline) ?? new DisciplineSettings();
         var reduced = OneLineView.Apply(source, ds);
-        return (reduced, LayoutSelector.Fold(reduced, ds), LayoutSelector.IsByFloor(LayoutSelector.Resolve(reduced, ds)));
+        return (reduced, LayoutSelector.Fold(reduced, ds, _settingsStore?.Symbols), LayoutSelector.IsByFloor(LayoutSelector.Resolve(reduced, ds)));
     }
 
     /// <summary>Derives the display graph from <see cref="_sourceGraph"/> (compacting it when the
@@ -1718,6 +1732,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         _sourceGraph = null;
         _currentGraph = null;
+        _lastRevitSelection = null;
         _elementIdMap = null;
         ResetInspect();
         _displayedIds = [];
@@ -1847,6 +1862,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _displayedIds = [];
         _sourceGraph = null;
         _currentGraph = null;
+        _lastRevitSelection = null;
         _elementIdMap = null;
         _lastKnownSelection = [];
         _paramSnapshot = new();

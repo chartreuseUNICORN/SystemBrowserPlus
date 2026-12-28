@@ -95,11 +95,11 @@ public class SystemGraphComparerTests
         var displayed = GraphCompactor.Compact(drawn);
         var fresh = drawn with { RootNodeId = "s1" };
 
-        var refreshed = SystemGraphComparer.Refresh(drawn, fresh)!;
+        var refreshed = SystemGraphComparer.KeepStart(drawn, fresh);
 
         Assert.Single(DropResolver.OnEdge(fresh, displayed, "A", "B", 0.5));
         Assert.Equal(2, DropResolver.OnEdge(refreshed, displayed, "A", "B", 0.5).Count);
         Assert.Equal(displayed.RootNodeId, GraphCompactor.Compact(refreshed).RootNodeId);
-        Assert.Null(SystemGraphComparer.Refresh(drawn, drawn with { Edges = [.. drawn.Edges.Skip(1)] }));
+        Assert.True(SystemGraphComparer.DrawsTheSame(drawn, refreshed));
     }
 }

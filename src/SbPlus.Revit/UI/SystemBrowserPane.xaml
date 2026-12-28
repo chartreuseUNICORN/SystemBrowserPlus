@@ -186,8 +186,16 @@
                                   ToolTip="Draw duct systems with the straight duct in line at every junction and branches turning off to the side they are on in plan. Needs component symbols." />
                         <CheckBox Content="Compact layout"
                                   IsChecked="{Binding CompactLayout}"
-                                  Margin="0,0,0,12"
+                                  Margin="0,0,0,8"
                                   ToolTip="Collapse runs of pipe/duct and 2-port fittings into single edges (P&amp;ID style). Clicking an edge selects the whole run." />
+                        <TextBlock Text="Fittings that stay visible"
+                                   Foreground="{DynamicResource SbTextForeground}" />
+                        <TextBox Text="{Binding ShownFittings}" AutomationProperties.Name="Fittings that stay visible"
+                                 AcceptsReturn="True" MinLines="3"
+                                 ToolTip="One per line: Trap, Cleanout, Union, a Revit part type such as Elbow, Transition or PipeFlange, or part of a family name." />
+                        <TextBlock Text="One per line. Other fittings are part of their line where a drawing folds them, unless a component rule or your symbol folder gives them a symbol."
+                                   TextWrapping="Wrap" Margin="0,2,0,12"
+                                   Foreground="{DynamicResource SbSecondaryText}" />
 
                         <TextBlock Text="Component Symbols" FontWeight="SemiBold"
                                    Foreground="{DynamicResource SbTextForeground}"

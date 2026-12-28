@@ -28,7 +28,7 @@ public class PlumbingDrawingTests
 
     private static Point At(Graph graph, string id) => graph.FindNode(id).GeometryNode.Center;
 
-    private static void AssertDrawn(Graph graph)
+    internal static void AssertDrawn(Graph graph)
     {
         var nodes = graph.Nodes.ToList();
         for (var i = 0; i < nodes.Count; i++)
@@ -176,7 +176,7 @@ public class PlumbingDrawingTests
     }
 
     /// <summary>A system of tees, crosses, valves and fixtures on up to five floors, some of it apart from the rest or without a level.</summary>
-    private static SystemGraph Any(int seed, bool loops)
+    internal static SystemGraph Any(int seed, bool loops)
     {
         var random = new Random(seed);
         var floors = 2 + random.Next(4);

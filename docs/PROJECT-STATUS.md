@@ -315,8 +315,16 @@ Built and unit-tested without Revit. Open Sanitary, Building Sanitary: the drawi
 with pipes and elbows folded into the lines; "Fit" shows all of it; selecting an element in Revit that is out of view brings
 it into view, but To Sheet, a refresh or a settings change does not move the view; Edit on a line of a plumbing drawing
 changes the pipe that was pointed at, also where two pipes run in parallel; resizing the pane before moving the drawing keeps it readable. A large duct and electrical system open readable as
-well (`StartView`, Core). A fitting, air terminal or fixture that nothing is known about is a labelled box; flex pipe folds
+well (`StartView`, Core). An air terminal or fixture that nothing is known about is a labelled box; flex pipe folds
 like pipe. Done when: each bullet observed; failures become new items here.
+
+### 36. Fittings that stay visible: live check (human, ~5 min)
+- [ ] A sanitary system shows its P-traps, cleanouts and unions; elbows, couplings and reducers are part of the lines.
+- [ ] A click on a trap selects that trap in Revit, and a click on the line beside it only the pipe up to the trap.
+- [ ] Settings, "Fittings that stay visible": add `Transition`, Apply: reducers appear. Clear the list, Apply: all fold.
+- [ ] A component rule that gives an elbow family a symbol makes its elbows appear; removing the rule folds them again.
+- [ ] With something selected in Revit, open a system: the view stays at the start. Select something out of view: it moves there.
+Rules: `docs/design/plumbing-riser-layout.md` rule 7; code: `ShownFittings` (Core).
 
 ### 24. Building levels live check (human, ~10 min)
 Extraction records the document's levels on the graph and a level on every piping and duct node; it compiles, but
