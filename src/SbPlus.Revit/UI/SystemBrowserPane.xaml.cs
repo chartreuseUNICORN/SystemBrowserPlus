@@ -46,6 +46,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         DebugLog.Write("Pane", "Initialize begin");
         _viewModel = viewModel;
         DataContext = viewModel;
+        Dispatcher.UnhandledException += OnUnhandledException;
 
         viewModel.CaptureGraphFunc = scale => CaptureGraphAsPng(scale);
         viewModel.DrawOnPaper = DrawOnPaper;
@@ -140,12 +141,14 @@ public partial class SystemBrowserPane : IDockablePaneProvider
 
             if (graph is not null)
             {
-                _viewer = AddViewer();
+                var viewer = _viewer = AddViewer();
                 DebugLog.Write("Pane", "Setting _viewer.Graph...");
                 if (_colors?.Graph != graph) _colors = new GraphColors(graph);
                 _colors.Apply(_palette);
-                PrepareSymbols(_viewer, graph, keepLayout);
-                _viewer.Graph = graph;
+                PrepareSymbols(viewer, graph, keepLayout);
+                viewer.Graph = graph;
+                // The viewer reports a failed layout in a message box, and another drawing can come while it is open.
+                if (_viewer != viewer) return;
                 if (GraphCanvas() is { } canvas)
                 {
                     if (RiserDiagram.Of(graph) is { } riser)
@@ -176,7 +179,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         catch (Exception ex)
         {
             DebugLog.Write("Pane", $"RENDER ERROR: {ex}");
-            if (_viewer is { Graph: null }) RemoveViewer();
+            RemoveViewer(); // half a drawing would fail again on the next click
             if (_viewModel is not null)
                 _viewModel.StatusMessage = $"Render error: {ex.Message}";
         }
