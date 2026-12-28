@@ -329,7 +329,8 @@ here.
 ### 25. Plumbing riser live checklist (human, ~15 min)
 Domestic water, sanitary, vent and fire protection systems on two or more levels are drawn by floor. Built, compiled
 and unit-tested without Revit; not yet seen in the pane. On a domestic water and a sanitary system: components on the
-right floors, risers vertical, floor lines and names behind the pipes and clear of the components; dragging a component
+right floors, risers vertical, pipe along a floor straight with its branches square off it, the drawing starting at the
+drain outlet or the water service, floor lines and names behind the pipes and clear of the components; dragging a component
 leaves it where it is dropped, its lines snap back on and the floor lines reach past it; PNG, SVG and To Sheet include
 the floor lines; settings "Riser layout" off gives the chosen layout direction, also with "Auto process layout" off;
 the layout direction list does not offer it. Try it with and without compact layout, and watch the width of a

@@ -105,7 +105,7 @@ public class BuildingSizeTests
     {
         var box = Draw(new DisciplineSettings()).Graph.GeometryGraph.BoundingBox;
         // It was 85 times as wide as high.
-        Assert.True(box.Width < 8 * box.Height, $"{box.Width:F0} x {box.Height:F0}");
+        Assert.True(box.Width < 5 * box.Height, $"{box.Width:F0} x {box.Height:F0}");
     }
 
     [Theory]

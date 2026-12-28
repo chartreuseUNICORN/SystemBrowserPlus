@@ -34,7 +34,7 @@ public sealed class DuctTreeLayout(bool horizontal = false, DuctTreeOptions? opt
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(sizes);
 
-        var tree = new DuctTree(graph);
+        var tree = new RunTree(graph);
         var placed = new List<PlacedNode>(graph.Nodes.Count);
         double edge = 0;
         foreach (var root in tree.Roots)
@@ -70,7 +70,7 @@ public sealed class DuctTreeLayout(bool horizontal = false, DuctTreeOptions? opt
         }
     }
 
-    private Piece PlaceRoot(DuctTree tree, string root, IReadOnlyDictionary<string, (double Width, double Height)> sizes)
+    private Piece PlaceRoot(RunTree tree, string root, IReadOnlyDictionary<string, (double Width, double Height)> sizes)
     {
         var children = tree.Children(root);
         if (children.Count < 2) return PlaceRun(root, 0, !horizontal);

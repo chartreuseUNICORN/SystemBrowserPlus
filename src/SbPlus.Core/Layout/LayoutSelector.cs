@@ -70,10 +70,14 @@ public static class LayoutSelector
     public static bool IsByFloor(LayoutDirection direction) =>
         direction is LayoutDirection.Riser or LayoutDirection.PlumbingRiser;
 
-    /// <summary>The graph a drawing is made from: folded when the drawing or the user asks for it.</summary>
+    /// <summary>
+    /// The graph a drawing is made from: folded when the drawing or the user asks for it, and a
+    /// plumbing riser starts at the outlet or the source, which is where the pane opens.
+    /// </summary>
     public static SystemGraph Fold(SystemGraph graph, DisciplineSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        if (Resolve(graph, settings) == LayoutDirection.PlumbingRiser) graph = SystemStart.Apply(graph);
         return settings.CompactLayout || IsByFloor(Resolve(graph, settings)) ? GraphCompactor.Compact(graph) : graph;
     }
 

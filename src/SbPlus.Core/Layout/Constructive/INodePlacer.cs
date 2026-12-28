@@ -13,6 +13,10 @@ public sealed record Placement(IReadOnlyList<PlacedNode> Nodes, IReadOnlyList<Fl
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> Ways { get; init; } =
         new Dictionary<string, IReadOnlyDictionary<string, double>>();
 
+    /// <summary>The direction, Y up, in which the line to another node leaves a node, where that is not straight towards it.</summary>
+    public IReadOnlyDictionary<(string From, string To), (double X, double Y)> Leaving { get; init; } =
+        new Dictionary<(string From, string To), (double X, double Y)>();
+
     /// <summary>The most lines that were given room beside each other between two rows.</summary>
     public int Tracks { get; init; }
 }

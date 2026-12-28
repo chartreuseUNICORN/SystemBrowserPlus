@@ -109,7 +109,7 @@ public class PlumbingDrawingTests
         var floors = ConstructivePlan.Of(graph)!.Floors;
         var others = graph.Nodes.Where(n => n.Id != "F3b").ToDictionary(n => n.Id, n => n.GeometryNode.Center);
         var home = At(graph, "F3b");
-        var dropped = home + new Point(400, 35);
+        var dropped = new Point(floors[0].Right + 400, home.Y + 35);
         graph.FindNode("F3b").GeometryNode.Center = dropped;
 
         SchematicLayoutEngine.Reroute(graph);
@@ -173,5 +173,103 @@ public class PlumbingDrawingTests
 
         Assert.NotNull(RiserDiagram.Of(graph));
         Assert.Null(ConstructivePlan.Of(graph));
+    }
+
+    /// <summary>A system of tees, valves, fixtures and pipe ends on up to five floors, any tee with or without connector directions.</summary>
+    private static SystemGraph Any(int seed, bool loops)
+    {
+        var random = new Random(seed);
+        var floors = 2 + random.Next(4);
+        var b = new SystemGraphBuilder().SetSystemType("Any", Discipline.Piping).AddSystemId(1)
+            .AddClassification(random.Next(2) == 0 ? PlumbingArchetypes.Sanitary : PlumbingArchetypes.ColdWater);
+        for (var i = 0; i < floors; i++) b.AddLevel(PlumbingArchetypes.Level(i));
+
+        b.AddNode("N0", 1000, NodeKind.Junction, "Tee", "Pipe Fittings", PlumbingArchetypes.On(0)).SetRootNodeId("N0");
+        var joints = new List<(string Id, int Level, int Lines)> { ("N0", 0, 0) };
+        for (var i = 1; i < 6 + random.Next(50); i++)
+        {
+            var at = random.Next(joints.Count);
+            var joint = joints[at];
+            if (joint.Lines >= 3) continue;
+            joints[at] = joint with { Lines = joint.Lines + 1 };
+            var level = random.Next(4) == 0 ? Math.Min(Math.Max(joint.Level + random.Next(-1, 3), 0), floors - 1) : joint.Level;
+            var (kind, name, category) = random.Next(7) switch
+            {
+                0 => (NodeKind.Equipment, "Lavatory with a long name", "Plumbing Fixtures"),
+                1 => (NodeKind.Equipment, "WC", "Plumbing Fixtures"),
+                2 => (NodeKind.InlineComponent, "Gate valve", "Pipe Accessories"),
+                _ => (NodeKind.Junction, "Tee", "Pipe Fittings"),
+            };
+            var metadata = PlumbingArchetypes.On(level);
+            if (kind == NodeKind.Junction) (metadata["PartType"], metadata["Family"]) = ("Tee", "PVC - DWV");
+            b.AddNode($"N{i}", 1000 + i, kind, name, category, metadata);
+            b.AddEdge(joint.Id, $"N{i}", EdgeKind.Modeled);
+            if (kind != NodeKind.Equipment) joints.Add(($"N{i}", level, kind == NodeKind.Junction ? 1 : 2));
+            if (loops && random.Next(8) == 0) b.AddEdge(joints[random.Next(joints.Count)].Id, $"N{i}", EdgeKind.Modeled);
+        }
+
+        return b.Build();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnySystem_IsDrawnWithoutOverlaps_WhateverItsOrder(bool loops)
+    {
+        int bent = 0, lines = 0;
+        for (var seed = 0; seed < 200; seed++)
+        {
+            var system = Any(seed, loops);
+            var graph = PlumbingArchetypes.Draw(system);
+            Assert.Equal(system.Nodes.Count, graph.NodeCount);
+            AssertDrawn(graph);
+            foreach (var e in graph.Edges)
+            {
+                lines++;
+                var box = e.GeometryEdge.Curve.BoundingBox;
+                if (Math.Min(box.Width, box.Height) > 0.01) bent++;
+                else
+                    Assert.All(graph.Nodes.Where(n => n != e.SourceNode && n != e.TargetNode),
+                        n => Assert.False(n.GeometryNode.BoundingBox.Intersects(box), $"seed {seed}: {e.Source}-{e.Target} runs through {n.Id}"));
+            }
+
+            var reversed = PlumbingArchetypes.Draw(PlumbingArchetypes.Reversed(system));
+            Assert.All(system.Nodes, n => Assert.True((At(graph, n.Id) - At(reversed, n.Id)).Length < 0.01, $"seed {seed}: {n.Id}"));
+        }
+
+        // Lines bend where a loop closes, and where a pipe turns up or down in line with the one before it.
+        if (!loops) Assert.True(bent < 0.1 * lines, $"{bent} of {lines} lines bend");
+    }
+
+    /// <summary>The larger side of the system is on the branch here, so only the connectors tell what is straight.</summary>
+    [Fact]
+    public void ATee_GoesStraightOnThroughItsOppositeConnectors()
+    {
+        static EdgeEndpoint Facing(double x, double y) => new() { ConnectorId = 0, WorldNormal = new Vector3(x, y, 0) };
+        var system = PlumbingArchetypes.OneRiserThreeLevels();
+        var b = new SystemGraphBuilder().SetSystemType("Sanitary", Discipline.Piping).AddClassification(PlumbingArchetypes.Sanitary)
+            .AddLevel(system.Levels[0]).AddLevel(system.Levels[1]).SetRootNodeId("Out");
+        foreach (var (id, i) in new[] { "Out", "Tee", "End", "Off", "FA", "FB" }.Select((id, i) => (id, i)))
+            b.AddNode(id, i + 1, id is "Tee" or "Off" ? NodeKind.Junction : NodeKind.Equipment, id, "Plumbing", PlumbingArchetypes.On(0));
+        foreach (var (from, to) in new[] { ("Out", "Tee"), ("Tee", "End"), ("Tee", "Off"), ("Off", "FA"), ("Off", "FB") })
+            b.AddEdge(from, to, EdgeKind.Modeled);
+        var graph = b.Build();
+        graph = graph with
+        {
+            Edges = [.. graph.Edges.Select(e => (e.SourceId, e.TargetId) switch
+            {
+                (_, "Tee") => e with { TargetEnd = Facing(-1, 0) },
+                (_, "End") => e with { SourceEnd = Facing(1, 0) },
+                (_, "Off") => e with { SourceEnd = Facing(0, 1) },
+                _ => e,
+            })],
+        };
+
+        var drawn = PlumbingArchetypes.Draw(graph);
+
+        Assert.Equal(At(drawn, "Out").Y, At(drawn, "Tee").Y, 2);
+        Assert.Equal(At(drawn, "Tee").Y, At(drawn, "End").Y, 2);
+        Assert.Equal(At(drawn, "Tee").X, At(drawn, "Off").X, 2);
+        Assert.NotEqual(At(drawn, "Tee").Y, At(drawn, "Off").Y, 2);
     }
 }

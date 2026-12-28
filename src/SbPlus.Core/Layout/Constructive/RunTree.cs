@@ -4,22 +4,23 @@ using static SbPlus.Core.Layout.JunctionRun;
 namespace SbPlus.Core.Layout.Constructive;
 
 /// <summary>
-/// A duct graph read outwards from its root, with the straight way on and the branches told apart at
+/// A piping or duct graph read outwards from its root, with the straight way on and the branches told apart at
 /// every node. Loops are cut where the search meets itself; the closing line is still drawn.
 /// </summary>
-internal sealed class DuctTree
+internal sealed class RunTree
 {
     private readonly Dictionary<string, SysNode> _nodes;
     private readonly Dictionary<string, List<SysEdge>> _edges;
     private readonly Dictionary<string, SysEdge> _arrival = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<SysEdge>> _onward = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _size = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _guessed = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _straight = new(StringComparer.Ordinal);
 
     /// <summary>One node per separate part, the graph's own root first.</summary>
     public List<string> Roots { get; } = [];
 
-    public DuctTree(SystemGraph graph)
+    public RunTree(SystemGraph graph)
     {
         _nodes = graph.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
         _edges = _nodes.Keys.ToDictionary(id => id, _ => new List<SysEdge>(), StringComparer.Ordinal);
@@ -62,10 +63,16 @@ internal sealed class DuctTree
 
     public List<string> Children(string id) => _onward[id].Select(e => Far(e, id)).ToList();
 
+    /// <summary>Whether the model does not say what goes straight on here, so that <see cref="Straight"/> is only likely.</summary>
+    public bool IsGuess(string id) => _guessed.Contains(id);
+
+    /// <summary>Whether another node leads here; false for a root.</summary>
+    public bool Arrives(string id) => _arrival.ContainsKey(id);
+
     /// <summary>How many nodes are reached through this one, itself included.</summary>
     public int Size(string id) => _size[id];
 
-    /// <summary>The node straight on from this one, or null where the duct ends or splits in two branches.</summary>
+    /// <summary>The node straight on from this one, or null where the pipe or duct ends or splits in two branches.</summary>
     public string? Straight(string id) => _straight[id];
 
     /// <summary>
@@ -108,7 +115,8 @@ internal sealed class DuctTree
             if (node.Kind == NodeKind.Junction) return null;
         }
 
-        // Nothing recorded: the duct goes on to where most of the system is, never to a terminal.
+        // Nothing recorded: it goes on to where most of the system is, never to a terminal.
+        _guessed.Add(id);
         return onward.Select(e => Far(e, id))
             .OrderBy(c => _nodes[c].ElementId != node.ElementId)
             .ThenBy(c => _nodes[c].Kind == NodeKind.Terminal)

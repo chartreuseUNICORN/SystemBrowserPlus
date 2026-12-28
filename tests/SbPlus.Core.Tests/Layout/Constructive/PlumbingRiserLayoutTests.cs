@@ -5,9 +5,9 @@ using Xunit;
 namespace SbPlus.Core.Tests.Layout.Constructive;
 
 /// <summary>
-/// The plumbing riser's rules, judged as relations rather than coordinates: a node sits on the
-/// row of its building level, a riser is a straight vertical column, branches run right off the
-/// riser with the fixtures furthest out, a second riser stands to the right of the first with
+/// The plumbing riser's rules, judged as relations rather than coordinates: a node stands on the
+/// floor of its building level, a riser is a straight vertical column, the pipe along a floor is
+/// straight and its branches turn off square, a second riser stands to the right of the first with
 /// the main between them, every level gets a floor line, and nothing is ever dropped or overlapped.
 /// </summary>
 public class PlumbingRiserLayoutTests
@@ -53,32 +53,30 @@ public class PlumbingRiserLayoutTests
         return graph with { Nodes = [.. graph.Nodes, .. extra.Nodes], Edges = [.. graph.Edges, .. extra.Edges] };
     }
 
-    // ---------------------------------------------------------------- the level grid
+    // ---------------------------------------------------------------- the floors' heights
 
     [Fact]
-    public void EveryNodeSitsOnTheRowOfItsLevel()
+    public void EveryNodeStandsBetweenItsFloorAndTheNext()
     {
-        var result = Run(PlumbingArchetypes.OneRiserThreeLevels());
+        var graph = PlumbingArchetypes.OneRiserThreeLevels();
+        var sizes = Sizes(graph);
+        var result = Run(graph);
 
-        var rows = result.Nodes.Select(n => n.Y).Distinct().OrderBy(y => y).ToList();
-        Assert.Equal(3, rows.Count);
-
-        // Uniformly spaced rows, ascending with the level: level 1 at the bottom.
-        Assert.Equal(rows[1] - rows[0], rows[2] - rows[1], 6);
-        Assert.Equal(0, rows[0], 6);
-
+        Assert.Equal(3, result.Floors.Count);
         for (int level = 0; level < 3; level++)
         {
             int n = level + 1;
-            foreach (var id in new[] { $"R{n}", $"T{n}", $"S{n}a", $"S{n}b", $"F{n}a", $"F{n}b" })
-                Assert.Equal(rows[level], Y(result, id), 6);
+            string[] own = [$"R{n}", $"T{n}", $"S{n}a", $"S{n}b", $"F{n}a", $"F{n}b"];
+            foreach (var id in level == 0 ? [.. own, "SVC"] : own)
+            {
+                Assert.True(Y(result, id) - sizes[id].Height / 2 > result.Floors[level].Y, $"{id} is below its floor");
+                if (level < 2) Assert.True(Y(result, id) + sizes[id].Height / 2 < result.Floors[level + 1].Y, $"{id} reaches the next floor");
+            }
         }
-
-        Assert.Equal(rows[0], Y(result, "SVC"), 6);
     }
 
     [Fact]
-    public void TheRowStepIsTheLevelGap_WidenedForTheTallestBox()
+    public void AFloorIsAtLeastTheLevelGapHigh()
     {
         var options = new PlumbingRiserOptions { LevelGap = 500 };
         var result = Run(PlumbingArchetypes.OneRiserThreeLevels(), options);
@@ -99,25 +97,26 @@ public class PlumbingRiserLayoutTests
     }
 
     [Fact]
-    public void EveryBranchRunsRightOffTheRiser_WithTheFixturesFurthestOut()
+    public void ThePipeAlongAFloorIsStraight_AndItsBranchTurnsOffSquare()
     {
         var result = Run(PlumbingArchetypes.OneRiserThreeLevels());
 
-        for (int level = 0; level < 3; level++)
+        for (int n = 1; n <= 3; n++)
         {
-            int n = level + 1;
-            double riser = X(result, $"R{n}");
-
-            // Ordered by hops from the riser: tee, then the two branch runs, then the fixtures.
-            Assert.True(X(result, $"T{n}") > riser, $"T{n} is not right of the riser");
-            foreach (var run in new[] { $"S{n}a", $"S{n}b" })
-                Assert.True(X(result, run) > X(result, $"T{n}"), $"{run} is not beyond the tee");
-
-            double furthestRun = Math.Max(X(result, $"S{n}a"), X(result, $"S{n}b"));
-            foreach (var fixture in new[] { $"F{n}a", $"F{n}b" })
+            // One fixture ends the pipe and the other is on the branch; the model does not say which.
+            var (onward, branch) = Math.Abs(Y(result, $"F{n}a") - Y(result, $"T{n}")) < 1e-6 ? ("a", "b") : ("b", "a");
+            string[] run = [$"R{n}", $"T{n}", $"S{n}{onward}", $"F{n}{onward}"];
+            foreach (var (id, next) in run.Zip(run.Skip(1), (a, b) => (a, b)))
             {
-                Assert.True(X(result, fixture) > furthestRun,
-                    $"{fixture} is not at the far end of its branch");
+                Assert.Equal(Y(result, id), Y(result, next), 6);
+                Assert.True(X(result, next) > X(result, id), $"{next} is not beyond {id}");
+            }
+
+            string[] off = [$"T{n}", $"S{n}{branch}", $"F{n}{branch}"];
+            foreach (var (id, next) in off.Zip(off.Skip(1), (a, b) => (a, b)))
+            {
+                Assert.Equal(X(result, id), X(result, next), 6);
+                Assert.NotEqual(Y(result, id), Y(result, next), 6);
             }
         }
     }
