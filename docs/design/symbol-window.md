@@ -1,6 +1,6 @@
 # Symbol window
 
-Step 2 of the symbol editor: ribbon button, picture import, connection points and the Connectors tab. Drawing tools are step 3.
+Ribbon button, family list, drawing tools, picture import, connection points and the Connectors tab.
 
 - `SymbolSession` (Core) holds all state and rules and is unit-tested. The window only shows it and calls it.
 - `IFamilySource` (Core interface, Revit implementation in `Sync/`) supplies families. The window is modal and opened by a
@@ -27,3 +27,21 @@ Step 2 of the symbol editor: ribbon button, picture import, connection points an
 - A fill refers to the lines around it. In the file it has to repeat them; reading finds the repeated ones again when the other
   line is the same or longer and drawn earlier. A longer one that is drawn later is a thing of its own (the bar of a check valve).
 - Taking the fill out of part of a filled area adds a loop that runs the other way, because SVG fills by direction and WPF by parity.
+
+## Family first
+
+- The user thinks of a family and wants its symbol. So families are listed on the left, outside the tabs, and picking one opens
+  its symbol. A family without one shows a page that offers ways to give it one. The library is for symbols without a family.
+- A new or picked symbol goes to the picked family (`AssignFamily`) when it is saved, also under another name. Opening a symbol
+  from the library leaves the family, so nothing is assigned by accident.
+
+## Drawing (window)
+
+- `SymbolCanvas` has three systems of coordinates: screen, drawing and symbol. The view is set in drawing coordinates, which stay
+  put, so nothing jumps when the drawing grows. Ports are in symbol coordinates.
+- The view model wraps the session, the canvas holds only what is begun: a line without its end, a drag, the view.
+  Its parts: `.Drawing` mouse and keys, `.Dimensions` values and the field to type one, `.View` zoom, grid and rulers.
+- Children of the canvas stay through a redraw, because one of them can have the focus.
+- While a drag changes the drawing, `Refresh` updates only the drawing: the rest looks at the disk.
+- Rulers start at the top left corner of the symbol. All lengths go through `PaperLength`.
+- The title bar is #222933 in both themes (`SymbolEditorCaption`); Windows 10 only allows a dark one.

@@ -29,15 +29,17 @@ public interface ISymbolEditorDialogs
 
     /// <summary>True saves, false drops the changes, null stays.</summary>
     bool? AskToSave(string question);
+
+    bool Confirm(string question);
 }
 
 /// <summary>
 /// Shows a <see cref="SymbolSession"/> in the symbol window. The session holds the symbol and its rules;
 /// this holds what is only of the window: the tool, what is selected and pictures loaded for the screen.
+/// Which family and symbol are open is in the part <c>Families</c>, the drawing tools are in <c>Drawing</c>.
 /// </summary>
 public sealed partial class SymbolEditorViewModel : ObservableObject
 {
-    private const string AllTypes = "All types";
     private const string ObjectStyle = "Object style";
     private const string OwnColor = "Own color";
     private const int QuickPreviewSide = 512;
@@ -56,11 +58,14 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private SymbolSession _session = null!; // set by the first Start, in the constructor
 
-    public SymbolEditorViewModel(SettingsStore settings, IFamilySource? families, ISymbolEditorDialogs dialogs)
+    /// <param name="open">Family and type to open, in place of those of the selected component.</param>
+    public SymbolEditorViewModel(
+        SettingsStore settings, IFamilySource? families, ISymbolEditorDialogs dialogs, (string Family, string? Type)? open = null)
     {
         _settings = settings;
         _source = families;
         _dialogs = dialogs;
+        IsMetric = families?.IsMetric ?? RegionInfo.CurrentRegion.IsMetric;
         _optionsTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromMilliseconds(300) };
         _optionsTimer.Tick += (_, _) =>
         {
@@ -69,89 +74,17 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         };
 
         SymbolNames = settings.Symbols.CustomNames;
-        Families = families?.Families ?? [];
         foreach (var system in CommonSystems) Systems.Add(new PortSystem(system));
-
-        var selected = families?.Selected;
-        var links = settings.Symbols.Links;
-        if (selected is { } component && Families.Contains(component.Family))
-        {
-            // A type with a link of its own is edited by itself, else a change here would not reach the component.
-            var ownLink = links.Find(component.Family, component.Type)?.Type is not null;
-            ReadFamily(component.Family, component.Type, ownLink);
-        }
-
-        var linked = selected is { } s ? links.Find(s.Family, s.Type)?.Symbol : null;
-        var first = SymbolNames.FirstOrDefault(n => n.Equals(linked, StringComparison.OrdinalIgnoreCase)) ?? SymbolNames.FirstOrDefault();
-        if (first is null || !Start(session => session.Open(first), first)) Start(session => session.NewBlank());
+        ListFamilies(open?.Family);
+        OpenFirst(open);
+        ShowSelected();
     }
 
     // --- Which symbol
 
-    [ObservableProperty] private IReadOnlyList<string> _symbolNames = [];
-
-    /// <summary>The open symbol as it is called on disk, or null when it is new.</summary>
-    private string? _openName;
-
-    /// <summary>What the three lists show. For a moment after a click this is ahead of what is open.</summary>
-    private string? _shownSymbol, _shownFamily, _shownType;
-
-    public string? SelectedSymbol
-    {
-        get => _shownSymbol;
-        set
-        {
-            if (value is null || value == _shownSymbol) return;
-            _shownSymbol = value;
-            PickLater(() => Start(session => session.Open(value), value));
-        }
-    }
-
-    /// <summary>Acts on a click in a list later, because it can ask a question and the list is still handling the click.</summary>
-    private void PickLater(Action pick)
-    {
-        var refused = InputRefused; // the click also ended typing in a field
-        _dispatcher.BeginInvoke(() =>
-        {
-            try
-            {
-                if (!refused) pick();
-                Refresh();
-            }
-            finally
-            {
-                ShowSelected();
-            }
-        });
-    }
-
-    /// <summary>
-    /// Has the lists show what is open, also after the user stayed or it could not be opened.
-    /// Through null, because a list ignores a value that it was given before.
-    /// </summary>
-    private void ShowSelected()
-    {
-        _shownSymbol = _shownFamily = _shownType = null;
-        Raise();
-        SetShown();
-        Raise();
-
-        void Raise()
-        {
-            OnPropertyChanged(nameof(SelectedSymbol));
-            OnPropertyChanged(nameof(SelectedFamily));
-            OnPropertyChanged(nameof(SelectedType));
-        }
-    }
-
-    private void SetShown()
-    {
-        _shownSymbol = _openName;
-        _shownFamily = _familyName;
-        _shownType = _thisTypeOnly && _family?.Type is { } type ? type : AllTypes;
-    }
-
-    public string Title => $"Symbol editor: {_session.Name}";
+    public string Title => _familyName is null ? $"Symbol editor: {_session.Name}"
+        : IsEmpty ? $"Symbol editor: {_familyName}"
+        : $"Symbol editor: {_familyName} \u00B7 {_session.Name}";
 
     /// <summary>What was typed. The session may tidy it, which must not happen under the cursor.</summary>
     private string _nameText = "";
@@ -165,73 +98,6 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
             _nameText = value;
             Do(() => _session.Name = value);
         }
-    }
-
-    /// <summary>Whether the list on the left offers the built-in symbols to copy.</summary>
-    [ObservableProperty] private bool _isPickingBuiltIn;
-
-    [ObservableProperty] private IReadOnlyList<string> _builtInNames = [];
-
-    [ObservableProperty] private string? _selectedBuiltIn;
-
-    [RelayCommand]
-    private void NewBlank() => Start(session => session.NewBlank());
-
-    [RelayCommand]
-    private void NewFromPicture()
-    {
-        if (LoadPicture() is not { } loaded) return;
-        Start(session => session.NewFromPicture(loaded.Name, loaded.Picture, loaded.IsJpeg));
-    }
-
-    [RelayCommand]
-    private void PickBuiltIn()
-    {
-        var catalog = _settings.Symbols;
-        BuiltInNames = catalog.Names
-            .Where(n => !catalog.CustomNames.Contains(n, StringComparer.OrdinalIgnoreCase) && catalog.Get(n) is not null)
-            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
-        SelectedBuiltIn = null;
-        IsPickingBuiltIn = true;
-    }
-
-    [RelayCommand]
-    private void CancelBuiltIn() => IsPickingBuiltIn = false;
-
-    [RelayCommand]
-    private void CopyBuiltIn()
-    {
-        if (SelectedBuiltIn is { } name && Start(session => session.Open(name))) IsPickingBuiltIn = false;
-    }
-
-    /// <summary>Replaces the open symbol, after asking about unsaved changes. False when the user stays or it fails.</summary>
-    /// <param name="name">The symbol on disk that is opened, if any.</param>
-    private bool Start(Action<SymbolSession> open, string? name = null)
-    {
-        if (!ConfirmLeave()) return false;
-
-        // A new session, because the last save changed the catalog.
-        var session = new SymbolSession(_settings.SymbolFolder, _settings.Symbols);
-        Message = null;
-        try
-        {
-            using (Busy()) open(session);
-        }
-        catch (Exception ex) when (IsExpected(ex))
-        {
-            Message = ex.Message;
-            return false;
-        }
-
-        if (_session is not null) _session.Changed -= Refresh;
-        _session = session;
-        _session.Changed += Refresh;
-        _openName = name;
-        _files.Clear();
-        SelectedPort = -1;
-        Tool = EditTool.Select;
-        SetSessionFamily();
-        return true;
     }
 
     /// <summary>Asks about unsaved changes. False when the user wants to stay.</summary>
@@ -268,22 +134,35 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     }
 
     /// <summary>Why the symbol cannot be saved, or null.</summary>
-    public string? Problem => _session.Problem;
+    public string? Problem => IsEmpty ? null : _session.Problem;
 
     /// <summary>What saving does that the user may not expect, or null.</summary>
-    public string? Notice => _session.Notice;
+    public string? Notice => IsEmpty ? null : _session.Notice;
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
-    private void Undo() => Do(_session.Undo);
-    private bool CanUndo() => _session.CanUndo || _pendingOptions is not null;
+    private void Undo()
+    {
+        Do(_session.Undo);
+        Stepped?.Invoke(true);
+    }
+
+    /// <summary>Raised after undo (true) and redo, for a line that is being drawn on.</summary>
+    public event Action<bool>? Stepped;
+
+    private bool CanUndo() => !IsEmpty && (_session.CanUndo || _pendingOptions is not null);
 
     [RelayCommand(CanExecute = nameof(CanRedo))]
-    private void Redo() => Do(_session.Redo);
-    private bool CanRedo() => _session.CanRedo;
+    private void Redo()
+    {
+        Do(_session.Redo);
+        Stepped?.Invoke(false);
+    }
+
+    private bool CanRedo() => !IsEmpty && _session.CanRedo;
 
     [RelayCommand(CanExecute = nameof(CanSave))]
     private void Save() => TrySave();
-    private bool CanSave() => Problem is null;
+    private bool CanSave() => !IsEmpty && Problem is null;
 
     private bool TrySave()
     {
@@ -299,6 +178,8 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         {
             using (Busy())
             {
+                // Another name makes another symbol, and the family goes along with it.
+                if (_family is not null && !_session.IsAssigned) _session.AssignFamily();
                 Directory.CreateDirectory(_settings.SymbolFolder);
                 _session.Save(PictureFile.WritePng);
                 _files.Clear();
@@ -315,8 +196,8 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
 
         Message = null;
         _openName = _session.Name;
-        _savedLinks = _session.LinkedPorts;
         SymbolNames = _settings.Symbols.CustomNames;
+        UpdateFamilies();
         Refresh();
         ShowSelected();
         return true;
@@ -360,9 +241,20 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     /// <summary>Shows the session as it is now.</summary>
     private void Refresh()
     {
+        ForgetMeasurements();
+        if (IsDragging)
+        {
+            // The rest follows when the mouse is released: it includes a look at the disk.
+            ShowDrawing();
+            OnPropertyChanged(nameof(Width));
+            OnPropertyChanged(nameof(Height));
+            return;
+        }
+
         var glyph = _session.Glyph;
         if (_session.Name.Trim() != _nameText.Trim()) _nameText = _session.Name;
         if (SelectedPort >= glyph.Ports.Count) SelectedPort = -1;
+        KeepSelection();
 
         while (Ports.Count > glyph.Ports.Count) Ports.RemoveAt(Ports.Count - 1);
         while (Ports.Count < glyph.Ports.Count) Ports.Add(new PortItemViewModel(this, Ports.Count));
@@ -375,6 +267,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         PortChoice[] choices = [new(null), .. glyph.Ports.Where(p => p.Name is not null).Select(p => new PortChoice(p.Name))];
         if (!choices.SequenceEqual(PortChoices)) PortChoices = choices;
 
+        ListChoices();
         SetShown();
         ShowDrawing();
         OnPropertyChanged(string.Empty); // all properties
@@ -388,6 +281,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
         SaveCommand.NotifyCanExecuteChanged();
+        AlignCommand.NotifyCanExecuteChanged();
     }
 
     // --- The drawing
@@ -414,7 +308,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
 
         var images = glyph.Images.Select(i => picture ?? (i.File is { } file ? FromFile(file) : null)).ToList();
         Drawing = new SymbolDrawing(glyph, images,
-            ToColor(EffectiveOutline, Color.Black), ToColor(EffectiveFill, Color.White));
+            ToColor(EffectiveOutline, Color.Black), ToColor(EffectiveFill, Color.White), _session.Origin);
     }
 
     private ImageSource? FromFile(string file)
@@ -442,18 +336,20 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         set => SetSize(value, Height, height => _session.Resize(_session.Glyph.Width, height, KeepProportions));
     }
 
-    private static string SizeText(double value) => NumberText.Of(Math.Round(value, 2)) ?? "";
+    /// <summary>Whether lengths show in millimeters: as in the project, else as Windows is set.</summary>
+    public bool IsMetric { get; }
+
+    private string SizeText(double units) => PaperLength.Format(units, IsMetric);
 
     private void SetSize(string text, string shown, Action<double> resize)
     {
         if (text.Trim() == shown) return;
-        Do(() =>
-        {
-            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var value) || !(value > 0) || double.IsInfinity(value))
-                throw new FormatException("Enter a number above 0.");
-            resize(value);
-        });
+        Do(() => resize(ParseLength(text)));
     }
+
+    private double ParseLength(string text) => PaperLength.TryParse(text, IsMetric, out var units) && units > 0
+        ? units
+        : throw new FormatException(IsMetric ? "Enter a length on paper, such as 19 mm or 1.9 cm." : "Enter a length on paper, such as 3/4 or 19 mm.");
 
     public IReadOnlyList<string> ColorChoices { get; } = [ObjectStyle, OwnColor];
 
@@ -666,44 +562,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         }
     }
 
-    // --- Tools and edge ports
-
-    [ObservableProperty] private EditTool _tool;
-
-    partial void OnToolChanged(EditTool value) => ShowDrawing();
-
-    public bool IsSelectTool => Tool == EditTool.Select;
-    public bool IsPortTool => Tool == EditTool.Port;
-    public bool IsPickColorTool => Tool == EditTool.PickColor;
-
-    public string Hint => Tool switch
-    {
-        EditTool.Port => "Click anywhere on or in the symbol. Esc ends.",
-        EditTool.PickColor => "Click the background color in the picture. Esc cancels.",
-        _ => "Drag an edge port to move it. Delete removes it.",
-    };
-
-    [RelayCommand]
-    private void SetTool(EditTool tool)
-    {
-        // A second click on Pick color switches it off.
-        Tool = tool == EditTool.PickColor && Tool == tool ? EditTool.Select : tool;
-        // Always, because a click on a toggle button changes it even when the tool stays.
-        OnPropertyChanged(nameof(IsSelectTool));
-        OnPropertyChanged(nameof(IsPortTool));
-        OnPropertyChanged(nameof(IsPickColorTool));
-        OnPropertyChanged(nameof(Hint));
-    }
-
-    /// <summary>What Esc does. False when there was nothing to leave.</summary>
-    public bool Escape()
-    {
-        if (IsPickingBuiltIn) IsPickingBuiltIn = false;
-        else if (Tool != EditTool.Select) SetTool(EditTool.Select);
-        else if (SelectedPort >= 0) SelectedPort = -1;
-        else return false;
-        return true;
-    }
+    // --- Edge ports
 
     public ObservableCollection<PortItemViewModel> Ports { get; } = [];
     public ObservableCollection<PortSystem> Systems { get; } = [new(null)];
@@ -712,8 +571,13 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
 
     /// <summary>Position of the selected port, or -1.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedPortItem), nameof(HasSelectedPort))]
+    [NotifyPropertyChangedFor(nameof(SelectedPortItem), nameof(HasSelectedPort), nameof(Hint))]
     private int _selectedPort = -1;
+
+    partial void OnSelectedPortChanged(int value)
+    {
+        if (value >= 0) Select([]);
+    }
 
     public PortItemViewModel? SelectedPortItem => SelectedPort >= 0 && SelectedPort < Ports.Count ? Ports[SelectedPort] : null;
     public bool HasSelectedPort => SelectedPortItem is not null;
@@ -727,6 +591,9 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     });
 
     public void MovePort(int port, double x, double y) => Do(() => _session.MovePort(port, x, y));
+
+    /// <summary>Has the line of a port leave to another side.</summary>
+    public void TurnPort(int port, Side side) => EditPort(port, _session.Glyph.Ports[port] with { Side = side });
 
     public void EditPort(int port, GlyphPort value) => Do(() => _session.EditPort(port, value));
 
@@ -744,46 +611,17 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     private FamilyDetails? _family;
     private string? _familyName;
     private bool _thisTypeOnly;
-    /// <summary>The links as they are on disk, to know whether another family can be picked without loss.</summary>
-    private IReadOnlyList<string?> _savedLinks = [];
-
-    public IReadOnlyList<string> Families { get; }
-    public bool HasFamilies => Families.Count > 0;
-
     /// <summary>Why there is nothing to link, or null.</summary>
     public string? NoConnectorsText =>
         _source is null ? "Open a project to link the connectors of its families to this symbol."
-        : !HasFamilies ? "This project has no families with connectors."
-        : _familyName is null ? "Pick a family to link its connectors to this symbol."
-        : _family is null ? $"The connectors of {_familyName} could not be read."
-        : _family.Connectors.Count == 0 ? $"{_familyName} has no connectors."
+        : _families.Count == 0 ? "This project has no families with connectors."
+        : _familyName is null ? "Pick a family on the left to link its connectors to its symbol."
+        : IsEmpty ? $"{_familyName} has no symbol of its own yet. Give it one on the Symbol tab first."
+        : _isUnreadable ? $"The connectors of {_familyName} could not be read."
+        : _family!.Connectors.Count == 0 ? $"{_familyName} has no connectors."
         : null;
 
     public bool HasConnectors => NoConnectorsText is null;
-
-    public string? SelectedFamily
-    {
-        get => _shownFamily;
-        set
-        {
-            if (value is null || value == _shownFamily) return;
-            _shownFamily = value;
-            PickLater(() => PickFamily(value, null));
-        }
-    }
-
-    public IReadOnlyList<string> Types { get; private set; } = [AllTypes];
-
-    public string? SelectedType
-    {
-        get => _shownType;
-        set
-        {
-            if (value is null || value == _shownType) return;
-            _shownType = value;
-            PickLater(() => PickFamily(_familyName, value == AllTypes ? null : value));
-        }
-    }
 
     public ObservableCollection<ConnectorItemViewModel> Connectors { get; } = [];
     [ObservableProperty] private IReadOnlyList<PortChoice> _portChoices = [new(null)];
@@ -837,46 +675,12 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     [RelayCommand]
     private void ClearLinks() => Do(_session.ClearLinks);
 
-    private void PickFamily(string? family, string? type)
-    {
-        if (family is null || !ConfirmLinks()) return;
-        Message = null;
-        ReadFamily(family, type, type is not null);
-        SetSessionFamily();
-    }
-
-    /// <summary>Links belong to one family, so changed ones are saved or dropped before another is picked.</summary>
-    private bool ConfirmLinks()
-    {
-        CommitOptions();
-        if (!_session.IsDirty || _savedLinks.SequenceEqual(_session.LinkedPorts)) return true;
-        switch (_dialogs.AskToSave($"Save {_session.Name} with the changed links of {_familyName}? No drops only the changes to the links."))
-        {
-            case true:
-                return TrySave();
-            case false:
-                _session.DropLinkChanges();
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private void ReadFamily(string family, string? type, bool thisTypeOnly)
-    {
-        using (Busy()) _family = _source!.Read(family, type);
-        _familyName = family;
-        _thisTypeOnly = thisTypeOnly && _family is not null;
-        Types = [AllTypes, .. _family?.Types ?? []];
-    }
-
     private void SetSessionFamily()
     {
         // Emptied first, because the session may tell about the change before this is done.
         SelectedConnector = -1;
         Connectors.Clear();
         _session.SetFamily(_family, _thisTypeOnly);
-        _savedLinks = _session.LinkedPorts;
         foreach (var connector in _family?.Connectors ?? [])
             Connectors.Add(new ConnectorItemViewModel(this, Connectors.Count, connector));
         Refresh();
@@ -893,10 +697,11 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     {
         get
         {
-            if (Tab == 0) return Count(Ports.Count, "edge port");
-            if (_family is null) return "";
+            if (IsEmpty) return "";
+            var unsaved = _session.IsDirty ? " \u00B7 not saved" : "";
+            if (Tab == 0 || _family is null) return Count(Ports.Count, "edge port") + unsaved;
             var linked = _session.LinkedPorts.Count(p => p is not null);
-            return $"{linked} of {Count(Connectors.Count, "connector")} linked \u00B7 used by {Count(_family.PlacedCount, "placed component")}";
+            return $"{linked} of {Count(Connectors.Count, "connector")} linked \u00B7 used by {Count(_family.PlacedCount, "placed component")}{unsaved}";
         }
     }
 

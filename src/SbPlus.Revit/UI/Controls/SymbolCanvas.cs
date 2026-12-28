@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Brush = System.Windows.Media.Brush;
 using SbPlus.Core.Symbols;
 using Color = Microsoft.Msagl.Drawing.Color;
 using FormattedText = System.Windows.Media.FormattedText;
@@ -17,11 +18,14 @@ namespace SbPlus.Revit.UI.Controls;
 /// The symbol with its edge ports, to edit them or, with <see cref="IsLinking"/>, to link the connectors
 /// of a family to them. Turns the mouse into calls to the view model and draws what that holds.
 /// </summary>
-public sealed class SymbolCanvas : SymbolPreview
+/// <remarks>
+/// Three systems of coordinates: the screen (this canvas), the drawing, which stays put while the user draws, and the
+/// symbol, whose zero is the centre of its box and so moves when the drawing grows. Edge ports are in the last one.
+/// </remarks>
+public sealed partial class SymbolCanvas : SymbolPreview
 {
     private const double GrabDistance = 10;
     private const double SnapDistance = 8;
-    private const double DragStart = 3;
 
     private static readonly Color PortColor = new(232, 89, 12);
     private static readonly Color PortTextColor = new(163, 60, 0);
@@ -31,17 +35,23 @@ public sealed class SymbolCanvas : SymbolPreview
     public static readonly DependencyProperty EditorProperty = DependencyProperty.Register(
         nameof(Editor), typeof(SymbolEditorViewModel), typeof(SymbolCanvas), new PropertyMetadata(null, OnEditorChanged));
 
-    private readonly Overlay _overlay;
+    private readonly Overlay _overlay, _under;
     private readonly List<(Rect Place, int Connector)> _connectors = [];
-    private int _dragged = -1;
-    private Point _pressed;
+    /// <summary>Where the names of the ports were drawn, by port.</summary>
+    private readonly List<Rect> _portLabels = [];
+
     /// <summary>Where the dragged port, or the one about to be added, would land.</summary>
     private (double X, double Y, Side Side)? _landing;
 
     public SymbolCanvas()
     {
         Focusable = true;
+        InputMethod.SetIsInputMethodEnabled(this, false); // letters are shortcuts here
+        _under = new Overlay(DrawUnder);
         _overlay = new Overlay(DrawOverlay);
+        Children.Insert(0, _under);
+        Children.Add(_overlay);
+        AddField();
     }
 
     public SymbolEditorViewModel? Editor
@@ -59,10 +69,10 @@ public sealed class SymbolCanvas : SymbolPreview
 
     protected override void Redraw()
     {
-        if (_dragged >= 0) ReleaseMouseCapture(); // the symbol changed under the drag
+        if (_drag is Drag.Port or Drag.Turn) ReleaseMouseCapture(); // the symbol changed under the drag
         base.Redraw();
         if (Drawing?.Images.Any(i => i is not null) == true) Background = Checkers(Palette.IsDark);
-        Children.Add(_overlay);
+        _under.InvalidateVisual();
         _overlay.InvalidateVisual();
     }
 
@@ -72,141 +82,29 @@ public sealed class SymbolCanvas : SymbolPreview
     private static void OnEditorChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var canvas = (SymbolCanvas)d;
-        if (e.OldValue is SymbolEditorViewModel old) old.PropertyChanged -= canvas.OnEditorPropertyChanged;
-        if (e.NewValue is SymbolEditorViewModel editor) editor.PropertyChanged += canvas.OnEditorPropertyChanged;
+        if (e.OldValue is SymbolEditorViewModel old)
+        {
+            old.PropertyChanged -= canvas.OnEditorPropertyChanged;
+            old.ViewReset -= canvas.ResetView;
+            old.Stepped -= canvas.OnStepped;
+        }
+
+        if (e.NewValue is SymbolEditorViewModel editor)
+        {
+            editor.PropertyChanged += canvas.OnEditorPropertyChanged;
+            editor.ViewReset += canvas.ResetView;
+            editor.Stepped += canvas.OnStepped;
+        }
+
         canvas._overlay.InvalidateVisual();
     }
 
     private void OnEditorPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        Cursor = !IsLinking && Editor!.Tool != EditTool.Select ? Cursors.Cross : null;
-        if (_dragged < 0) _landing = null;
+        if (e.PropertyName == nameof(SymbolEditorViewModel.ViewScale)) return;
+        if (!IsLinking) FollowTool(Editor!.Tool);
+        if (_drag != Drag.Port) _landing = null;
         _overlay.InvalidateVisual();
-    }
-
-    // --- Mouse and keyboard
-
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
-    {
-        base.OnMouseLeftButtonDown(e);
-        // Before anything else: this also ends typing in a field, which can still change the symbol.
-        Focus();
-        if (Editor is not { } editor || Drawing is null) return;
-        e.Handled = true;
-
-        var at = e.GetPosition(this);
-        var (x, y) = ToSymbol(at);
-        var port = PortAt(at);
-        if (IsLinking)
-        {
-            // Ports first: the line of one port can run over another.
-            var label = _connectors.FindLastIndex(c => c.Place.Contains(at));
-            if (port >= 0) editor.ClickPortToLink(port);
-            else if (label >= 0) editor.SelectedConnector = _connectors[label].Connector;
-        }
-        else if (editor.Tool == EditTool.PickColor)
-        {
-            editor.PickColorAt(x, y);
-        }
-        else if (port >= 0)
-        {
-            editor.SelectedPort = port;
-            _pressed = at;
-            if (CaptureMouse()) _dragged = port;
-        }
-        else if (editor.Tool == EditTool.Port)
-        {
-            editor.AddPort(x, y, SnapDistance / Scale);
-        }
-        else
-        {
-            editor.SelectedPort = -1;
-        }
-    }
-
-    protected override void OnMouseMove(MouseEventArgs e)
-    {
-        base.OnMouseMove(e);
-        if (Editor is not { } editor || Drawing is null || IsLinking) return;
-
-        var at = e.GetPosition(this);
-        var landing = _landing;
-        if (_dragged >= 0)
-        {
-            if (landing is not null || (at - _pressed).Length > DragStart) landing = Snap(editor, at);
-        }
-        else
-        {
-            landing = editor.Tool == EditTool.Port && PortAt(at) < 0 ? Snap(editor, at) : null;
-        }
-
-        if (landing == _landing) return;
-        _landing = landing;
-        _overlay.InvalidateVisual();
-    }
-
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
-    {
-        base.OnMouseLeftButtonUp(e);
-        if (_dragged < 0) return;
-        var (port, landing) = (_dragged, _landing);
-        ReleaseMouseCapture(); // forgets the drag
-        if (landing is { } to) Editor?.MovePort(port, to.X, to.Y);
-        e.Handled = true;
-    }
-
-    protected override void OnLostMouseCapture(MouseEventArgs e)
-    {
-        base.OnLostMouseCapture(e);
-        _dragged = -1;
-        _landing = null;
-        _overlay.InvalidateVisual();
-    }
-
-    protected override void OnMouseLeave(MouseEventArgs e)
-    {
-        base.OnMouseLeave(e);
-        if (_dragged >= 0 || _landing is null) return;
-        _landing = null;
-        _overlay.InvalidateVisual();
-    }
-
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        base.OnKeyDown(e);
-        if (IsLinking) return;
-        if (e.Key == Key.Escape && _dragged >= 0)
-        {
-            ReleaseMouseCapture();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Delete && _dragged < 0 && Editor is { SelectedPort: >= 0 } editor)
-        {
-            editor.RemovePortCommand.Execute(null);
-            e.Handled = true;
-        }
-    }
-
-    private (double X, double Y, Side Side) Snap(SymbolEditorViewModel editor, Point at)
-    {
-        var (x, y) = ToSymbol(at);
-        return editor.Snap(x, y, SnapDistance / Scale);
-    }
-
-    private (double X, double Y) ToSymbol(Point p) => ((p.X - ActualWidth / 2) / Scale, (p.Y - ActualHeight / 2) / Scale);
-
-    private Point ToScreen(double x, double y) => new(ActualWidth / 2 + x * Scale, ActualHeight / 2 + y * Scale);
-
-    private int PortAt(Point at)
-    {
-        var (nearest, distance) = (-1, GrabDistance);
-        for (var i = 0; i < Ports.Count; i++)
-        {
-            var d = (ToScreen(Ports[i].X, Ports[i].Y) - at).Length;
-            if (d <= distance) (nearest, distance) = (i, d);
-        }
-
-        return nearest;
     }
 
     // --- Drawing
@@ -215,23 +113,39 @@ public sealed class SymbolCanvas : SymbolPreview
     {
         _connectors.Clear();
         if (Editor is not { } editor || Drawing is null) return;
-        if (IsLinking) DrawLinks(dc, editor);
-        else if (editor.Tool != EditTool.PickColor) DrawPorts(dc, editor);
+        if (IsLinking)
+        {
+            DrawLinks(dc, editor);
+            return;
+        }
+
+        if (editor.Tool != EditTool.PickColor)
+        {
+            DrawSelection(dc, editor);
+            DrawPorts(dc, editor);
+            DrawDimensions(dc, editor);
+            DrawBegun(dc, editor);
+        }
+
+        DrawRulers(dc, editor);
     }
 
     private void DrawPorts(DrawingContext dc, SymbolEditorViewModel editor)
     {
+        _portLabels.Clear();
         for (var i = 0; i < Ports.Count; i++)
         {
             var port = Ports[i];
-            if (i == _dragged && _landing is { } landing) port = port with { X = landing.X, Y = landing.Y };
+            if (i == _draggedPort && _drag == Drag.Port && _landing is { } landing) port = port with { X = landing.X, Y = landing.Y };
+            if (i == _draggedPort && _drag == Drag.Turn && _turned is { } side) port = port with { Side = side };
             var selected = i == editor.SelectedPort;
-            DrawPort(dc, port, port.Name, PortColor, 1.5, isArrow: true, selected);
+            _portLabels.Add(DrawPort(dc, port, port.Name, PortColor, selected ? 2.5 : 1.5, isArrow: true, selected));
+            if (selected) DrawGrip(dc, LineOf(port).Tip);
         }
 
-        if (_dragged < 0 && _landing is { } next)
+        if (_drag != Drag.Port && _landing is { } next)
         {
-            var center = ToScreen(next.X, next.Y);
+            var center = SymbolToScreen(next.X, next.Y);
             dc.DrawEllipse(null, new Pen(GlyphDrawing.ToBrush(Palette.MapLine(PortColor)), 1.5), center, 6, 6);
         }
     }
@@ -251,6 +165,7 @@ public sealed class SymbolCanvas : SymbolPreview
 
             var label = DrawPort(dc, port, $"{editor.Connectors[connector].Number} \u00B7 {port.Name}",
                 selected ? MarkColor : LineColor, selected ? 4 : 2, isArrow: false, selected);
+            label.Union(LineRect(port));
             _connectors.Add((label, connector));
         }
 
@@ -272,16 +187,53 @@ public sealed class SymbolCanvas : SymbolPreview
         }
     }
 
-    /// <summary>Draws a port, its line out of the symbol when it has a color, and its text; returns the place of the last two.</summary>
-    private Rect DrawPort(DrawingContext dc, GlyphPort port, string? name, Color? lineColor, double thickness, bool isArrow, bool selected)
+    /// <summary>Where a port is on the screen and where the end of its line is.</summary>
+    private (Point Center, Vector Outward, Point Tip) LineOf(GlyphPort port, double beyond = 28)
     {
-        var center = ToScreen(port.X, port.Y);
         var (ox, oy) = port.Side switch { Side.Right => (1, 0), Side.Bottom => (0, 1), Side.Left => (-1, 0), _ => (0, -1) };
-        var outward = new Vector(ox, oy);
         var glyph = Drawing!.Glyph;
         var toEdge = ox != 0 ? glyph.Width / 2 - ox * port.X : glyph.Height / 2 - oy * port.Y;
-        var end = center + outward * (Math.Max(0, toEdge * Scale) + (lineColor is null ? 8 : 28));
+        var center = SymbolToScreen(port.X, port.Y);
+        var outward = new Vector(ox, oy);
+        return (center, outward, center + outward * (Math.Max(0, toEdge * Scale) + beyond));
+    }
 
+    /// <summary>The place on the screen that belongs to the line of a port, without its dot.</summary>
+    private Rect LineRect(GlyphPort port)
+    {
+        var (center, outward, tip) = LineOf(port);
+        var line = new Rect(center + outward * GrabDistance, tip);
+        line.Inflate(Math.Abs(outward.Y) * 6, Math.Abs(outward.X) * 6);
+        return line;
+    }
+
+    /// <summary>The port whose dot, or else whose arrow or name, is at a point of the screen, or -1.</summary>
+    private int PortAt(Point at, bool dotsOnly = false)
+    {
+        var (nearest, distance) = (-1, GrabDistance);
+        for (var i = 0; i < Ports.Count; i++)
+        {
+            var d = (SymbolToScreen(Ports[i].X, Ports[i].Y) - at).Length;
+            if (d <= distance) (nearest, distance) = (i, d);
+        }
+
+        for (var i = Ports.Count - 1; i >= 0 && nearest < 0 && !dotsOnly; i--)
+        {
+            if (LineRect(Ports[i]).Contains(at) || (i < _portLabels.Count && _portLabels[i].Contains(at))) nearest = i;
+        }
+
+        return nearest;
+    }
+
+    private (double X, double Y) ToSymbol(Point p) => ((p.X - Center.X) / Scale, (p.Y - Center.Y) / Scale);
+
+    private Point SymbolToScreen(double x, double y) => new(Center.X + x * Scale, Center.Y + y * Scale);
+
+    /// <summary>Draws a port, its line out of the symbol when it has a color, and its name; returns the place of the name.</summary>
+    private Rect DrawPort(DrawingContext dc, GlyphPort port, string? name, Color? lineColor, double thickness, bool isArrow, bool selected)
+    {
+        var (center, outward, end) = LineOf(port, lineColor is null ? 8 : 28);
+        var (ox, oy) = (outward.X, outward.Y);
         if (lineColor is { } color)
         {
             var pen = new Pen(GlyphDrawing.ToBrush(Palette.MapLine(color)), thickness);
@@ -304,16 +256,15 @@ public sealed class SymbolCanvas : SymbolPreview
         var place = new Rect(middle.X - text.Width / 2, middle.Y - text.Height / 2, text.Width, text.Height);
         dc.DrawText(text, place.TopLeft);
 
-        var line = new Rect(center + outward * GrabDistance, end);
-        line.Inflate(Math.Abs(oy) * 6, Math.Abs(ox) * 6);
-        place.Union(line);
         return place;
     }
 
-    private FormattedText Text(string text, Color color) => new(
+    private FormattedText Text(string text, Color color) => Text(text, GlyphDrawing.ToBrush(Palette.MapText(color)));
+
+    private FormattedText Text(string text, Brush brush, double smaller = 0) => new(
         text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
         new Typeface(TextElement.GetFontFamily(this), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-        TextElement.GetFontSize(this), GlyphDrawing.ToBrush(Palette.MapText(color)), VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        TextElement.GetFontSize(this) - smaller, brush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
 
     /// <summary>The usual pattern for what is transparent.</summary>
     private static Brush Checkers(bool isDark)
