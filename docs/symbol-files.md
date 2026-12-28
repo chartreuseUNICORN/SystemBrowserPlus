@@ -39,7 +39,7 @@ Positions are measured from the centre of the symbol: x to the right, y **down**
 | Field | Meaning |
 |---|---|
 | `width`, `height` | Required. Size of the symbol; a built-in valve is about 24 wide. |
-| `paths` | Line art. Give at least one path or image. |
+| `paths` | Line art. Give at least one path, image or text. |
 | `images` | Pictures, drawn behind the paths. |
 | `ports` | Connection points, one line each. Lines without a point of their own stop at the outline of the drawing. |
 | `texts` | Upright text at fixed places. |
@@ -56,7 +56,8 @@ capitals with the letter repeated before every point. `fill` is `None` (default)
 
 **Images.** Use `"file": "valve.png"` for a PNG or JPEG beside the symbol file, or `"typeImage": true` for the Type
 Image of the component's family type in Revit. `width` and `height` default to the size of the symbol, `x` and `y` to
-its centre. The picture keeps its proportions. When a type has no image, the paths are drawn alone; without paths
+its centre. The picture keeps its proportions. `"recolor": true` draws a PNG with a
+transparent background in the line colour of the component, whatever its own colours are. When a type has no image, the paths are drawn alone; without paths
 either, a plain frame is drawn.
 
 ```json
@@ -86,7 +87,7 @@ room for it.
 ## Linking a family to a symbol
 
 A file named `families.links` in the symbol folder gives a family its symbol and ties the family's connectors to the
-connection points. It wins over component rules. The symbol window that will write this file is not built yet.
+connection points. It wins over component rules. The symbol window writes this file.
 
 ```json
 {
@@ -106,7 +107,9 @@ connection points. It wins over component rules. The symbol window that will wri
 `id` is the connector's id in Revit and `port` the name of a connection point. Add `"type"` to an entry to give one
 family type a link of its own. A linked connector goes to its point even when the `system` or `flow` of the point says
 otherwise. When a change to the family gives a connector a new id, it is found again by `origin` and `direction`
-(`{ "x": 0, "y": 0, "z": 0 }`, in feet, in the family), or by `system` when only one connector has it.
+(`{ "x": 0, "y": 0, "z": 0 }`, in feet, in the family), or by `system` when only one connector has it. An `id` of -1 means that
+it was not known, so the connector is always found that way.
 
 `id` is required. A link to a symbol or port that does not exist, and a family or connector listed twice, is named in red
-like a mistake in a symbol file; the other links still work.
+like a mistake in a symbol file. An entry or connector with a mistake is left out and the other links still work, but the
+symbol window saves no links until the file is corrected.

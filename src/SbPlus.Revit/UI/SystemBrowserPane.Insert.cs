@@ -82,6 +82,12 @@ public partial class SystemBrowserPane
         var remove = new MenuItem { Header = $"Remove {MenuText(_viewModel!.ComponentName(node.Id))} from the model" };
         remove.Click += (_, _) => _ = _viewModel!.RemoveComponentAsync(node.Id);
         var menu = new ContextMenu { PlacementTarget = GraphPanel, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
+        if (EditSymbolItem(node.Id) is { } edit)
+        {
+            menu.Items.Add(edit);
+            menu.Items.Add(new Separator());
+        }
+
         menu.Items.Add(remove);
         menu.IsOpen = true;
 

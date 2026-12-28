@@ -50,7 +50,8 @@ public static class SymbolFile
     private sealed record PathDto(string? Data, GlyphFill Fill);
 
     /// <param name="File">A file beside the symbol file; ignored when <paramref name="TypeImage"/> is set.</param>
-    private sealed record ImageDto(string? File, bool TypeImage, double Width, double Height, double X, double Y);
+    private sealed record ImageDto(
+        string? File, bool TypeImage, double Width, double Height, double X, double Y, bool Recolor = false);
 
     private sealed record PortDto(
         string? Name, Side? Side, double At, PortFlow Flow, bool? Wide, double? X = null, double? Y = null, string? System = null);
@@ -66,7 +67,8 @@ public static class SymbolFile
         var dto = JsonSerializer.Deserialize<FileDto>(json, Options) ?? throw new FormatException("the file is empty");
         Require(dto.Width is > 0 and <= MaxSize && dto.Height is > 0 and <= MaxSize,
             $"width and height must be between 0 and {MaxSize}");
-        Require(dto.Paths is { Count: > 0 } || dto.Images is { Count: > 0 }, "the symbol needs at least one path or image");
+        Require(dto.Paths is { Count: > 0 } || dto.Images is { Count: > 0 } || dto.Texts is { Count: > 0 },
+            "the symbol needs at least one path, image or text");
         RequireEntries(dto.Paths, "paths");
         RequireEntries(dto.Images, "images");
         RequireEntries(dto.Ports, "ports");
@@ -115,11 +117,13 @@ public static class SymbolFile
             OutlineColor = glyph.OutlineColor,
             FillColor = glyph.FillColor,
             Outline = glyph.Outline,
-            Paths = glyph.Paths.Select(p => new PathDto(p.Data, p.Fill)).ToList(),
+            Paths = glyph.Paths.Select(p => new PathDto(
+                p.X == 0 && p.Y == 0 ? p.Data : PathScale.Apply(p.Data, 1, 1, p.X, p.Y), p.Fill)).ToList(),
             Images = glyph.Images.Count == 0 ? null : glyph.Images.Select(i =>
-                new ImageDto(Path.GetFileName(i.File), i.File is null, i.Width, i.Height, i.X, i.Y)).ToList(),
+                new ImageDto(Path.GetFileName(i.File), i.File is null, i.Width, i.Height, i.X, i.Y, i.Recolor && i.File is not null)).ToList(),
             Ports = glyph.Ports.Select(p => ToDto(p, glyph)).ToList(),
             Texts = glyph.Texts.Count == 0 ? null : glyph.Texts.Select(t => new TextDto(t.Format, t.X, t.Y, t.Size)).ToList(),
+            Anchors = glyph.Anchors.Count == 0 ? null : glyph.Anchors.ToDictionary(a => a.Key, a => new[] { a.Value.X, a.Value.Y }),
         }, Options);
     }
 
@@ -166,6 +170,9 @@ public static class SymbolFile
     private static GlyphImage Image(ImageDto image, string folder, FileDto symbol)
     {
         double width = image.Width > 0 ? image.Width : symbol.Width, height = image.Height > 0 ? image.Height : symbol.Height;
+        // Both are opaque as a rule, and a stencil without transparency is a solid block.
+        Require(!image.Recolor || !image.TypeImage && image.File?.EndsWith(".png", StringComparison.OrdinalIgnoreCase) != false,
+            "\"recolor\" only works with a PNG \"file\" that has a transparent background");
         if (image.TypeImage) return new GlyphImage(null, width, height, image.X, image.Y);
 
         Require(!string.IsNullOrWhiteSpace(image.File), "an image needs \"file\" or \"typeImage\": true");
@@ -176,7 +183,7 @@ public static class SymbolFile
         // On .NET Framework, Path.Combine throws for a character that no path can have.
         Require((folder + image.File).IndexOfAny(Path.GetInvalidPathChars()) < 0 && File.Exists(Path.Combine(folder, image.File)),
             $"image \"{image.File}\" is not in the symbol folder");
-        return new GlyphImage(Path.Combine(folder, image.File), width, height, image.X, image.Y);
+        return new GlyphImage(Path.Combine(folder, image.File), width, height, image.X, image.Y, image.Recolor);
     }
 
     /// <summary>

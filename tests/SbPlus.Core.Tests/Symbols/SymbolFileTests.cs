@@ -72,7 +72,7 @@ public sealed class SymbolFileTests : IDisposable
 
     [Theory]
     [InlineData("""{ "width": 0, "height": 5, "paths": [ { "data": "M 0 0" } ] }""", "width and height")]
-    [InlineData("""{ "width": 5, "height": 5 }""", "at least one path or image")]
+    [InlineData("""{ "width": 5, "height": 5 }""", "at least one path, image or text")]
     [InlineData("""{ "width": 5, "height": 5, "paths": [ { "data": "M 0 0 C 1 2 3 4 5 6" } ] }""", "commands M, L, A and Z")]
     [InlineData("""{ "width": 5, "height": 5, "paths": [ { "data": "M 0 0 L 1" } ] }""", "L needs 2 numbers")]
     [InlineData("""{ "width": 5, "height": 5, "paths": [ { "data": "M 0 0 1 1" } ] }""", "repeat the command")]
@@ -155,6 +155,44 @@ public sealed class SymbolFileTests : IDisposable
         Assert.Single(placement.Glyph!.Paths);
         SchematicLayoutEngine.Layout(graph, (_, _) => (10, 10));
         Assert.DoesNotContain("<image", SymbolSvg.Render(graph));
+    }
+
+    [Fact]
+    public void ARecoloredPicture_TakesTheLineColor_InTheSvgAndInTheFile()
+    {
+        File.WriteAllBytes(Path.Combine(_folder, "a.png"), [1, 2, 3]);
+        Save("Art.json", """{ "width": 30, "height": 20, "images": [ { "file": "a.png", "recolor": true }, { "file": "a.png", "x": 5, "recolor": true } ] }""");
+        var catalog = SymbolCatalog.Load(_folder);
+        var glyph = catalog.Get("Art")!;
+        Assert.Equal(glyph.Images, SymbolFile.Parse(SymbolFile.Write(glyph), _folder).Images);
+        Assert.All(glyph.QuarterTurned().Images, i => Assert.True(i.Recolor));
+        Assert.DoesNotContain("recolor", SymbolFile.Write(glyph with { Images = [glyph.Images[0] with { Recolor = false }] }));
+
+        var (graph, placement) = Attach(Node(), catalog, "Art");
+        SchematicLayoutEngine.Layout(graph, (_, _) => (10, 10));
+        var svg = SymbolSvg.Render(graph);
+        var id = $"recolor-{placement.Stroke.R:X2}{placement.Stroke.G:X2}{placement.Stroke.B:X2}";
+        Assert.Equal(2, svg.Split($"<filter id=\"{id}\"").Length);
+        Assert.Equal(3, svg.Split($"filter=\"url(#{id})\"").Length);
+    }
+
+    [Theory]
+    [InlineData("\"typeImage\": true")]
+    [InlineData("\"file\": \"a.jpg\"")]
+    public void RecoloringAnOpaquePicture_IsRefused(string image) => Assert.Contains("recolor", Assert.Throws<FormatException>(() =>
+        SymbolFile.Parse($$"""{ "width": 30, "height": 20, "images": [ { {{image}}, "recolor": true } ] }""", _folder)).Message);
+
+    [Fact]
+    public void Write_KeepsAnchorsAndMovedPaths()
+    {
+        var glyph = new SymbolGlyph
+        {
+            Width = 20, Height = 20, Paths = [new GlyphPath("M -5 0 A 5 5 0 1 1 5 0 Z", X: 2, Y: -3)],
+            Anchors = new Dictionary<string, (double, double)> { ["bus"] = (1, -10) },
+        };
+        var read = SymbolFile.Parse(SymbolFile.Write(glyph), _folder);
+        Assert.Equal("M -3 -3 A 5 5 0 1 1 7 -3 Z", read.Paths[0].Data);
+        Assert.Equal(glyph.Anchors, read.Anchors);
     }
 
     [Fact]

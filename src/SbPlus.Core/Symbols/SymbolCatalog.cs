@@ -77,7 +77,11 @@ public sealed class SymbolCatalog
         var links = FamilyLinks.None;
         try
         {
-            if (Directory.Exists(folder)) links = FamilyLinks.Load(folder);
+            if (Directory.Exists(folder))
+            {
+                links = FamilyLinks.Load(folder, out var skipped);
+                problems.AddRange(skipped.Select(s => $"{FamilyLinks.FileName}: {s}"));
+            }
         }
         catch (Exception ex)
         {

@@ -19,6 +19,16 @@ public static class SelectedSystems
     public static bool Any(Document doc, IEnumerable<ElementId> elementIds) =>
         elementIds.Any(id => doc.GetElement(id) is { } element && Memberships(element).Any());
 
+    /// <summary>
+    /// Family and type of the first component with connectors, in a system or not. Doors and furniture are
+    /// families too, but no schematic draws them.
+    /// </summary>
+    public static (string Family, string? Type)? FirstFamily(Document doc, IEnumerable<ElementId> elementIds) =>
+        doc.IsFamilyDocument ? null : elementIds.Select(doc.GetElement).OfType<FamilyInstance>()
+            .Where(i => i.Symbol?.Family is not null && ConnectorsOf(i, i) is { IsEmpty: false })
+            .Select(i => ((string, string?)?)(i.Symbol.FamilyName, i.Symbol.Name))
+            .FirstOrDefault();
+
     public static SystemChoice? Read(UIDocument uidoc) =>
         SystemChoice.From(uidoc.Selection.GetElementIds()
             .Select(id => uidoc.Document.GetElement(id))

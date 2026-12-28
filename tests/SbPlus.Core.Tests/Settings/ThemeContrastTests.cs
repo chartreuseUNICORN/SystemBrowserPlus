@@ -37,6 +37,7 @@ public class ThemeContrastTests
 
         Check(theme, "SbTextForeground", "SbControlHover", Text);
         Check(theme, "SbTextForeground", "SbControlPressed", Text);
+        Check(theme, "SbTextForeground", "SbAttention", Text);
         Check(theme, "SbAccentText", "SbAccent", Text);
     }
 

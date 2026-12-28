@@ -461,6 +461,54 @@ First step of the symbol editor: symbol files only, no window yet. Format: `docs
       appearance is read; others use the shading colour.
 - [ ] Reload the family with a moved connector: its pipe still goes to the same point.
 
+### 35. Symbol window: live check (human, ~20 min, in 2024 and 2025)
+
+Second step of the symbol editor. The window has been opened outside Revit only, driven by code: mouse, keyboard and
+the file picker are untried.
+
+- [ ] The ribbon button opens the window. With a chiller selected, Connectors shows that family and type.
+- [ ] Import a JPEG and a BMP of line art. The background goes away, the slider updates the previews, and Recolor
+      follows the line colour in the pane, in dark mode, on the critical path, and in PNG and SVG.
+- [ ] Place ports on the edge and inside, drag one, give one a system. Save: the open drawing redraws.
+- [ ] Link every connector and save. Each pipe ends at its port.
+- [ ] Pick a family that is loaded but not placed: its connectors are listed, and the model has no new undo entry.
+      Do the same with a family that needs a host.
+- [ ] After a family document was read in the background, the pane still shows its drawing.
+- [ ] Type a wrong size, then Ctrl+S: the message stays and nothing is saved. Cancel on the unsaved changes question
+      keeps the symbol selected in the list.
+- [ ] Delete a port with the mouse and undo it.
+- [ ] Change an open symbol's file in a text editor, then save in the window: it refuses and suggests another name.
+- [ ] Name a symbol Pump: the footer says that it replaces the built-in symbol.
+- [ ] Electrical families without pipe or duct connectors show no connectors: a circuit is not tied to one, so a link
+      would do nothing.
+
+### 36. Symbol window, families first and drawing tools: live check (human, ~30 min, in 2024 and 2025)
+
+None of this has run on Windows yet. Check in the light and the dark theme.
+
+Families
+- [ ] The title bar is #222933 with white text on Windows 11, and dark on Windows 10.
+- [ ] With a component selected, its family is picked, scrolled into view and its symbol is open. Search works, and typing
+      in it does not switch tools. Cancel on the unsaved question puts the list back.
+- [ ] For a family without a symbol, try drawing, a picture, a copy and an existing symbol, then save: the name under the
+      family changes and the drawing in the pane uses it. Automatic asks, then takes it away. Repeat for one type.
+- [ ] Modify tab: Symbol Editor shows only while a component with connectors is selected, "Show in SystemBrowser+" only
+      while the selection has a system. Neither comes back after changing between selections.
+- [ ] Right-click a component in the pane, choose "Edit symbol of ...": the window opens with its family and type. After a
+      save the pane redraws. A right-click on a pipe or on nothing shows no menu.
+
+Drawing
+- [ ] Draw a chain of lines, and end it with Enter, Esc, a double click, a right-click and by closing it. Undo in mid-chain.
+- [ ] While drawing type `3/4`, Tab, `45`, Enter. Type a radius for a circle, then a wrong value: it says why.
+- [ ] Click a dimension: Enter applies, Esc cancels, a click elsewhere applies. The focus returns to the drawing.
+- [ ] Move shapes and drag grips; Esc or Alt+Tab in mid-drag. Each drag is one undo step.
+- [ ] Window selection both ways, Ctrl+click, arrow keys, Delete, every align button, fills and text with `{Mark}`.
+- [ ] The wheel zooms at the cursor, the middle button pans, a double click fits. Drawing past the edge does not move the
+      view. Rulers and grid look right at 125% and 150% display scaling.
+- [ ] Select an edge port by its arrow, turn it by the grip at the tip, move it by the dot.
+- [ ] Lengths are metric in a metric project, and follow Windows without a project.
+- [ ] To Sheet places the drawing at full size: a symbol of 1 inch measures 1 inch on the sheet. A large one says so.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

@@ -111,6 +111,57 @@ internal static class ConnectorEndpointReader
     }
 
     /// <summary>
+    /// The system a connector is made for, spelled as in <see cref="ReadSystem"/>. Null when it takes
+    /// any system, as those of fittings do, or cannot be read.
+    /// </summary>
+    public static string? ReadOwnClassification(Connector connector)
+    {
+        try
+        {
+            var name = connector.Domain switch
+            {
+                Domain.DomainPiping => SystemName(connector.PipeSystemType.ToString()),
+                Domain.DomainHvac => SystemName(connector.DuctSystemType.ToString()),
+                Domain.DomainElectrical => SystemName(connector.ElectricalSystemType.ToString()),
+                _ => null,
+            };
+            // Revit documents the type of an unconnected connector as undefined; the family still knows it.
+            return name ?? DeclaredClassification(connector);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? DeclaredClassification(Connector connector)
+    {
+        BuiltInParameter? parameter = connector.Domain switch
+        {
+            Domain.DomainPiping => BuiltInParameter.RBS_PIPE_CONNECTOR_SYSTEM_CLASSIFICATION_PARAM,
+            Domain.DomainHvac => BuiltInParameter.RBS_DUCT_CONNECTOR_SYSTEM_CLASSIFICATION_PARAM,
+            _ => null,
+        };
+        return parameter is { } id
+            && connector.GetMEPConnectorInfo() is MEPFamilyConnectorInfo info
+            && info.GetConnectorParameterValue(new ElementId(id)) is IntegerParameterValue value
+                ? SystemName((MEPSystemClassification)value.Value)
+                : null;
+    }
+
+    /// <summary>A family's classification, spelled as the system types that <see cref="ReadSystem"/> gives.</summary>
+    internal static string? SystemName(MEPSystemClassification classification) => SystemName(classification.ToString());
+
+    private static string? SystemName(string type) => type switch
+    {
+        "UndefinedSystemType" or "UndefinedSystemClassification" or "Fitting" or "Global" => null,
+        // Families name these apart from the circuits they end up on.
+        "DataCircuit" => nameof(ElectricalSystemType.Data),
+        "PowerBalanced" or "PowerUnBalanced" => nameof(ElectricalSystemType.PowerCircuit),
+        _ => type,
+    };
+
+    /// <summary>
     /// Both ends of the connection from <paramref name="here"/> to <paramref name="there"/>, tagged
     /// with the system of <paramref name="here"/>.
     /// </summary>
@@ -145,7 +196,7 @@ internal static class ConnectorEndpointReader
         catch { return null; }
     }
 
-    private static FlowDirection MapDirection(FlowDirectionType direction) => direction switch
+    internal static FlowDirection MapDirection(FlowDirectionType direction) => direction switch
     {
         FlowDirectionType.In => FlowDirection.In,
         FlowDirectionType.Out => FlowDirection.Out,
@@ -153,6 +204,6 @@ internal static class ConnectorEndpointReader
         _ => FlowDirection.Unknown,
     };
 
-    private static Vector3? ToVector(XYZ? xyz) =>
+    internal static Vector3? ToVector(XYZ? xyz) =>
         xyz is null ? null : new Vector3(xyz.X, xyz.Y, xyz.Z);
 }

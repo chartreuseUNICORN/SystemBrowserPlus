@@ -87,6 +87,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             }, System.Windows.Threading.DispatcherPriority.Background);
         GraphPanel.MouseMove += OnGraphMouseMove;
         ListenForEdits();
+        ListenForSymbolMenu(); // last, because other handlers of a right-click come first
 
         viewModel.StartSelectionPolling();
         viewModel.StartParameterPolling();
@@ -238,6 +239,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     {
         if (_viewModel is null || _viewer is null) return;
         if (_viewModel.IsInspectMode) return;
+        // Clicks in a menu that was opened on the drawing come here too.
+        if (e.OriginalSource is Visual source && PresentationSource.FromVisual(source) != PresentationSource.FromVisual(GraphPanel)) return;
 
         var obj = _viewer.ObjectUnderMouseCursor;
         if (obj?.DrawingObject is Node node)

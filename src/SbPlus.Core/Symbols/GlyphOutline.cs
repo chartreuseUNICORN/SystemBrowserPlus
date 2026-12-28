@@ -11,7 +11,7 @@ internal static class GlyphOutline
     /// <summary>Straight pieces a full circle is divided into.</summary>
     private const int CirclePieces = 72;
 
-    private readonly record struct Piece(double X1, double Y1, double X2, double Y2);
+    internal readonly record struct Piece(double X1, double Y1, double X2, double Y2);
 
     /// <summary>Moves a point on the edge of the turned symbol straight inwards onto its outline.</summary>
     public static Attachment Reach(SymbolGlyph glyph, int quarterTurns, Attachment at)
@@ -77,6 +77,12 @@ internal static class GlyphOutline
         }
 
         foreach (var path in glyph.Paths) AddPath(result, path.Data, path.X, path.Y);
+        AddImages(result, glyph);
+        return result;
+    }
+
+    internal static void AddImages(List<Piece> result, SymbolGlyph glyph)
+    {
         foreach (var image in glyph.Images)
         {
             double left = image.X - image.Width / 2, right = image.X + image.Width / 2;
@@ -86,11 +92,9 @@ internal static class GlyphOutline
             result.Add(new Piece(right, bottom, left, bottom));
             result.Add(new Piece(left, bottom, left, top));
         }
-
-        return result;
     }
 
-    private static void AddPath(List<Piece> result, string data, double dx, double dy)
+    internal static void AddPath(List<Piece> result, string data, double dx, double dy)
     {
         var words = data.Split(new[] { ' ', ',', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         double x = 0, y = 0, startX = 0, startY = 0;
