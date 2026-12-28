@@ -529,6 +529,18 @@ public sealed class SymbolSessionTests : IDisposable
 
     // ------------------------------------------------------------ others who change the same folder
 
+    [Fact]
+    public void ALinkFileWithOneMistake_IsNotWrittenOver()
+    {
+        const string text = """{ "families": [ { "family": "Theirs" }, { "family": "Other", "symbol": "Pump" } ] }""";
+        File.WriteAllText(PathOf(FamilyLinks.FileName), text);
+        var session = Opened();
+        session.SetFamily(TwoPipes(), false);
+        session.Link(0, "s");
+        Assert.Throws<FormatException>(() => session.Save(WritePng));
+        Assert.Equal(text, File.ReadAllText(PathOf(FamilyLinks.FileName)));
+    }
+
     private FamilyLink OnDisk(string family, string? type = null) => FamilyLinks.Load(_folder).Families.Single(l => l.IsFor(family, type));
 
     private void SaveLinks(params FamilyLink[] links) => new FamilyLinks(links).Save(_folder);

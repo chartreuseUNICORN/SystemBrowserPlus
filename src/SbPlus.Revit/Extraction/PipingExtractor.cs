@@ -14,6 +14,7 @@ public sealed class PipingExtractor(LevelResolver levels) : ISystemExtractor
 
     public SystemGraph Extract(MEPSystem system, Document doc, IReadOnlyDictionary<long, NodeRole>? roles = null)
     {
+        ComponentMetadata.ForgetColors();
         var builder = new SystemGraphBuilder();
         builder.SetSystemType(system.Name ?? "Unnamed", Discipline.Piping).AddSystemId(system.Id.Value);
         if (system is PipingSystem pipingSystem)

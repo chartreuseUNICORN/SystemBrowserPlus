@@ -111,4 +111,5 @@ otherwise. When a change to the family gives a connector a new id, it is found a
 it was not known, so the connector is always found that way.
 
 `id` is required. A link to a symbol or port that does not exist, and a family or connector listed twice, is named in red
-like a mistake in a symbol file; the other links still work.
+like a mistake in a symbol file. An entry or connector with a mistake is left out and the other links still work, but the
+symbol window saves no links until the file is corrected.

@@ -95,6 +95,7 @@ internal sealed class FamilySource(UIDocument uidoc) : IFamilySource
 
         if (Connectors() is not { } read) return null;
 
+        ComponentMetadata.ForgetColors();
         var (outline, fill) = family.FamilyCategory is { } category ? ComponentMetadata.ObjectStyles(category) : (null, null);
         return new FamilyDetails(
             family.Name, read.Type, types.Select(s => s.Name).ToList(), read.Connectors, placed.Count, outline, fill);

@@ -185,7 +185,7 @@ public sealed class EdgePortTests : IDisposable
 
     [Theory]
     [InlineData("{ \"families\": [ { \"family\": \"A\" } ] }")]
-    [InlineData("{ \"families\": [ { \"family\": \"A\", \"symbol\": \"B\", \"connectors\": [ { \"id\": 1 } ] } ] }")]
+    [InlineData("{ \"families\": [ { \"family\": \"A\", \"symbol\": \"Unit\", \"connectors\": [ { \"id\": 1 } ] } ] }")]
     [InlineData("not json")]
     public void ABrokenLinkFile_IsReported_AndTheSymbolsStillLoad(string text)
     {
@@ -414,6 +414,32 @@ public sealed class EdgePortTests : IDisposable
         var glyph = new SymbolGlyph { Width = 60, Height = 60, Paths = [new GlyphPath("M -30 10 L 0 10 L 0 25 L -30 25 Z")] };
         var at = GlyphOutline.Reach(glyph, 0, new Attachment(30, -12, Side.Right));
         Assert.Equal((0, 11.25, 30), (at.X, at.Y, at.Inset));
+    }
+
+    [Fact]
+    public void AMistakeInOneLink_LeavesTheOthers()
+    {
+        Catalog($$"""{ {{Box}}, "ports": [ { "name": "a", "side": "Left" }, { "name": "b", "side": "Right" } ] }""");
+        const string text = """
+            { "families": [
+              { "family": "Bad" }, null, { "family": "Odd", "symbol": "Unit", "colour": "red" },
+              { "family": "F", "symbol": "Unit", "connectors": [ { "port": "a" }, { "id": 2, "port": "b", }, { "id": "x", "port": "a" }, { "id": 4 } ] }, // comment
+              { "family": "G", "symbol": "plain" },
+            ] }
+            """;
+        File.WriteAllText(Path.Combine(_folder, FamilyLinks.FileName), text);
+        var catalog = SymbolCatalog.Load(_folder);
+
+        Assert.Equal(["F", "G"], catalog.Links.Families.Select(l => l.Family));
+        Assert.Equal([(2, "b")], catalog.Links.Families[0].Connectors.Select(c => (c.Id, c.Port)));
+        Assert.Collection(catalog.Problems,
+            p => Assert.Contains("entry 1 ", p),
+            p => Assert.Contains("entry 2 ", p),
+            p => Assert.Contains("entry 3:", p),
+            p => Assert.Contains("connector 1 of \"F\"", p),
+            p => Assert.Contains("connector 3 of \"F\"", p),
+            p => Assert.Contains("connector 4 of \"F\"", p));
+        Assert.Throws<FormatException>(() => FamilyLinks.Load(_folder)); // Saving would lose the entries that were left out.
     }
 
     [Theory]
