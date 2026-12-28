@@ -12,25 +12,43 @@ namespace SbPlus.Revit.UI;
 public sealed partial class SystemBrowserViewModel
 {
     // The window is modal, so everything it does with the model happens inside this event.
-    private readonly AsyncRequestExternalEvent<(long ElementId, string Family), bool> _editSymbolEvent =
+    private readonly AsyncRequestExternalEvent<(SymbolTarget Target, long ElementId), string?> _editSymbolEvent =
         new((app, component) =>
         {
+            // The window reads families from the active model, and element ids repeat across models.
+            if (app.ActiveUIDocument?.Document is not { } active || !component.Target.IsIn(active)) return ModelChanged;
             // From the model, because the name of a type is not always in the graph and either can have changed since.
-            var symbol = (app.ActiveUIDocument?.Document.GetElement(new ElementId(component.ElementId)) as FamilyInstance)?.Symbol;
-            return SymbolEditorCommand.Show(app, (symbol?.FamilyName ?? component.Family, symbol?.Name));
+            var symbol = (active.GetElement(new ElementId(component.ElementId)) as FamilyInstance)?.Symbol;
+            return SymbolEditorCommand.Show(app, (symbol?.FamilyName ?? component.Target.Family, symbol?.Name))
+                ? null
+                : "The symbol editor is not available. Restart Revit and try again.";
         });
 
+    private const string ModelChanged = "The symbol editor was not opened: another model is open or drawn by now. Right-click the component again.";
+
+    /// <summary>A drawn component whose symbol can be edited, with the model that was drawn when the user pointed at it.</summary>
+    public sealed record SymbolTarget(string NodeId, string Family, Document Model)
+    {
+        internal bool IsIn(Document? model) => Model.IsValidObject && model is { IsValidObject: true } && model.Equals(Model);
+    }
+
+    /// <summary>What <see cref="EditSymbolAsync"/> needs, or null for a component without a family. Take it when a menu opens.</summary>
+    public SymbolTarget? SymbolTargetOf(string nodeId) =>
+        FamilyOf(nodeId) is { } family && _sourceDocument is { IsValidObject: true } model ? new SymbolTarget(nodeId, family, model) : null;
+
     /// <summary>The Revit family of a drawn component, or null when it has none, such as a pipe.</summary>
-    public string? FamilyOf(string nodeId) =>
+    private string? FamilyOf(string nodeId) =>
         _currentGraph?.Nodes.FirstOrDefault(n => n.Id == nodeId)?.Metadata.TryGetValue(SymbolResolver.FamilyKey, out var family) == true
             ? family as string
             : null;
 
     /// <summary>How the open drawing shows a family, or null when it is not in there.</summary>
+    /// <param name="model">The model the family is from. The drawing can be of another one.</param>
     /// <param name="type">Null for any type.</param>
-    public DrawnFamily? DrawnSymbolOf(string family, string? type)
+    public DrawnFamily? DrawnSymbolOf(Document model, string family, string? type)
     {
         if (_sourceGraph is not { } graph || _settingsStore is not { } store) return null;
+        if (_sourceDocument is not { IsValidObject: true } drawn || !drawn.Equals(model)) return null;
         var nodes = graph.Nodes.Where(n => Is(n, SymbolResolver.FamilyKey, family)
             && (type is null || Is(n, SymbolResolver.FamilyTypeKey, type))).ToList();
         if (nodes.Count == 0) return null;
@@ -46,13 +64,18 @@ public sealed partial class SystemBrowserViewModel
     }
 
     /// <summary>Opens the symbol window for the family of a drawn component.</summary>
-    public async Task EditSymbolAsync(string nodeId)
+    public async Task EditSymbolAsync(SymbolTarget target)
     {
-        if (FamilyOf(nodeId) is not { } family || _elementIdMap?.TryGetElementId(nodeId, out var elementId) != true) return;
+        ArgumentNullException.ThrowIfNull(target);
+        if (!target.IsIn(_sourceDocument) || _elementIdMap?.TryGetElementId(target.NodeId, out var elementId) != true)
+        {
+            StatusMessage = ModelChanged;
+            return;
+        }
+
         try
         {
-            if (!await _editSymbolEvent.RaiseAsync((elementId, family)))
-                StatusMessage = "The symbol editor is not available. Restart Revit and try again.";
+            if (await _editSymbolEvent.RaiseAsync((target, elementId)) is { } refused) StatusMessage = refused;
         }
         catch (Exception ex)
         {

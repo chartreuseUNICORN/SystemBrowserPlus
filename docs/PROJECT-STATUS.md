@@ -510,6 +510,8 @@ Families
       in it does not switch tools. Cancel on the unsaved question puts the list back.
 - [ ] For a family without a symbol, try drawing, a picture, a copy and an existing symbol, then save: the name under the
       family changes and the drawing in the pane uses it. Automatic asks, then takes it away. Repeat for one type.
+- [ ] Open a copy of the model beside it. Leave the menu "Edit symbol of ..." open, have the copy drawn, then click it: it
+      refuses and says why.
 - [ ] Pick an elbow family without a symbol while its system is open: the page says that it is part of its line. Give it a
       symbol and save: its elbows show. Automatic folds them again.
 - [ ] Modify tab: Symbol Editor shows only while a component with connectors is selected, "Show in SystemBrowser+" only
