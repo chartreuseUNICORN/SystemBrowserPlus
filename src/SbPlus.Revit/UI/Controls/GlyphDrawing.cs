@@ -116,13 +116,14 @@ internal static class GlyphDrawing
             image.BeginInit();
             // Load now and let go of the file, so it can be edited while the pane is open.
             image.CacheOption = BitmapCacheOption.OnLoad;
-            image.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+            // A damaged color profile would stop the whole picture from loading.
+            image.CreateOptions = BitmapCreateOptions.IgnoreImageCache | BitmapCreateOptions.IgnoreColorProfile;
             image.UriSource = new Uri(file);
             image.EndInit();
             image.Freeze();
             return image;
         }
-        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or NotSupportedException or FormatException)
+        catch (Exception ex) // Damaged files make the Windows decoders throw almost anything.
         {
             DebugLog.Write("SymbolVisual", $"Picture {file} not drawn: {ex.Message}");
             return null;

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Threading;
 using SbPlus.Core.Symbols.Editing;
 using SbPlus.Revit.Settings;
 using SbPlus.Revit.UI.Controls;
@@ -31,6 +32,39 @@ public partial class SymbolEditorWindow : Window, ISymbolEditorDialogs
         // A menu is not part of the window it opens from, so it is given both.
         NewMenu.Resources = Resources;
         NewMenu.DataContext = _viewModel;
+
+        // A refused value holds back only the click or key that ended the typing.
+        MouseButtonEventHandler mouse = (_, _) => _viewModel.InputRefused = false;
+        KeyEventHandler key = (_, _) => _viewModel.InputRefused = false;
+        PreviewMouseDown += mouse;
+        PreviewKeyDown += key;
+        AddHandler(MouseUpEvent, mouse, handledEventsToo: true);
+        AddHandler(KeyUpEvent, key, handledEventsToo: true);
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        Dispatcher.UnhandledException += OnUnhandledException;
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        Dispatcher.UnhandledException -= OnUnhandledException;
+        base.OnClosed(e);
+    }
+
+    /// <summary>
+    /// Keeps the window, and the work in it, through an error in its own code. All of Revit shares this
+    /// dispatcher, so errors of anything else are left alone.
+    /// </summary>
+    private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        var trace = e.Exception.ToString(); // with the inner exceptions
+        string[] own = ["SbPlus.Revit.UI.SymbolEditor", "SbPlus.Revit.UI.Controls.SymbolCanvas", "SbPlus.Revit.UI.Controls.SymbolPreview"];
+        if (!own.Any(trace.Contains)) return;
+        e.Handled = true;
+        _viewModel.ShowUnexpected(e.Exception);
     }
 
     string? ISymbolEditorDialogs.PickPicture()
@@ -73,7 +107,7 @@ public partial class SymbolEditorWindow : Window, ISymbolEditorDialogs
         if (command is not null)
         {
             FinishTyping();
-            if (command.CanExecute(null)) command.Execute(null);
+            if (!_viewModel.InputRefused && command.CanExecute(null)) command.Execute(null);
             e.Handled = true;
         }
         else if (e.Key == Key.Enter && Keyboard.FocusedElement is TextBox)
