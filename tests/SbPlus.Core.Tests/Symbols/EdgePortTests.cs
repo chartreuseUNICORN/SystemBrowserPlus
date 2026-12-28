@@ -65,7 +65,7 @@ public sealed class EdgePortTests : IDisposable
     /// <summary>Where the line of a connector ends on the unit, from its centre, Y down.</summary>
     private static (double X, double Y) End(Graph graph, string other, string unit = "u")
     {
-        var edge = graph.Edges.Single(e => e.Source == other || e.Target == other);
+        var edge = graph.Edges.Single(e => (e.Source, e.Target) == (other, unit) || (e.Source, e.Target) == (unit, other));
         var curve = edge.GeometryEdge.Curve;
         var at = (edge.Source == unit ? curve.Start : curve.End) - graph.FindNode(unit).GeometryNode.Center;
         return (Math.Round(at.X, 2), Math.Round(-at.Y, 2));
@@ -274,11 +274,16 @@ public sealed class EdgePortTests : IDisposable
     private Graph DrawRiser(string name, int shape)
     {
         var catalog = Catalog($$"""{ {{Box}}, "ports": [ {{Shapes[shape]}} ] }""", Link((1, "s"), (2, "r")));
+        return Plant.Draw(Riser(name), catalog);
+    }
+
+    private static SystemGraph Riser(string name)
+    {
         var system = RiserLayoutTests.Get(name).Build();
         var units = system.Nodes.Where(n => n.Kind == NodeKind.Equipment && n.Role != NodeRole.Pump).Select(n => n.Id).ToHashSet();
         EdgeEndpoint? At(string id, SysEdge e) => units.Contains(id)
             ? new EdgeEndpoint { ConnectorId = Equals(e.Metadata[PipeData.Side], PipeData.Supply) ? 1 : 2 } : null;
-        system = system with
+        return system with
         {
             Nodes = system.Nodes.Select(n => !units.Contains(n.Id) ? n : n with
             {
@@ -286,7 +291,6 @@ public sealed class EdgePortTests : IDisposable
             }).ToList(),
             Edges = system.Edges.Select(e => e with { SourceEnd = At(e.SourceId, e), TargetEnd = At(e.TargetId, e) }).ToList(),
         };
-        return Plant.Draw(system, catalog);
     }
 
     [Theory, MemberData(nameof(Risers))]
@@ -329,5 +333,99 @@ public sealed class EdgePortTests : IDisposable
             var leg = edge.Target == "AHU-2" ? last[^1] : last[0];
             Assert.True(Math.Abs(leg.Start.X - leg.End.X) > 20, "the line bends just before the unit");
         }
+    }
+
+    private Graph ChilledWaterWith(string ports, bool named = true)
+    {
+        var system = ChilledWater.Read();
+        system = system with
+        {
+            Nodes = system.Nodes.Select(n => n.Id != "AHU-1" ? n : n with
+            {
+                Name = named ? n.Name : "Unit",
+                Metadata = new Dictionary<string, object?>(n.Metadata.ToDictionary(m => m.Key, m => m.Value)) { [SymbolResolver.FamilyKey] = named ? "Acme" : "Fan Powered Box" },
+            }).ToList(),
+        };
+        return Plant.Draw(system, Catalog($$"""{ {{Box}}, "ports": [ {{ports}} ] }""", Link()));
+    }
+
+    /// <summary>Ways round the unit add bends to a line, which must not attract the tees of its header.</summary>
+    [Fact]
+    public void Riser_KeepsHeaderTeesInPlace_WhenLinesGoRoundTheUnit()
+    {
+        var plain = ChilledWaterWith("");
+        foreach (var shape in Shapes)
+        {
+            var graph = ChilledWaterWith(shape);
+            foreach (var id in new[] { "T1341028", "T1341067" })
+            {
+                // Measured from the unit, because the whole drawing may shift.
+                var there = plain.FindNode(id).GeometryNode.Center - plain.FindNode("AHU-1").GeometryNode.Center;
+                var here = graph.FindNode(id).GeometryNode.Center - graph.FindNode("AHU-1").GeometryNode.Center;
+                Assert.True((there - here).Length < 12, $"{id} moved by {here - there} with {shape}");
+            }
+
+            TeeShapeTests.AssertShaped(graph, 9);
+        }
+    }
+
+    /// <summary>The connection points of built-in symbols are for lines in a network drawing.</summary>
+    [Fact]
+    public void Riser_DrawsBuiltInEquipmentAsBefore()
+    {
+        var graph = ChilledWaterWith("", named: false);
+        Assert.Equal("Fan", SymbolPlacement.Of(graph.FindNode("AHU-1"))!.Symbol);
+        Assert.NotNull(RiserDiagram.Of(graph));
+        Assert.Equal(-16, End(graph, "T1341028", "AHU-1").X);
+        Assert.Equal(-16, End(graph, "T1341067", "AHU-1").X);
+    }
+
+    [Fact]
+    public void Riser_KeepsTheSizesOfLinesThatGoRound()
+    {
+        var straight = RiserDiagram.Of(DrawRiser("one loop", 1))!.Texts.Select(t => t.Text).Order().ToList();
+        Assert.NotEmpty(straight);
+        for (var shape = 0; shape < Shapes.Length; shape++)
+            Assert.Equal(straight, RiserDiagram.Of(DrawRiser("one loop", shape))!.Texts.Select(t => t.Text).Order());
+    }
+
+    [Fact]
+    public void Riser_ReachesAPortInTheMiddle_AndTheOutlineWithoutPorts()
+    {
+        var middle = Plant.Draw(Riser("one loop"), Catalog($$"""{ {{Box}}, "ports": [ { "name": "s", "side": "Left", "x": 0, "y": 0 } ] }""", Link((1, "s"))));
+        Assert.Equal((0, 0), End(middle, "c", "AHU-1"));
+
+        var round = Plant.Draw(Riser("one loop"), Catalog("""{ "width": 48, "height": 48, "paths": [ { "data": "M -24 0 A 24 24 0 1 1 24 0 A 24 24 0 1 1 -24 0 Z" } ] }""", Link()));
+        foreach (var other in new[] { "c", "r" })
+        {
+            var (x, y) = End(round, other, "AHU-1");
+            Assert.InRange(Math.Sqrt(x * x + y * y), 23.8, 24.1);
+        }
+    }
+
+    [Fact]
+    public void AnUnnamedPort_KeepsToItsSystem() =>
+        Assert.NotEqual((0, 24), End(Draw(Unit("ReturnHydronic"),
+            Catalog($$"""{ {{Box}}, "ports": [ { "side": "Bottom", "system": "SupplyHydronic" } ] }""", Link())), "v1"));
+
+    [Fact]
+    public void LinesReachArtThatIsOffCentre()
+    {
+        var glyph = new SymbolGlyph { Width = 60, Height = 60, Paths = [new GlyphPath("M -30 10 L 0 10 L 0 25 L -30 25 Z")] };
+        var at = GlyphOutline.Reach(glyph, 0, new Attachment(30, -12, Side.Right));
+        Assert.Equal((0, 11.25, 30), (at.X, at.Y, at.Inset));
+    }
+
+    [Theory]
+    [InlineData("""{ "families": [ { "family": "F", "symbol": "Nope" } ] }""", "\"Nope\", which does not exist")]
+    [InlineData("""{ "families": [ { "family": "F", "symbol": "Unit", "connectors": [ { "id": 1, "port": "z" } ] } ] }""", "port \"z\"")]
+    [InlineData("""{ "families": [ { "family": "F", "symbol": "Unit" }, { "family": "f", "symbol": "Unit" } ] }""", "listed twice")]
+    [InlineData("""{ "families": [ { "family": "F", "symbol": "Unit", "connectors": [ { "id": 1, "port": "a" }, { "id": 1, "port": "a" } ] } ] }""", "connector 1 twice")]
+    [InlineData("""{ "families": [ { "family": "F", "symbol": "Unit", "connectors": [ { "port": "a" } ] } ] }""", "id")]
+    public void MistakesInTheLinks_AreReported(string links, string expected)
+    {
+        Catalog($$"""{ {{Box}}, "ports": [ { "name": "a", "side": "Left" } ] }""");
+        File.WriteAllText(Path.Combine(_folder, FamilyLinks.FileName), links);
+        Assert.Contains(expected, Assert.Single(SymbolCatalog.Load(_folder).Problems));
     }
 }

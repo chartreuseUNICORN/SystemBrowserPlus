@@ -107,3 +107,6 @@ connection points. It wins over component rules. The symbol window that will wri
 family type a link of its own. A linked connector goes to its point even when the `system` or `flow` of the point says
 otherwise. When a change to the family gives a connector a new id, it is found again by `origin` and `direction`
 (`{ "x": 0, "y": 0, "z": 0 }`, in feet, in the family), or by `system` when only one connector has it.
+
+`id` is required. A link to a symbol or port that does not exist, and a family or connector listed twice, is named in red
+like a mistake in a symbol file; the other links still work.
