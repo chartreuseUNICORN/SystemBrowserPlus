@@ -435,9 +435,9 @@ public sealed class EdgePortTests : IDisposable
         Assert.Collection(catalog.Problems,
             p => Assert.Contains("entry 1 ", p),
             p => Assert.Contains("entry 2 ", p),
-            p => Assert.Contains("entry 3:", p),
-            p => Assert.Contains("connector 1 of \"F\"", p),
-            p => Assert.Contains("connector 3 of \"F\"", p),
+            p => Assert.Contains("entry 3 has an unknown field \"colour\"", p),
+            p => Assert.Contains("connector 1 of \"F\" needs \"id\"", p),
+            p => Assert.Contains("connector 3 of \"F\" has a wrong value at \"id\"", p),
             p => Assert.Contains("connector 4 of \"F\"", p));
         Assert.Throws<FormatException>(() => FamilyLinks.Load(_folder)); // Saving would lose the entries that were left out.
     }

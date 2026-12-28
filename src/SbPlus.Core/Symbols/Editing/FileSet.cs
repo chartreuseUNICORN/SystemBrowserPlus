@@ -13,8 +13,10 @@ internal sealed class FileSet(string folder, Action<string, string, string>? rep
         // Keeps the extension of a picture for the one who writes it; other names must not look like a symbol.
         var extension = Path.GetExtension(name);
         var temporary = unique + (extension.Equals(".json", StringComparison.OrdinalIgnoreCase) ? ".tmp" : extension);
-        // Named after the file, so that it can be found when the computer stops halfway.
-        _files.Add((temporary, Path.Combine(folder, name), Path.Combine(folder, $"~{name}.{Guid.NewGuid().ToString("N").Substring(0, 8)}.bak")));
+        // Named after the file, so that it can be found when the computer stops halfway, but no longer than the
+        // temporary one, because a path has a limit.
+        var start = name.Length > 23 ? name.Substring(0, 23) : name;
+        _files.Add((temporary, Path.Combine(folder, name), Path.Combine(folder, $"~{start}.{Guid.NewGuid().ToString("N").Substring(0, 8)}.bak")));
         write(temporary);
     }
 

@@ -346,9 +346,38 @@ public sealed class SymbolSessionTests : IDisposable
 
         File.WriteAllText(PathOf("Unit.json"), Unit + "// mine");
         session.Open("Unit");
-        Assert.Null(session.Notice);
-        session.SetCanRotate(false);
         Assert.Contains("comments in Unit.json", session.Notice);
+    }
+
+    [Fact]
+    public void Notice_TellsWhenAFamilyMoves_ToAVariantOrForOneType()
+    {
+        var session = Opened(new FamilyLink("Acme", "Unit"), new FamilyLink("Second", "Pump"));
+        session.SetFamily(TwoPipes(), false);
+        session.Link(0, "s");
+        Assert.Null(session.Notice);
+        session.Name = "Variant";
+        Assert.Contains("Acme this symbol in place of Unit", session.Notice);
+
+        session.Open("Unit");
+        session.SetFamily(TwoPipes() with { Name = "Second" }, true);
+        session.Link(0, "s");
+        Assert.Contains("Second, type Big this symbol in place of Pump", session.Notice);
+    }
+
+    [Fact]
+    public void Notice_TellsWhenCommentsInTheLinksAreLost()
+    {
+        File.WriteAllText(PathOf(FamilyLinks.FileName), """{ "families": [ { "family": "Acme", "symbol": "Unit" }, ] } // mine""");
+        var session = Opened();
+        session.SetCanRotate(false);
+        Assert.Null(session.Notice);
+        session.SetFamily(TwoPipes(), false);
+        session.Link(0, "s");
+        Assert.Contains($"comments in {FamilyLinks.FileName}", session.Notice);
+        session.Save(WritePng);
+        session.Link(1, "r");
+        Assert.Null(session.Notice);
     }
 
     [Fact]
@@ -759,6 +788,23 @@ public sealed class SymbolSessionTests : IDisposable
         Assert.ThrowsAny<Exception>(files.Commit);
         files.CleanUp();
         Assert.Equal((1, "new"), (Files().Length, File.ReadAllText(PathOf("a.json"))));
+    }
+
+    [Fact]
+    public void ABackupName_IsNoLongerThanTheOthers()
+    {
+        // A path has a limit, so a file that could be saved once must not need a longer one the next time.
+        var name = new string('a', 100) + ".json";
+        File.WriteAllText(PathOf(name), "one");
+        var files = new FileSet(_folder, (temporary, target, backup) =>
+        {
+            Assert.InRange(backup.Length, 1, temporary.Length);
+            File.Replace(temporary, target, backup);
+        });
+        files.Add(name, path => File.WriteAllText(path, "two"));
+        files.Commit();
+        files.CleanUp();
+        Assert.Equal((1, "two"), (Files().Length, File.ReadAllText(PathOf(name))));
     }
 
     [Fact]

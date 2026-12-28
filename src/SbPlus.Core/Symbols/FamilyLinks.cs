@@ -17,7 +17,7 @@ namespace SbPlus.Core.Symbols;
 /// <param name="Origin">Its position in the family, in feet.</param>
 /// <param name="Direction">The way it faces in the family.</param>
 public sealed record ConnectorLink(
-    [property: JsonRequired] int Id, string Port, string? Description = null, string? System = null, Vector3? Origin = null, Vector3? Direction = null);
+    int Id, string Port, string? Description = null, string? System = null, Vector3? Origin = null, Vector3? Direction = null);
 
 /// <summary>The symbol of one family, and how its connectors reach it.</summary>
 /// <param name="Family">Revit family name.</param>
@@ -153,17 +153,36 @@ public sealed class FamilyLinks
 
     private static T? Read<T>(JsonElement element, string name, List<string> skipped) where T : class
     {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            skipped.Add($"{name} must be written as {{ ... }}");
+            return null;
+        }
+
+        // Checked here because the messages of the serializer name .NET types.
+        var known = typeof(T).GetProperties().Select(p => p.Name).ToList();
+        var fields = element.EnumerateObject().Select(p => p.Name).ToList();
+        if (fields.FirstOrDefault(f => !known.Contains(f, StringComparer.OrdinalIgnoreCase)) is { } unknown)
+        {
+            skipped.Add($"{name} has an unknown field \"{unknown}\"");
+            return null;
+        }
+
+        if (typeof(T) == typeof(ConnectorLink) && !fields.Contains("id", StringComparer.OrdinalIgnoreCase))
+        {
+            skipped.Add($"{name} needs \"id\"");
+            return null;
+        }
+
         try
         {
-            if (element.Deserialize<T>(Options) is { } read) return read;
-            skipped.Add($"{name} is empty");
+            return element.Deserialize<T>(Options);
         }
         catch (JsonException ex)
         {
-            skipped.Add($"{name}: {ex.Message}");
+            skipped.Add($"{name} has a wrong value at \"{ex.Path?.TrimStart('$', '.')}\"");
+            return null;
         }
-
-        return null;
     }
 
     /// <summary>What is wrong with links that can be read: they name what does not exist, or the same thing twice.</summary>
@@ -199,7 +218,7 @@ public sealed class FamilyLinks
         return ReadFile(folder) is { } json ? Parse(json, out skipped) : None;
     }
 
-    private static string? ReadFile(string folder)
+    internal static string? ReadFile(string folder)
     {
         var file = Path.Combine(folder, FileName);
         return File.Exists(file) ? File.ReadAllText(file) : null;

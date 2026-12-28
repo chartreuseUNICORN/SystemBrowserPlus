@@ -55,6 +55,7 @@ public sealed class SymbolSession
     private string? _fileText;
     /// <summary>The links as they were on disk when the symbol was opened or saved.</summary>
     private FamilyLinks _links;
+    private bool _linksHaveComments;
     private (string? Problem, bool IsKnown) _problem;
 
     /// <summary>Picture files of the saved symbol, which it may overwrite.</summary>
@@ -403,8 +404,7 @@ public sealed class SymbolSession
         if (NameProblem(Name) is { } problem) return problem;
         if (!Same(Name, _opened) && File.Exists(PathOf(Name + ".json")))
             return $"There is already a symbol named \"{Name}\". Choose another name, or open that one to change it.";
-        if (Same(Name, _opened) && WasChangedElsewhere())
-            return $"\"{Name}\" was changed outside this window while it was open here. Choose another name to keep both.";
+        if (Same(Name, _opened) && ProblemWithOwnFile() is { } own) return own;
         if (_state.Source is not null && _state.Glyph.Outline is null)
             return "Nothing of the picture is left to see. Lower the tolerance or choose another background colour.";
         if (NewPictureFile() is { } picture && File.Exists(PathOf(picture)) && !MayOverwrite(picture))
@@ -430,12 +430,20 @@ public sealed class SymbolSession
             if (!Same(Name, _opened) && SymbolCatalog.BuiltIn.Contains(Name))
                 notices.Add($"This will replace the built-in symbol {Name} in every drawing.");
             foreach (var (family, type) in _state.Links.OfType<UserLink>().Select(l => (l.Family.Name, l.Type)).Distinct())
-                if (_links.Families.FirstOrDefault(l => l.IsFor(family, type)) is { } link && !Same(link.Symbol, _opened))
+                if (_links.Find(family, type) is { } link && !Same(link.Symbol, Name))
                     notices.Add($"This will give {family}{(type is null ? "" : $", type {type}")} this symbol in place of {link.Symbol}.");
-            if (IsDirty && _fileText is not null && Same(Name, _opened) && HasComments(_fileText))
-                notices.Add($"The comments in {Name}.json will be lost.");
+            if (_fileText is not null && Same(Name, _opened) && HasComments(_fileText))
+                notices.Add($"Saving loses the comments in {Name}.json.");
+            if (_linksHaveComments && LinksAreWritten())
+                notices.Add($"Saving loses the comments in {FamilyLinks.FileName}.");
             return notices.Count == 0 ? null : string.Join(" ", notices);
         }
+    }
+
+    private bool LinksAreWritten()
+    {
+        LinksAfterChanges(_links, out var isChanged);
+        return isChanged;
     }
 
     private static bool HasComments(string json)
@@ -497,6 +505,7 @@ public sealed class SymbolSession
         }
 
         _links = links;
+        _linksHaveComments = LinkFileHasComments();
         Start(_state with { Glyph = glyph, Links = [] }, opened: Name, isChange: false, text);
     }
 
@@ -506,6 +515,7 @@ public sealed class SymbolSession
     private void StartNew(State state, string? opened, bool isChange, string? fileText = null)
     {
         _links = LinksOnDisk();
+        _linksHaveComments = LinkFileHasComments();
         Start(state, opened, isChange, fileText);
     }
 
@@ -786,6 +796,18 @@ public sealed class SymbolSession
         }
     }
 
+    private bool LinkFileHasComments()
+    {
+        try
+        {
+            return FamilyLinks.ReadFile(_folder) is { } json && HasComments(json);
+        }
+        catch (Exception)
+        {
+            return false; // Saving reports a file that cannot be read.
+        }
+    }
+
     /// <summary>The links as they are on disk now, so that what others changed is kept.</summary>
     private FamilyLinks ReadLinks()
     {
@@ -872,16 +894,17 @@ public sealed class SymbolSession
             json, "\\\\u([0-9a-fA-F]{4})", m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
     }
 
-    private bool WasChangedElsewhere()
+    private string? ProblemWithOwnFile()
     {
         try
         {
             var file = PathOf(_opened + ".json");
-            return File.Exists(file) && File.ReadAllText(file) != _fileText;
+            return !File.Exists(file) || File.ReadAllText(file) == _fileText ? null
+                : $"\"{Name}\" was changed outside this window while it was open here. Choose another name to keep both.";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return true;
+            return $"The file of \"{Name}\" cannot be read now, so it is not replaced. {ex.Message}";
         }
     }
 }

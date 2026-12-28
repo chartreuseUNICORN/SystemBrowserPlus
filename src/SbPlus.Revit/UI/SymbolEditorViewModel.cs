@@ -289,9 +289,9 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     {
         if (InputRefused) return false;
         CommitOptions();
-        if (Problem is { } problem)
+        if (Problem is not null)
         {
-            Message = problem;
+            Message = null; // The footer shows the problem already.
             return false;
         }
 
@@ -308,8 +308,8 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         catch (Exception ex) // Whatever went wrong, the user's work must stay in the window.
         {
             DebugLog.Write("SymbolEditor", $"Save failed: {ex}");
-            Message = $"Not saved: {ex.Message}";
             Refresh();
+            Message = Problem is null ? $"Not saved: {ex.Message}" : null; // The footer shows a problem by itself.
             return false;
         }
 
