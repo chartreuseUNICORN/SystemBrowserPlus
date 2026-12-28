@@ -17,7 +17,7 @@ namespace SbPlus.Core.Symbols;
 /// <param name="Origin">Its position in the family, in feet.</param>
 /// <param name="Direction">The way it faces in the family.</param>
 public sealed record ConnectorLink(
-    int Id, string Port, string? Description = null, string? System = null, Vector3? Origin = null, Vector3? Direction = null);
+    [property: JsonRequired] int Id, string Port, string? Description = null, string? System = null, Vector3? Origin = null, Vector3? Direction = null);
 
 /// <summary>The symbol of one family, and how its connectors reach it.</summary>
 /// <param name="Family">Revit family name.</param>
