@@ -1,0 +1,404 @@
+<Window x:Class="SbPlus.Revit.UI.SymbolEditorWindow"
+        x:Name="Root"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:SbPlus.Revit.UI"
+        xmlns:controls="clr-namespace:SbPlus.Revit.UI.Controls"
+        xmlns:converters="clr-namespace:SbPlus.Revit.UI.Converters"
+        Title="{Binding Title, Mode=OneWay}"
+        Width="1160" Height="760" MinWidth="960" MinHeight="560"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource SbPanelBackground}"
+        Foreground="{DynamicResource SbTextForeground}">
+    <Window.Resources>
+        <ResourceDictionary>
+            <!-- As in the pane: every control takes its look from here; set no colors, padding or font size on one below. -->
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/SbPlus.Revit;component/UI/Themes/ControlStyles.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+            <converters:StringToVisibilityConverter x:Key="StringToVisibility" />
+
+            <Style x:Key="Heading" TargetType="TextBlock">
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Margin" Value="0,0,0,6" />
+            </Style>
+            <Style x:Key="Note" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{DynamicResource SbSecondaryText}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <Style x:Key="Warning" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{DynamicResource SbErrorText}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <!-- A caption beside a field -->
+            <Style x:Key="Caption" TargetType="TextBlock">
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="Margin" Value="0,0,8,0" />
+            </Style>
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <DockPanel>
+        <!-- Footer -->
+        <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource SbBorderBrush}" BorderThickness="0,1,0,0">
+            <DockPanel Margin="12,8">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Close" Click="OnCloseClick" Margin="8,0,0,0" />
+                    <Button Content="Save" Command="{Binding SaveCommand}" Style="{StaticResource SbPrimaryButton}"
+                            Margin="8,0,0,0" ToolTip="Save the symbol and its links (Ctrl+S)" />
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Right" Text="{Binding Problem, Mode=OneWay}" Style="{StaticResource Warning}"
+                           VerticalAlignment="Center" MaxWidth="360" Margin="12,0,0,0"
+                           Visibility="{Binding Problem, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Status, Mode=OneWay}" Style="{StaticResource Note}" />
+                    <TextBlock Text="{Binding Message, Mode=OneWay}" Style="{StaticResource Warning}"
+                               Visibility="{Binding Message, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <TabControl SelectedIndex="{Binding Tab}">
+            <TabItem Header="Symbol">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="210" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="310" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- The user's symbols -->
+                    <Border BorderBrush="{DynamicResource SbBorderBrush}" BorderThickness="0,0,1,0">
+                        <Grid Margin="12">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top" Text="Symbols" Style="{StaticResource Heading}" />
+                                <Button x:Name="NewButton" DockPanel.Dock="Bottom" HorizontalAlignment="Left" Margin="0,8,0,0"
+                                        Content="New &#x25BE;" AutomationProperties.Name="New symbol" Click="OnNewClick">
+                                    <Button.ContextMenu>
+                                        <ContextMenu x:Name="NewMenu">
+                                            <MenuItem Header="Blank" Command="{Binding NewBlankCommand}" />
+                                            <MenuItem Header="From picture..." Command="{Binding NewFromPictureCommand}" />
+                                            <MenuItem Header="Copy of a built-in..." Command="{Binding PickBuiltInCommand}" />
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                </Button>
+                                <ListBox ItemsSource="{Binding SymbolNames}" SelectedItem="{Binding SelectedSymbol}"
+                                         AutomationProperties.Name="Symbols" />
+                            </DockPanel>
+
+                            <!-- In place of the list while a built-in symbol is picked -->
+                            <DockPanel Background="{DynamicResource SbPanelBackground}"
+                                       Visibility="{Binding IsPickingBuiltIn, Converter={StaticResource BoolToVisibility}}">
+                                <TextBlock DockPanel.Dock="Top" Text="Copy a built-in symbol" Style="{StaticResource Heading}" />
+                                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button Content="Copy" Command="{Binding CopyBuiltInCommand}" Margin="0,0,8,0" />
+                                    <Button Content="Cancel" Command="{Binding CancelBuiltInCommand}" />
+                                </StackPanel>
+                                <ListBox ItemsSource="{Binding BuiltInNames}" SelectedItem="{Binding SelectedBuiltIn}"
+                                         AutomationProperties.Name="Built-in symbols" MouseDoubleClick="OnBuiltInDoubleClick" />
+                            </DockPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- The drawing -->
+                    <DockPanel Grid.Column="1" Margin="12">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock Text="Name" Style="{StaticResource Caption}" />
+                            <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Symbol name" />
+                        </DockPanel>
+                        <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
+                            <ToggleButton Content="Select" IsChecked="{Binding IsSelectTool, Mode=OneWay}" Margin="0,0,4,4"
+                                          Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.Select}"
+                                          ToolTip="Select and move edge ports" />
+                            <ToggleButton Content="Edge port" IsChecked="{Binding IsPortTool, Mode=OneWay}" Margin="0,0,4,4"
+                                          Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.Port}"
+                                          ToolTip="Add a point where a pipe, duct or wire connects" />
+                            <Button Content="Undo" Command="{Binding UndoCommand}" Margin="0,0,4,4" ToolTip="Undo (Ctrl+Z)" />
+                            <Button Content="Redo" Command="{Binding RedoCommand}" Margin="0,0,4,4" ToolTip="Redo (Ctrl+Y)" />
+                            <Button Content="Replace with picture..." Command="{Binding ReplacePictureCommand}" Margin="0,0,4,4"
+                                    ToolTip="Put a picture in place of this drawing. Edge ports stay." />
+                        </WrapPanel>
+                        <TextBlock DockPanel.Dock="Bottom" Text="{Binding Hint, Mode=OneWay}" Style="{StaticResource Note}" Margin="0,6,0,0" />
+                        <Border BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1">
+                            <controls:SymbolCanvas x:Name="PortCanvas" Editor="{Binding}" Drawing="{Binding Drawing}"
+                                                   FocusVisualStyle="{DynamicResource SbFocusVisual}"
+                                                   AutomationProperties.Name="Symbol drawing" />
+                        </Border>
+                    </DockPanel>
+
+                    <!-- Properties -->
+                    <Border Grid.Column="2" BorderBrush="{DynamicResource SbBorderBrush}" BorderThickness="1,0,0,0">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="12">
+                                <StackPanel Visibility="{Binding HasSelectedPort, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,14">
+                                    <TextBlock Text="Edge port" Style="{StaticResource Heading}" />
+                                    <Grid DataContext="{Binding SelectedPortItem}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="110" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="Name" Style="{StaticResource Caption}" />
+                                        <TextBox Grid.Column="1" Text="{Binding Name}" Margin="0,0,0,4" AutomationProperties.Name="Edge port name" />
+                                        <TextBlock Grid.Row="1" Text="Line leaves to" Style="{StaticResource Caption}" />
+                                        <ComboBox Grid.Row="1" Grid.Column="1" Margin="0,0,0,4" AutomationProperties.Name="Side the line leaves to"
+                                                  ItemsSource="{Binding DataContext.Sides, ElementName=Root}" SelectedItem="{Binding Side}" />
+                                        <TextBlock Grid.Row="2" Text="Flow" Style="{StaticResource Caption}" />
+                                        <ComboBox Grid.Row="2" Grid.Column="1" Margin="0,0,0,4" AutomationProperties.Name="Flow"
+                                                  ItemsSource="{Binding DataContext.Flows, ElementName=Root}" SelectedItem="{Binding Flow}" />
+                                        <TextBlock Grid.Row="3" Text="System" Style="{StaticResource Caption}" />
+                                        <ComboBox Grid.Row="3" Grid.Column="1" AutomationProperties.Name="System"
+                                                  ItemsSource="{Binding DataContext.Systems, ElementName=Root}" SelectedItem="{Binding System}" />
+                                    </Grid>
+                                    <Button Content="Delete edge port" Command="{Binding RemovePortCommand}"
+                                            HorizontalAlignment="Left" Margin="0,8,0,0" />
+                                </StackPanel>
+
+                                <StackPanel Visibility="{Binding HasPicture, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,14">
+                                    <TextBlock Text="Picture" Style="{StaticResource Heading}" />
+                                    <TextBlock Text="{Binding SmallPictureText, Mode=OneWay}" Style="{StaticResource Warning}" Margin="0,0,0,6"
+                                               Visibility="{Binding IsPictureSmall, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                                    <CheckBox Content="Remove background" IsChecked="{Binding RemoveBackground}" />
+                                    <StackPanel IsEnabled="{Binding RemoveBackground, Mode=OneWay}" Margin="22,0,0,6">
+                                        <DockPanel>
+                                            <TextBlock Text="Color" Style="{StaticResource Caption}" />
+                                            <TextBlock Text="{Binding BackgroundText, Mode=OneWay}" VerticalAlignment="Center" />
+                                        </DockPanel>
+                                        <WrapPanel Margin="0,4,0,4">
+                                            <ToggleButton Content="Pick color" IsChecked="{Binding IsPickColorTool, Mode=OneWay}" Margin="0,0,4,0"
+                                                          Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.PickColor}"
+                                                          ToolTip="Click the background in the picture" />
+                                            <Button Content="Use corners" Command="{Binding UseCornersCommand}"
+                                                    IsEnabled="{Binding HasPickedColor, Mode=OneWay}"
+                                                    ToolTip="Take the color from the corners of the picture" />
+                                        </WrapPanel>
+                                        <DockPanel>
+                                            <TextBlock Text="Tolerance" Style="{StaticResource Caption}" />
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding ToleranceText, Mode=OneWay}" Width="38"
+                                                       TextAlignment="Right" VerticalAlignment="Center" />
+                                            <Slider Minimum="0" Maximum="1" SmallChange="0.01" LargeChange="0.05" Value="{Binding Tolerance}"
+                                                    AutomationProperties.Name="Tolerance" />
+                                        </DockPanel>
+                                    </StackPanel>
+                                    <RadioButton Content="Recolor to match the drawing" GroupName="PictureColors" IsChecked="{Binding Recolor}" />
+                                    <RadioButton Content="Keep the picture's colors" GroupName="PictureColors" IsChecked="{Binding KeepColors}" />
+                                </StackPanel>
+
+                                <TextBlock Text="Symbol" Style="{StaticResource Heading}" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="110" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Text="Width" Style="{StaticResource Caption}" />
+                                    <TextBox Grid.Column="1" Text="{Binding Width}" Margin="0,0,0,4" AutomationProperties.Name="Width" />
+                                    <TextBlock Grid.Row="1" Text="Height" Style="{StaticResource Caption}" />
+                                    <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Height}" Margin="0,0,0,4" AutomationProperties.Name="Height" />
+                                    <CheckBox Grid.Row="2" Grid.Column="1" Content="Keep proportions" IsChecked="{Binding KeepProportions}" Margin="0,0,0,4" />
+                                    <TextBlock Grid.Row="3" Text="Outline" Style="{StaticResource Caption}" />
+                                    <ComboBox Grid.Row="3" Grid.Column="1" ItemsSource="{Binding ColorChoices}" SelectedItem="{Binding OutlineChoice}"
+                                              Margin="0,0,0,4" AutomationProperties.Name="Outline"
+                                              ToolTip="Object style follows the category of the component in Revit" />
+                                    <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding OutlineText}" Margin="0,0,0,4"
+                                             AutomationProperties.Name="Outline color"
+                                             Visibility="{Binding HasOwnOutline, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                                    <TextBlock Grid.Row="5" Text="Fill" Style="{StaticResource Caption}" />
+                                    <ComboBox Grid.Row="5" Grid.Column="1" ItemsSource="{Binding ColorChoices}" SelectedItem="{Binding FillChoice}"
+                                              Margin="0,0,0,4" AutomationProperties.Name="Fill"
+                                              ToolTip="Object style follows the category of the component in Revit" />
+                                    <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding FillText}" Margin="0,0,0,4"
+                                             AutomationProperties.Name="Fill color"
+                                             Visibility="{Binding HasOwnFill, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" />
+                                </Grid>
+                                <CheckBox Content="Turns to fit" IsChecked="{Binding CanRotate}" Margin="0,0,0,14"
+                                          ToolTip="The symbol turns to face what it is connected to" />
+
+                                <TextBlock Text="Preview" Style="{StaticResource Heading}" />
+                                <UniformGrid Rows="1">
+                                    <StackPanel Margin="0,0,6,0">
+                                        <Border BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1">
+                                            <controls:SymbolPreview Drawing="{Binding Drawing}" Look="Light" Height="70" />
+                                        </Border>
+                                        <TextBlock Text="Light" Style="{StaticResource Note}" />
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,6,0">
+                                        <Border BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1">
+                                            <controls:SymbolPreview Drawing="{Binding Drawing}" Look="Dark" Height="70" />
+                                        </Border>
+                                        <TextBlock Text="Dark" Style="{StaticResource Note}" />
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <Border BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1">
+                                            <controls:SymbolPreview Drawing="{Binding Drawing}" Look="CriticalPath" Height="70" />
+                                        </Border>
+                                        <TextBlock Text="Critical path" Style="{StaticResource Note}" />
+                                    </StackPanel>
+                                </UniformGrid>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Connectors">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="3*" />
+                        <ColumnDefinition Width="2*" />
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Margin="12">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12"
+                                   Visibility="{Binding HasFamilies, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="Family" Style="{StaticResource Caption}" />
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                                <TextBlock Text="Type" Style="{StaticResource Caption}" />
+                                <ComboBox ItemsSource="{Binding Types}" SelectedItem="{Binding SelectedType}" Width="180"
+                                          AutomationProperties.Name="Type"
+                                          ToolTip="Pick a type to give it links of its own" />
+                            </StackPanel>
+                            <ComboBox ItemsSource="{Binding Families}" SelectedItem="{Binding SelectedFamily}"
+                                      AutomationProperties.Name="Family" />
+                        </DockPanel>
+
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding NoConnectorsText, Mode=OneWay}" Style="{StaticResource Note}"
+                                   Visibility="{Binding NoConnectorsText, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
+
+                        <Grid Visibility="{Binding HasConnectors, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="3*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="2*" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Text="Family connectors" Style="{StaticResource Heading}" />
+                            <!-- Margins line the headers up with the rows: border, padding, scroll bar. -->
+                            <Grid Grid.Row="1" Margin="9,0,21,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="3*" />
+                                    <ColumnDefinition Width="3*" />
+                                    <ColumnDefinition Width="50" />
+                                    <ColumnDefinition Width="3*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Connector" Style="{StaticResource Note}" />
+                                <TextBlock Grid.Column="1" Text="System" Style="{StaticResource Note}" />
+                                <TextBlock Grid.Column="2" Text="Flow" Style="{StaticResource Note}" />
+                                <TextBlock Grid.Column="3" Text="Edge port" Style="{StaticResource Note}" />
+                            </Grid>
+                            <ListBox Grid.Row="2" ItemsSource="{Binding Connectors}" SelectedIndex="{Binding SelectedConnector}"
+                                     AutomationProperties.Name="Family connectors">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                        <Setter Property="AutomationProperties.Name" Value="{Binding Label}" />
+                                        <Style.Triggers>
+                                            <!-- Not on the selected row, whose text has the color for the accent. -->
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding IsLinked}" Value="False" />
+                                                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource Self}}" Value="False" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="Background" Value="{DynamicResource SbAttention}" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="3*" />
+                                                <ColumnDefinition Width="3*" />
+                                                <ColumnDefinition Width="50" />
+                                                <ColumnDefinition Width="3*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Label, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="1" Text="{Binding System, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="2" Text="{Binding Flow, Mode=OneWay}" VerticalAlignment="Center" />
+                                            <ComboBox Grid.Column="3" ItemsSource="{Binding DataContext.PortChoices, ElementName=Root}"
+                                                      SelectedItem="{Binding Port}" AutomationProperties.Name="Edge port" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+
+                            <TextBlock Grid.Row="3" Text="Rules for lines without a link" Style="{StaticResource Heading}" Margin="0,14,0,6"
+                                       ToolTip="A line without a link goes to a port whose system and flow fit it" />
+                            <Grid Grid.Row="4" Margin="8,0,20,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="3*" />
+                                    <ColumnDefinition Width="4*" />
+                                    <ColumnDefinition Width="90" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Edge port" Style="{StaticResource Note}" />
+                                <TextBlock Grid.Column="1" Text="System" Style="{StaticResource Note}" />
+                                <TextBlock Grid.Column="2" Text="Flow" Style="{StaticResource Note}" />
+                            </Grid>
+                            <ScrollViewer Grid.Row="5" VerticalScrollBarVisibility="Visible">
+                                <ItemsControl ItemsSource="{Binding Ports}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid x:Name="Row" Margin="8,2">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="3*" />
+                                                    <ColumnDefinition Width="4*" />
+                                                    <ColumnDefinition Width="90" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Name, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <ComboBox Grid.Column="1" Margin="0,0,8,0" AutomationProperties.Name="System"
+                                                          ItemsSource="{Binding DataContext.Systems, ElementName=Root}" SelectedItem="{Binding System}" />
+                                                <ComboBox Grid.Column="2" AutomationProperties.Name="Flow"
+                                                          ItemsSource="{Binding DataContext.Flows, ElementName=Root}" SelectedItem="{Binding Flow}" />
+                                            </Grid>
+                                            <DataTemplate.Triggers>
+                                                <DataTrigger Binding="{Binding IsLinked}" Value="True">
+                                                    <Setter TargetName="Row" Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </DataTemplate.Triggers>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </ScrollViewer>
+                        </Grid>
+                    </DockPanel>
+
+                    <Border Grid.Column="1" BorderBrush="{DynamicResource SbBorderBrush}" BorderThickness="1,0,0,0">
+                        <DockPanel Margin="12">
+                            <TextBlock DockPanel.Dock="Top" Text="Click a connector, then a port" Style="{StaticResource Heading}" />
+                            <StackPanel DockPanel.Dock="Bottom" IsEnabled="{Binding HasConnectors, Mode=OneWay}">
+                                <TextBlock Text="{Binding ConnectorHint, Mode=OneWay}" Style="{StaticResource Note}" Margin="0,6,0,8" />
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Link by rule" Command="{Binding LinkByRuleCommand}" Margin="0,0,8,0"
+                                            ToolTip="Link each connector to the only free port whose system and flow fit it" />
+                                    <Button Content="Clear links" Command="{Binding ClearLinksCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                            <Border BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1">
+                                <controls:SymbolCanvas x:Name="LinkCanvas" IsLinking="True" Editor="{Binding}" Drawing="{Binding Drawing}"
+                                                       FocusVisualStyle="{DynamicResource SbFocusVisual}"
+                                                       AutomationProperties.Name="Connectors and edge ports" />
+                            </Border>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</Window>

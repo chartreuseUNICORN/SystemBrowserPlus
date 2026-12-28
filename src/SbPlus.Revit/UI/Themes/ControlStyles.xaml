@@ -1,7 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <!--
-        One look for every control in the pane. The styles without a key apply on their own, so a new
+        One look for every control in the pane and the symbol window. The styles without a key apply on their own, so a new
         control needs nothing. Colors come from LightTheme.xaml or DarkTheme.xaml by key. The templates
         are written out because the Windows ones have fixed light hover, pressed and disabled colors.
         There is deliberately no style for TextBlock: it would also reach the labels in the drawing.
@@ -61,6 +61,17 @@
     <Style TargetType="ToggleButton" BasedOn="{StaticResource SbButtonBase}">
         <Style.Triggers>
             <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource SbAccent}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource SbAccent}" />
+                <Setter Property="Foreground" Value="{DynamicResource SbAccentText}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- The one button a window is about -->
+    <Style x:Key="SbPrimaryButton" TargetType="Button" BasedOn="{StaticResource SbButtonBase}">
+        <Style.Triggers>
+            <Trigger Property="IsEnabled" Value="True">
                 <Setter Property="Background" Value="{DynamicResource SbAccent}" />
                 <Setter Property="BorderBrush" Value="{DynamicResource SbAccent}" />
                 <Setter Property="Foreground" Value="{DynamicResource SbAccentText}" />
@@ -339,6 +350,89 @@
         </Setter>
     </Style>
 
+    <Style TargetType="RadioButton">
+        <Setter Property="Background" Value="{DynamicResource SbControlBackground}" />
+        <Setter Property="Foreground" Value="{DynamicResource SbTextForeground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource SbControlBorder}" />
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="Padding" Value="6,0,2,0" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource SbFocusVisual}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <DockPanel Background="Transparent">
+                        <Grid DockPanel.Dock="Left" Width="16" Height="16" VerticalAlignment="Center">
+                            <Ellipse x:Name="Ring" Fill="{TemplateBinding Background}" Stroke="{TemplateBinding BorderBrush}" />
+                            <Ellipse x:Name="Mark" Margin="4" Fill="{DynamicResource SbAccent}" Visibility="Collapsed" />
+                        </Grid>
+                        <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center"
+                                          RecognizesAccessKey="True" />
+                    </DockPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Ring" Property="Fill" Value="{DynamicResource SbControlHover}" />
+                            <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource SbTextForeground}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource SbAccent}" />
+                            <Setter TargetName="Mark" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource SbDisabledText}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Tabs. The header alone turns bold: what is set on a TabItem also reaches the page in it. -->
+    <Style TargetType="TabControl">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource SbTextForeground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource SbBorderBrush}" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabControl">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="0,0,0,1">
+                            <TabPanel x:Name="HeaderPanel" IsItemsHost="True" Margin="8,4,8,0" />
+                        </Border>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"
+                                          Margin="{TemplateBinding Padding}" />
+                    </DockPanel>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="TabItem">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{DynamicResource SbTextForeground}" />
+        <Setter Property="Padding" Value="14,6" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource SbFocusVisual}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabItem">
+                    <Border x:Name="Tab" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                            BorderBrush="Transparent" BorderThickness="0,0,0,3">
+                        <ContentPresenter x:Name="Header" ContentSource="Header" RecognizesAccessKey="True" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger SourceName="Tab" Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Tab" Property="Background" Value="{DynamicResource SbControlHover}" />
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Tab" Property="BorderBrush" Value="{DynamicResource SbAccent}" />
+                            <Setter TargetName="Header" Property="TextElement.FontWeight" Value="SemiBold" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Expander -->
     <Style x:Key="SbExpanderHeader" TargetType="ToggleButton" BasedOn="{StaticResource SbButtonBase}">
         <Setter Property="Background" Value="Transparent" />
@@ -407,6 +501,44 @@
                     <Border Background="Transparent">
                         <Border Margin="2" CornerRadius="3" Background="{DynamicResource SbScrollThumb}" />
                     </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Slider: horizontal only -->
+    <Style x:Key="SbSliderThumb" TargetType="Thumb">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Thumb">
+                    <Ellipse Width="16" Height="16" Fill="{DynamicResource SbAccent}" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style TargetType="Slider">
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="IsMoveToPointEnabled" Value="True" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource SbFocusVisual}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Slider">
+                    <Grid Background="Transparent">
+                        <Border Height="4" CornerRadius="2" Margin="6,0" VerticalAlignment="Center"
+                                Background="{DynamicResource SbScrollThumb}" />
+                        <Track x:Name="PART_Track">
+                            <Track.DecreaseRepeatButton>
+                                <RepeatButton Style="{StaticResource SbScrollPage}" Command="{x:Static Slider.DecreaseLarge}" />
+                            </Track.DecreaseRepeatButton>
+                            <Track.Thumb>
+                                <Thumb Style="{StaticResource SbSliderThumb}" />
+                            </Track.Thumb>
+                            <Track.IncreaseRepeatButton>
+                                <RepeatButton Style="{StaticResource SbScrollPage}" Command="{x:Static Slider.IncreaseLarge}" />
+                            </Track.IncreaseRepeatButton>
+                        </Track>
+                    </Grid>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>

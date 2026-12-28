@@ -14,6 +14,7 @@
     <SolidColorBrush x:Key="SbDisabledText" Color="#B0B0B4" />
     <SolidColorBrush x:Key="SbAccent" Color="#62B0F0" />
     <SolidColorBrush x:Key="SbAccentText" Color="#10181F" />
+    <SolidColorBrush x:Key="SbAttention" Color="#54431A" />
     <SolidColorBrush x:Key="SbScrollThumb" Color="#9A9AA0" />
     <!-- Lives here because the focus adorner sits outside the pane and cannot look up its brushes. -->
     <Style x:Key="SbFocusVisual">
