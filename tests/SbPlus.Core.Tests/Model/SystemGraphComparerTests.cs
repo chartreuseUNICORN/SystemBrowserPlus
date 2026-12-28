@@ -1,3 +1,5 @@
+using SbPlus.Core.Layout;
+using SbPlus.Core.Editing;
 using SbPlus.Core.Model;
 using Xunit;
 
@@ -79,4 +81,25 @@ public class SystemGraphComparerTests
 
     private static SystemGraph Graph(IReadOnlyList<SysNode> nodes, IReadOnlyList<SysEdge> edges) =>
         new() { SystemTypeName = "T", Discipline = Discipline.Piping, SystemIds = [1], Nodes = nodes, Edges = edges };
+
+    /// <summary>A quiet refresh can start at another pipe while the folded drawing stays.</summary>
+    [Fact]
+    public void ARefreshThatStartsElsewhere_StillFindsTheDrawnRuns()
+    {
+        var b = new SystemGraphBuilder().SetSystemType("Supply Air", Discipline.Duct).SetRootNodeId("A");
+        foreach (var (id, i) in new[] { "A", "s1", "s2", "B" }.Select((id, i) => (id, i)))
+            b.AddNode(id, i + 1, id[0] == 's' ? NodeKind.Segment : NodeKind.Junction, id, "Ducts");
+        foreach (var (from, to) in new[] { ("A", "s1"), ("s1", "B"), ("A", "s2"), ("s2", "B") })
+            b.AddEdge(from, to, EdgeKind.Modeled);
+        var drawn = b.Build();
+        var displayed = GraphCompactor.Compact(drawn);
+        var fresh = drawn with { RootNodeId = "s1" };
+
+        var refreshed = SystemGraphComparer.Refresh(drawn, fresh)!;
+
+        Assert.Single(DropResolver.OnEdge(fresh, displayed, "A", "B", 0.5));
+        Assert.Equal(2, DropResolver.OnEdge(refreshed, displayed, "A", "B", 0.5).Count);
+        Assert.Equal(displayed.RootNodeId, GraphCompactor.Compact(refreshed).RootNodeId);
+        Assert.Null(SystemGraphComparer.Refresh(drawn, drawn with { Edges = [.. drawn.Edges.Skip(1)] }));
+    }
 }

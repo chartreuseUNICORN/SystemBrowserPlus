@@ -1601,9 +1601,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             // A drawing by floor also shows levels, lengths and sizes, which the comparer leaves out.
             if (quiet && graph is not null && _sourceGraph is not null
                 && !DeriveDisplayGraph(graph).IsByFloor && !DeriveDisplayGraph(_sourceGraph).IsByFloor
-                && SystemGraphComparer.DrawsTheSame(_sourceGraph, graph))
+                && SystemGraphComparer.Refresh(_sourceGraph, graph) is { } same)
             {
-                AdoptWithoutRedraw(graph);
+                AdoptWithoutRedraw(same);
                 return;
             }
 
