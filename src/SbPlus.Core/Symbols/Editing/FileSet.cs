@@ -5,7 +5,7 @@ namespace SbPlus.Core.Symbols.Editing;
 internal sealed class FileSet(string folder, Action<string, string, string>? replace = null)
 {
     private readonly List<(string Temporary, string Target, string Backup)> _files = [];
-    private bool _keepBackups;
+    private readonly List<string> _keptBackups = [];
 
     public void Add(string name, Action<string> write)
     {
@@ -13,7 +13,8 @@ internal sealed class FileSet(string folder, Action<string, string, string>? rep
         // Keeps the extension of a picture for the one who writes it; other names must not look like a symbol.
         var extension = Path.GetExtension(name);
         var temporary = unique + (extension.Equals(".json", StringComparison.OrdinalIgnoreCase) ? ".tmp" : extension);
-        _files.Add((temporary, Path.Combine(folder, name), unique + ".bak"));
+        // Named after the file, so that it can be found when the computer stops halfway.
+        _files.Add((temporary, Path.Combine(folder, name), Path.Combine(folder, $"~{name}.{Guid.NewGuid().ToString("N").Substring(0, 8)}.bak")));
         write(temporary);
     }
 
@@ -29,10 +30,13 @@ internal sealed class FileSet(string folder, Action<string, string, string>? rep
                 done++;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            for (var i = done; i >= 0; i--) PutBack(_files[i], wasDone: i < done);
-            throw;
+            var mixed = new List<string>();
+            for (var i = done; i >= 0; i--)
+                if (!PutBack(_files[i], wasDone: i < done)) mixed.Add(WhatIsLeft(_files[i]));
+            if (mixed.Count == 0) throw;
+            throw new IOException($"{ex.Message} {string.Join(" ", mixed)}", ex);
         }
     }
 
@@ -54,7 +58,16 @@ internal sealed class FileSet(string folder, Action<string, string, string>? rep
     /// <summary>A file someone protected stays as it is.</summary>
     private static bool IsReadOnly(string file) => File.Exists(file) && (File.GetAttributes(file) & FileAttributes.ReadOnly) != 0;
 
-    private void PutBack((string Temporary, string Target, string Backup) file, bool wasDone)
+    private static string WhatIsLeft((string Temporary, string Target, string Backup) file)
+    {
+        var name = Path.GetFileName(file.Target);
+        return File.Exists(file.Backup)
+            ? $"The old {name} could not be put back. It is in the same folder as {Path.GetFileName(file.Backup)}."
+            : $"The new {name} could not be removed.";
+    }
+
+    /// <summary>False when the old state could not be restored.</summary>
+    private bool PutBack((string Temporary, string Target, string Backup) file, bool wasDone)
     {
         try
         {
@@ -68,10 +81,13 @@ internal sealed class FileSet(string folder, Action<string, string, string>? rep
             {
                 File.Delete(file.Target);
             }
+
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _keepBackups = true; // The others are still put back, and what went wrong first is what the user gets to see.
+            _keptBackups.Add(file.Backup); // The others are still put back.
+            return false;
         }
     }
 
@@ -80,7 +96,7 @@ internal sealed class FileSet(string folder, Action<string, string, string>? rep
         foreach (var (temporary, _, backup) in _files)
         {
             TryDelete(temporary);
-            if (!_keepBackups) TryDelete(backup);
+            if (!_keptBackups.Contains(backup)) TryDelete(backup);
         }
     }
 

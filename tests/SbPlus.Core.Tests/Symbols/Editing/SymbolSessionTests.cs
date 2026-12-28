@@ -291,6 +291,66 @@ public sealed class SymbolSessionTests : IDisposable
         Assert.Equal("theirs", File.ReadAllText(PathOf("Vessel.png")));
     }
 
+    [Theory]
+    [InlineData("\"K\\u00FChler.png\"")]
+    [InlineData("\"./kühler.PNG\"")]
+    public void APictureThatABrokenSymbolFileUses_IsNotOverwritten(string file)
+    {
+        var session = Session(
+            ("Kühler.png", "theirs"), ("Kühler.json", """{ "width": 9, "height": 9, "images": [ { "file": "Kühler.png" } ] }"""),
+            ("Bad.json", $$"""{ "width": 0, "images": [ { "file": {{file}} } ] }"""));
+        session.Open("Kühler");
+        session.ReplacePicture(Square(), false);
+        Assert.Contains("Kühler.png", session.Problem);
+
+        File.WriteAllText(PathOf("Bad.json"), """{ "width": 0, "images": [ { "file": "Old Kühler.png" } ] }""");
+        session.Save(WritePng);
+        Assert.Equal("png 200x100", File.ReadAllText(PathOf("Kühler.png")));
+    }
+
+    [Fact]
+    public void ASymbolChangedElsewhere_IsNotOverwritten()
+    {
+        var session = Opened();
+        session.SetCanRotate(false);
+        session.Save(WritePng);
+        session.SetCanRotate(true);
+        Assert.Null(session.Problem); // What was saved here is no change by others.
+
+        var theirs = Unit.Replace("60", "80");
+        File.WriteAllText(PathOf("Unit.json"), theirs);
+        Assert.Throws<FormatException>(() => session.Save(WritePng));
+        Assert.Contains("changed outside this window", session.Problem);
+        Assert.Equal(theirs, File.ReadAllText(PathOf("Unit.json")));
+
+        session.Name = "Mine";
+        session.Save(WritePng);
+        Assert.Equal(["Mine.json", "Unit.json"], Files());
+    }
+
+    [Fact]
+    public void Notice_TellsWhatElseSavingChanges()
+    {
+        var session = Opened(new FamilyLink("Acme", "Pump"));
+        Assert.Null(session.Notice);
+        session.SetFamily(TwoPipes(), false);
+        session.Link(0, "s");
+        Assert.Contains("Acme this symbol in place of Pump", session.Notice);
+        session.Save(WritePng);
+        session.Link(1, "r");
+        Assert.Null(session.Notice);
+
+        session.Name = "pump";
+        Assert.Contains("built-in symbol pump", session.Notice);
+        Assert.Null(session.Problem);
+
+        File.WriteAllText(PathOf("Unit.json"), Unit + "// mine");
+        session.Open("Unit");
+        Assert.Null(session.Notice);
+        session.SetCanRotate(false);
+        Assert.Contains("comments in Unit.json", session.Notice);
+    }
+
     [Fact]
     public void SavingUnderANewName_CopiesTheOwnPicture()
     {
@@ -699,6 +759,27 @@ public sealed class SymbolSessionTests : IDisposable
         Assert.ThrowsAny<Exception>(files.Commit);
         files.CleanUp();
         Assert.Equal((1, "new"), (Files().Length, File.ReadAllText(PathOf("a.json"))));
+    }
+
+    [Fact]
+    public void AFileThatCannotBePutBack_IsNamedAndKept()
+    {
+        File.WriteAllText(PathOf("a.json"), "old");
+        var files = new FileSet(_folder, (_, target, backup) =>
+        {
+            // In the way of putting it back, as a folder can be neither replaced nor deleted as a file.
+            File.Move(target, backup);
+            Directory.CreateDirectory(target);
+            File.WriteAllText(Path.Combine(target, "x"), "");
+            throw new IOException("broken");
+        });
+        files.Add("a.json", path => File.WriteAllText(path, "new"));
+        var error = Assert.Throws<IOException>(files.Commit);
+        files.CleanUp();
+        var backup = Assert.Single(Files());
+        Assert.StartsWith("~a.json.", backup);
+        Assert.Contains(backup, error.Message);
+        Assert.Equal("old", File.ReadAllText(PathOf(backup)));
     }
 
     [Fact]

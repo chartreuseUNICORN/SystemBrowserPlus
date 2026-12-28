@@ -450,7 +450,8 @@ First step of the symbol editor: symbol files only, no window yet. Format: `docs
 
 ### 35. Symbol window: live check (human, ~20 min, in 2024 and 2025)
 
-Second step of the symbol editor. The window has never run: it was built and unit-tested without Revit or Windows.
+Second step of the symbol editor. The window has been opened outside Revit only, driven by code: mouse, keyboard and
+the file picker are untried.
 
 - [ ] The ribbon button opens the window. With a chiller selected, Connectors shows that family and type.
 - [ ] Import a JPEG and a BMP of line art. The background goes away, the slider updates the previews, and Recolor
@@ -462,6 +463,9 @@ Second step of the symbol editor. The window has never run: it was built and uni
 - [ ] After a family document was read in the background, the pane still shows its drawing.
 - [ ] Type a wrong size, then Ctrl+S: the message stays and nothing is saved. Cancel on the unsaved changes question
       keeps the symbol selected in the list.
+- [ ] Delete a port with the mouse and undo it.
+- [ ] Change an open symbol's file in a text editor, then save in the window: it refuses and suggests another name.
+- [ ] Name a symbol Pump: the footer says that it replaces the built-in symbol.
 - [ ] Electrical families without pipe or duct connectors show no connectors: a circuit is not tied to one, so a link
       would do nothing.
 

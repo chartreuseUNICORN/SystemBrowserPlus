@@ -51,6 +51,8 @@ public sealed class SymbolSession
 
     /// <summary>File name, without extension, of the symbol that was opened or last saved; null for a new one.</summary>
     private string? _opened;
+    /// <summary>What the file of the opened symbol said when it was read or written here; null for a new symbol.</summary>
+    private string? _fileText;
     /// <summary>The links as they were on disk when the symbol was opened or saved.</summary>
     private FamilyLinks _links;
     private (string? Problem, bool IsKnown) _problem;
@@ -117,8 +119,8 @@ public sealed class SymbolSession
         if (NameProblem(name) is null && File.Exists(PathOf(name + ".json")))
         {
             // From the file, which may be newer than the catalog.
-            var glyph = SymbolFile.Parse(File.ReadAllText(PathOf(name + ".json")), _folder);
-            StartNew(new State(name, WithNamedPorts(glyph)), opened: name, isChange: false);
+            var text = File.ReadAllText(PathOf(name + ".json"));
+            StartNew(new State(name, WithNamedPorts(SymbolFile.Parse(text, _folder))), opened: name, isChange: false, text);
             return;
         }
 
@@ -401,6 +403,8 @@ public sealed class SymbolSession
         if (NameProblem(Name) is { } problem) return problem;
         if (!Same(Name, _opened) && File.Exists(PathOf(Name + ".json")))
             return $"There is already a symbol named \"{Name}\". Choose another name, or open that one to change it.";
+        if (Same(Name, _opened) && WasChangedElsewhere())
+            return $"\"{Name}\" was changed outside this window while it was open here. Choose another name to keep both.";
         if (_state.Source is not null && _state.Glyph.Outline is null)
             return "Nothing of the picture is left to see. Lower the tolerance or choose another background colour.";
         if (NewPictureFile() is { } picture && File.Exists(PathOf(picture)) && !MayOverwrite(picture))
@@ -414,6 +418,36 @@ public sealed class SymbolSession
         catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
         {
             return ex.Message;
+        }
+    }
+
+    /// <summary>What saving does that the user may not expect, or null. It does not keep the symbol from being saved.</summary>
+    public string? Notice
+    {
+        get
+        {
+            var notices = new List<string>();
+            if (!Same(Name, _opened) && SymbolCatalog.BuiltIn.Contains(Name))
+                notices.Add($"This will replace the built-in symbol {Name} in every drawing.");
+            foreach (var (family, type) in _state.Links.OfType<UserLink>().Select(l => (l.Family.Name, l.Type)).Distinct())
+                if (_links.Families.FirstOrDefault(l => l.IsFor(family, type)) is { } link && !Same(link.Symbol, _opened))
+                    notices.Add($"This will give {family}{(type is null ? "" : $", type {type}")} this symbol in place of {link.Symbol}.");
+            if (IsDirty && _fileText is not null && Same(Name, _opened) && HasComments(_fileText))
+                notices.Add($"The comments in {Name}.json will be lost.");
+            return notices.Count == 0 ? null : string.Join(" ", notices);
+        }
+    }
+
+    private static bool HasComments(string json)
+    {
+        try
+        {
+            using var _ = JsonDocument.Parse(json, new JsonDocumentOptions { AllowTrailingCommas = true });
+            return false;
+        }
+        catch (JsonException)
+        {
+            return true; // It was read before, with comments allowed.
         }
     }
 
@@ -433,6 +467,7 @@ public sealed class SymbolSession
 
         var glyph = _state.Glyph;
         var links = _links;
+        string text;
         var files = new FileSet(_folder);
         try
         {
@@ -446,7 +481,8 @@ public sealed class SymbolSession
                 };
             }
 
-            files.Add(Name + ".json", path => File.WriteAllText(path, SymbolFile.Write(glyph)));
+            text = SymbolFile.Write(glyph);
+            files.Add(Name + ".json", path => File.WriteAllText(path, text));
             if (HasLinksToSave)
             {
                 links = LinksAfterChanges(ReadLinks(), out var isChanged);
@@ -461,20 +497,21 @@ public sealed class SymbolSession
         }
 
         _links = links;
-        Start(_state with { Glyph = glyph, Links = [] }, opened: Name, isChange: false);
+        Start(_state with { Glyph = glyph, Links = [] }, opened: Name, isChange: false, text);
     }
 
     // ------------------------------------------------------------ changes
 
     /// <summary>Starts with the links others may have changed since the catalog was loaded.</summary>
-    private void StartNew(State state, string? opened, bool isChange)
+    private void StartNew(State state, string? opened, bool isChange, string? fileText = null)
     {
         _links = LinksOnDisk();
-        Start(state, opened, isChange);
+        Start(state, opened, isChange, fileText);
     }
 
-    private void Start(State state, string? opened, bool isChange)
+    private void Start(State state, string? opened, bool isChange, string? fileText)
     {
+        _fileText = fileText;
         _undo.Clear();
         _redo.Clear();
         _naming = false;
@@ -815,7 +852,36 @@ public sealed class SymbolSession
         : null;
 
     private bool MayOverwrite(string picture) =>
-        Same(Name, _opened) && _ownPictures.Any(p => Same(p, picture))
-        && !_catalog.CustomNames.Where(n => !Same(n, _opened)).SelectMany(n => _catalog.Get(n)!.Images)
-            .Any(i => i.File is not null && Same(Path.GetFileName(i.File), picture));
+        Same(Name, _opened) && _ownPictures.Any(p => Same(p, picture)) && !IsUsedByAnother(picture);
+
+    /// <summary>Looks at the text of the other symbol files, because one with a mistake can use the picture too.</summary>
+    private bool IsUsedByAnother(string picture)
+    {
+        var name = new Regex("[\"/\\\\]" + Regex.Escape(picture) + "\"", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        try
+        {
+            return Directory.GetFiles(_folder, "*.json").Where(f => !Same(Path.GetFileNameWithoutExtension(f), _opened))
+                .Any(f => name.IsMatch(Unescaped(File.ReadAllText(f))));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true; // One that cannot be read may use it.
+        }
+
+        static string Unescaped(string json) => Regex.Replace(
+            json, "\\\\u([0-9a-fA-F]{4})", m => ((char)Convert.ToInt32(m.Groups[1].Value, 16)).ToString());
+    }
+
+    private bool WasChangedElsewhere()
+    {
+        try
+        {
+            var file = PathOf(_opened + ".json");
+            return File.Exists(file) && File.ReadAllText(file) != _fileText;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
 }

@@ -270,6 +270,9 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     /// <summary>Why the symbol cannot be saved, or null.</summary>
     public string? Problem => _session.Problem;
 
+    /// <summary>What saving does that the user may not expect, or null.</summary>
+    public string? Notice => _session.Notice;
+
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo() => Do(_session.Undo);
     private bool CanUndo() => _session.CanUndo || _pendingOptions is not null;

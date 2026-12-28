@@ -53,6 +53,8 @@
                            Visibility="{Binding Problem, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="{Binding Status, Mode=OneWay}" Style="{StaticResource Note}" />
+                    <TextBlock Text="{Binding Notice, Mode=OneWay}" Style="{StaticResource Warning}"
+                               Visibility="{Binding Notice, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                     <TextBlock Text="{Binding Message, Mode=OneWay}" Style="{StaticResource Warning}"
                                Visibility="{Binding Message, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
                 </StackPanel>
