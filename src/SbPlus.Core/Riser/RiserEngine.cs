@@ -197,8 +197,9 @@ internal static class RiserEngine
         if (glyph == SymbolLibrary.Get(SymbolKind.Elbow)) placement.Glyph = SymbolLibrary.StraightElbow;
 
         var flow = EdgeFlow.Get(line);
-        // On a symbol without a direction it only decides which side an actuator is on: up, or down on return.
-        if (glyph.Ports.All(p => p.Flow == PortFlow.Any)) expected = null;
+        // On a symbol without a direction it only decides the side of an actuator: up, or down on return,
+        // whatever is known of the flow, so that the drawing does not depend on it.
+        if (glyph.Ports.All(p => p.Flow == PortFlow.Any && p.Wide is null)) (flow, expected) = (FlowSense.Unknown, null);
         var forward = flow == FlowSense.Unknown
             ? expected ?? !isReturn == (b.X > a.X || (b.X == a.X && b.Y < a.Y))
             : (flow == FlowSense.Forward) == (line.SourceId == from);
@@ -219,10 +220,14 @@ internal static class RiserEngine
             var (a, b) = edge.Target == id ? (route[^2], route[^1]) : (route[0], route[1]);
             var line = (SysEdge)edge.UserData;
             var side = placement.LabelSide;
-            var own = skeleton.At(id).First(c => c.Edges.Contains(line));
-            // The line and the edge can run opposite ways: compare whether each enters the pump.
-            var expected = skeleton.RunsForward(own) is { } forward ? forward == ((own.B == id) == (edge.Target == id)) : (bool?)null;
-            Turn(node, a, b, own.IsReturn, line, edge.Source, expected);
+            // Found by what it connects: a line that carries an arrow is a copy of the skeleton's.
+            var own = skeleton.At(id).Where(c => (c.A == id ? c.Edges[0] : c.Edges[^1]) is var e
+                && Key(e.SourceId, e.TargetId) == Key(line.SourceId, line.TargetId)).ToList();
+            // The line and the edge can run opposite ways: compare whether each enters the pump. A pump
+            // piped in a ring has two lines between the same ends, which tell nothing.
+            var expected = own.Count == 1 && skeleton.RunsForward(own[0]) is { } forward
+                ? forward == ((own[0].B == id) == (edge.Target == id)) : (bool?)null;
+            Turn(node, a, b, PipeData.Text(line.Metadata, PipeData.Side) == PipeData.Return, line, edge.Source, expected);
             placement.LabelSide = side;
         }
     }

@@ -153,7 +153,10 @@ public class RiserLayoutTests
             if (lines.Count == 0) continue;
             var problem = Record.Exception(() =>
             {
-                var graph = plant.Draw();
+                var system = plant.Build();
+                // A third without flow, a third with flow everywhere, a third with some lines unknown.
+                if (seed % 3 > 0) system = Plant.WithFlow(system, _ => (FlowSense)(seed % 3 == 1 ? 1 + random.Next(2) : random.Next(3)));
+                var graph = Plant.Draw(system);
                 Assert.All(graph.Nodes, n => Assert.True(double.IsFinite(n.GeometryNode.Center.X + n.GeometryNode.Center.Y)));
                 Assert.All(graph.Edges, e => Assert.NotNull(e.GeometryEdge.Curve));
             });
@@ -495,4 +498,82 @@ public class RiserLayoutTests
     [Fact]
     public void AStrainer_HasAnInletAndAnOutlet() =>
         Assert.Equal([PortFlow.In, PortFlow.Out], SymbolLibrary.Get(SymbolKind.Strainer).Ports.Select(p => p.Flow));
+
+    public static TheoryData<string, string> SystemsWithFlow
+    {
+        get
+        {
+            var data = new TheoryData<string, string>();
+            foreach (var name in SystemNames.Concat(["chilled water", "boiler pumps on the return", "boiler pumps on the supply", "return only"]))
+                foreach (var flow in new[] { "forward", "reversed", "at the pumps" }) data.Add(name, flow);
+            return data;
+        }
+    }
+
+    /// <summary>
+    /// Lines with a known flow carry an arrow and are copies of the system's own, so the layout must
+    /// find its way by what they connect. Nothing but the way symbols point depends on the flow.
+    /// </summary>
+    [Theory, MemberData(nameof(SystemsWithFlow))]
+    public void KnownFlow_IsFollowedByThePumps_AndMovesNothing(string system, string flow)
+    {
+        var plain = system switch
+        {
+            "chilled water" => ChilledWater.Read(),
+            "boiler pumps on the return" => Plant.BoilerPumps(3, true, true).Build(),
+            "boiler pumps on the supply" => Plant.BoilerPumps(2, false, true).Build(),
+            "return only" => Plant.BoilerPumps(2, true, false).Build(),
+            _ => Get(system).Build(),
+        };
+        var pumps = plain.Nodes.Where(n => n.Role == NodeRole.Pump).Select(n => n.Id).ToHashSet();
+        var graph = Plant.Draw(Plant.WithFlow(plain, e =>
+            flow == "reversed" ? FlowSense.Reverse
+            : flow == "forward" || pumps.Contains(e.SourceId) || pumps.Contains(e.TargetId) ? FlowSense.Forward
+            : FlowSense.Unknown));
+
+        var unknown = Plant.Draw(plain);
+        Assert.All(graph.Nodes, n => Assert.True((n.GeometryNode.Center - unknown.FindNode(n.Id).GeometryNode.Center).Length < 0.01, $"{n.Id} moved"));
+        Assert.Null(FirstOverlap(graph));
+        Assert.Null(FirstCollision(graph));
+        Assert.Null(FirstLineThroughASymbol(graph));
+        foreach (var id in pumps)
+        {
+            var (center, placement) = (graph.FindNode(id).GeometryNode.Center, SymbolPlacement.Of(graph.FindNode(id))!);
+            var (outX, outY) = placement.Rotated(1, 0);
+            foreach (var edge in graph.FindNode(id).Edges.Where(e => EdgeFlow.Get((SysEdge)e.UserData) != FlowSense.Unknown))
+            {
+                Point a = edge.GeometryEdge.Curve.Start, b = edge.GeometryEdge.Curve.End;
+                var end = (a - center).Length < (b - center).Length ? a : b;
+                var leaves = (EdgeFlow.Get((SysEdge)edge.UserData) == FlowSense.Forward) == (edge.Source == id);
+                var side = (end.X - center.X) * outX - (end.Y - center.Y) * outY;
+                Assert.True(leaves ? side > 1 : side < -1, $"{edge.Source}-{edge.Target} at {id}: {side}");
+            }
+        }
+    }
+
+    /// <summary>Exchangers side by side with a secondary pump each: every pump points to the units it feeds.</summary>
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void SecondaryPumpsOfParallelExchangers_PointAwayFromThem(int exchangers)
+    {
+        var p = new Plant().Chiller("CH-1").Load("FCU-1", 2).Load("FCU-2", 3);
+        for (var i = 1; i <= exchangers; i++) p.Load($"HX-{i}", 1, NodeRole.HeatTransfer).Pump($"P-{i}").Tee($"a{i}", $"b{i}", $"c{i}", $"d{i}");
+        for (var i = 1; i <= exchangers; i++)
+        {
+            p.Supply($"a{i} HX-{i} P-{i} c{i}").Return($"HX-{i} b{i}").Return($"d{i} HX-{i}");
+            if (i > 1) p.Supply($"a{i - 1} a{i}").Return($"b{i} b{i - 1}").Supply($"c{i} c{i - 1}").Return($"d{i - 1} d{i}");
+        }
+
+        p.Tee("s", "r").Supply("CH-1 a1").Return("b1 CH-1").Supply("c1 s FCU-1").Supply("s FCU-2").Return("FCU-1 r d1").Return("FCU-2 r");
+        var graph = p.Draw();
+        for (var i = 1; i <= exchangers; i++)
+        {
+            var center = graph.FindNode($"P-{i}").GeometryNode.Center;
+            var curve = Line(graph, $"P-{i}", $"HX-{i}").GeometryEdge.Curve;
+            var end = (curve.Start - center).Length < (curve.End - center).Length ? curve.Start : curve.End;
+            var (outX, outY) = SymbolPlacement.Of(graph.FindNode($"P-{i}"))!.Rotated(1, 0);
+            Assert.True((end.X - center.X) * outX - (end.Y - center.Y) * outY < -1, $"P-{i} points at its exchanger");
+        }
+    }
 }

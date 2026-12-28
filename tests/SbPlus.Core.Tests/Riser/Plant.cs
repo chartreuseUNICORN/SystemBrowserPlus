@@ -82,6 +82,13 @@ internal sealed class Plant
         Nodes = _nodes, Edges = _edges, Classifications = ["SupplyHydronic", "ReturnHydronic"],
     };
 
+    /// <summary>
+    /// The same system as a model with known flow gives it. The fixtures name every line in the
+    /// direction of the water, so that is the default; other choices give flow that makes no sense.
+    /// </summary>
+    public static SystemGraph WithFlow(SystemGraph system, Func<SysEdge, FlowSense>? sense = null) =>
+        system with { Edges = system.Edges.Select(e => EdgeFlow.With(e, sense?.Invoke(e) ?? FlowSense.Forward)).ToList() };
+
     public Graph Draw() => Draw(Build());
 
     public static Graph Draw(SystemGraph system, SymbolCatalog? catalog = null)

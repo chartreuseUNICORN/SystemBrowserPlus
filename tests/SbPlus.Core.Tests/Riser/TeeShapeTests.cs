@@ -179,11 +179,13 @@ public class TeeShapeTests
     /// shape, also with valves on any of the lines. When a third of the tees are connected at random, a few have no room for theirs.
     /// </summary>
     [Theory]
-    [InlineData(false, 0, 0, 0)]
-    [InlineData(true, 0.03, 0, 1)]
-    [InlineData(false, 0.001, 3, 1)]
-    [InlineData(true, 0.03, 3, 6)]
-    public void RandomHeaders_KeepTheShapeOfEveryTee(bool anyArrangement, double allowed, int valves, int crowded)
+    [InlineData(false, 0, 0, 0, false)]
+    [InlineData(true, 0.03, 0, 1, false)]
+    [InlineData(false, 0.001, 3, 1, false)]
+    [InlineData(true, 0.03, 3, 6, false)]
+    [InlineData(false, 0.001, 3, 1, true)]
+    [InlineData(true, 0.03, 3, 6, true)]
+    public void RandomHeaders_KeepTheShapeOfEveryTee(bool anyArrangement, double allowed, int valves, int crowded, bool knownFlow)
     {
         int bent = 0, count = 0;
         var examples = new List<string>();
@@ -229,7 +231,8 @@ public class TeeShapeTests
                     $"{part[0]}|{a}|{b}|{(a == part[1] ? part[3] : "-")}|{(b == part[2] ? part[4] : "-")}|2"));
             }
 
-            var graph = Plant.Draw(ChilledWater.Read(lines: string.Join('\n', lines)));
+            var system = ChilledWater.Read(lines: string.Join('\n', lines));
+            var graph = Plant.Draw(knownFlow ? Plant.WithFlow(system) : system);
             if (RiserLayoutTests.FirstOverlap(graph) is { } overlap) overlaps.Add($"{seed}: {overlap}");
             if (RiserLayoutTests.FirstCollision(graph) is { } collision) overlaps.Add($"{seed}: {collision}");
             if (RiserLayoutTests.FirstLineThroughASymbol(graph) is { } through) overlaps.Add($"{seed}: {through}");

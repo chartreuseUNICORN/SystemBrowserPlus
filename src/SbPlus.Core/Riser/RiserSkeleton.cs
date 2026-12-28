@@ -105,6 +105,10 @@ internal sealed class RiserSkeleton
         if (Circuits.FirstOrDefault(c => c.Nets.Any(n => n.Conductors.Contains(line))) is not { } circuit) return null;
         var own = circuit.Nets.Where(n => n.IsReturn == line.IsReturn).SelectMany(n => n.Conductors).ToHashSet();
         own.Remove(line);
+        // A loop is drawn from one link only, but exchangers side by side all feed it.
+        var parent = circuit.Parent?.Nets.SelectMany(n => n.Conductors).ToHashSet() ?? [];
+        bool IsSource(string id) => circuit.Sources.Contains(id)
+            || (_nodes[id].Role == NodeRole.HeatTransfer && At(id).Any(parent.Contains));
         // Pumps in parallel are a way round each other, so the second time no pump is passed.
         return (Leads(true) ?? Leads(false)) is { } fromSource ? fromSource != line.IsReturn : null;
 
@@ -123,7 +127,7 @@ internal sealed class RiserSkeleton
             var (hasSource, hasLoad) = (false, false);
             while (queue.TryDequeue(out var id))
             {
-                var isSource = circuit.Sources.Contains(id);
+                var isSource = IsSource(id);
                 hasSource |= isSource;
                 // Equipment with one line only is where the water goes; a tank in between has two.
                 hasLoad |= !isSource && IsEquipment(id) && At(id).Count(c => c == line || own.Contains(c)) == 1;

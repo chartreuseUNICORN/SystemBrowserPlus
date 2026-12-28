@@ -71,7 +71,7 @@ levels all loads share one unnamed floor; without lengths no header counts as eq
   tees, valves and equipment crowd together there may be none, and symbols or lines then overlap: 1 of 300 test
   drawings with up to three valves on every other line, 5 of 300 when tees are also connected at random.
 - A valve turns its actuator to the free side of its line when a line or symbol is close on the other. Valves that show
-  a direction do not turn.
+  a direction, such as strainers, do not turn, so they can lie on a neighbouring line.
 - A tee keeps its default shape when the model gives no connector directions, or when there is no room beside it. The
   second is rare: 2 % of tees in random systems where a third of the tees are connected at random, 1 in 3,300 otherwise.
 - A dragged component goes back to its place, because position has a meaning here.
