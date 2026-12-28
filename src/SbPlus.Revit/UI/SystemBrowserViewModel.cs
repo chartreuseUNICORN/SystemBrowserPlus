@@ -53,8 +53,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private void OnSettingsChanged()
     {
         if (_settingsStore is null) return;
+        var symbolsOnly = ReferenceEquals(_userSettings, _settingsStore.Current);
         _userSettings = _settingsStore.Current;
-        if (IsSettingsOpen)
+        // Filling the flyout again drops edits that were not applied yet, so not for a saved symbol.
+        if (IsSettingsOpen && !symbolsOnly)
             PopulateCategorySettings();
         if (_sourceGraph is not null)
         {
