@@ -336,6 +336,18 @@ public sealed class SymbolSessionTests : IDisposable
     }
 
     [Fact]
+    public void AMovedPoint_ChangesToTheNearestSide_UnlessTheUserChoseAnother()
+    {
+        var session = Session();
+        var port = session.AddPort(-45, 0, Side.Left);
+        session.MovePort(port, 0, -30);
+        Assert.Equal(Side.Top, session.Glyph.Ports[port].Side);
+        session.EditPort(port, session.Glyph.Ports[port] with { Side = Side.Right });
+        session.MovePort(port, -40, 0);
+        Assert.Equal(Side.Right, session.Glyph.Ports[port].Side);
+    }
+
+    [Fact]
     public void FieldsTheWindowDoesNotEdit_SurviveSaving()
     {
         var session = Opened();

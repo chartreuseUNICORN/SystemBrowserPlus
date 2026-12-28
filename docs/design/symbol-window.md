@@ -10,3 +10,5 @@ Step 2 of the symbol editor: ribbon button, picture import, connection points an
 - Files: `Name.json`, `Name.png` beside it, `families.links`. Format: `docs/symbol-files.md`.
 - A recoloured picture (`GlyphImage.Recolor`, file field `recolor`) is a stencil: saved black with transparency, drawn in the
   component's line colour in the pane, PNG and SVG. It needs no white sheet in the dark theme.
+- The window draws symbols with `GlyphDrawing`, as the pane does. While an option of a big picture changes it shows a small
+  copy, worked out on another thread; the session gets the options once, 300 ms after the last change with the mouse released.

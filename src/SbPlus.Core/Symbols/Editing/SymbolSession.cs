@@ -81,6 +81,8 @@ public sealed class SymbolSession
 
     /// <summary>The imported picture with its options applied, for the preview; null for line art or a picture already on disk.</summary>
     public PixelImage? Picture => _state.Source is null ? null : Applied(_state.Source, _state.Options!);
+    /// <summary>The picture as it was imported, or null when there is no <see cref="Picture"/>.</summary>
+    public PixelImage? OriginalPicture => _state.Source;
     public PictureOptions? PictureOptions => _state.Options;
 
     public bool IsDirty => !ReferenceEquals(_state, _unchanged);
@@ -245,7 +247,13 @@ public sealed class SymbolSession
         return glyph.Ports.Count;
     }
 
-    public void MovePort(int port, double x, double y) => Change(WithPort(port, _state.Glyph.Ports[port] with { X = x, Y = y }));
+    /// <summary>Moves a point. Its side follows to the nearest one, unless the user had chosen another.</summary>
+    public void MovePort(int port, double x, double y)
+    {
+        var old = _state.Glyph.Ports[port];
+        var side = old.Side == Snap(old.X, old.Y, 0).Side ? Snap(x, y, 0).Side : old.Side;
+        Change(WithPort(port, old with { X = x, Y = y, Side = side }));
+    }
 
     /// <summary>Changes name, side, flow or system. A new name follows into the links. Throws <see cref="FormatException"/> for a name in use.</summary>
     public void EditPort(int port, GlyphPort value)
