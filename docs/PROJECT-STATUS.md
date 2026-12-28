@@ -294,7 +294,7 @@ Boards are drawn as main, bus and one way per circuit (`Switchboard`); see item 
 and starters as real families, on the insert tool of item 18.
 
 ### 18. Two-way editing: insert, then move/swap/remove inline components
-Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Moving, swapping and removing components follows insertion.
+Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . All four edits are behind the Edit button.
 A drop changes the model at once, as one undo step. In place: live refresh (`ModelChangeWatcher`), drop mapping
 (`src\SbPlus.Core\Editing\`), the pipe edit (`RunMeasurer`, `InlineInserter` in `src\SbPlus.Revit\Sync\`) and the
 palette (`SystemBrowserPane.Insert.cs`). Pipe and duct share one implementation, told apart by connector domain and shape.
@@ -308,6 +308,19 @@ a vertical pipe, the tapped pipe (HWS 4, 1340810) and a parallel run; a pipe tha
 nothing may be added and the status line says why (`RunPlacement.Locate` never goes to another pipe); that no neighbour
 moves (`NetworkSnapshot` compares the network before and after, and rolls back on any change); then a damper on a round
 and on a rectangular duct, level and vertical. TechDemo has no duct accessories loaded, so load one first.
+The user confirmed insertion on a pipe and a duct in Revit on 2026-12-28.
+Move, swap and remove (`InlineInserter.Edit.cs`) keep the element with its parameters and tags. A component slides between
+the lines beside it when no branch is in between; otherwise the gap is closed (one half is deleted, the other extended) and
+the component is put into the new line. Refused, with the reason: another model is active than the one drawn; no room; a
+neighbour or a system would change, split or merge; a component also joined to something of another discipline (a coil's
+hot water pipes), or on a circuit when it is removed; the two sides differ in type, size, insulation or lining; branches
+tapped into both sides (remove, or move past them); something placed on the deleted half; a swap across categories. Tags
+and dimensions lost with a deleted half are counted in the status line. **Not run in Revit.** Task, on a copy of the model: slide a valve along its pipe, move one to another line and
+another level, swap a valve for one of another length, remove one; the same with a damper; one undo each; then a component
+against a fitting, on a tapped line, and with a tag, which should stay on it.
+Also: a model and its copy both open, where an edit must be refused after switching to the other; remove a duct coil with
+its pipes connected (refused); remove a pump on a circuit (refused) and slide it (stays on the circuit); swap a valve with
+under 1 in. of pipe beside it (stays put); move a valve between risers that flow opposite ways; a tag on the shorter half.
 Done when: each case behaves as the design says.
 
 ### 24. Building levels live check (human, ~10 min)

@@ -86,6 +86,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                 _selectionOverlay?.InvalidateVisual();
             }, System.Windows.Threading.DispatcherPriority.Background);
         GraphPanel.MouseMove += OnGraphMouseMove;
+        ListenForEdits();
 
         viewModel.StartSelectionPolling();
         viewModel.StartParameterPolling();

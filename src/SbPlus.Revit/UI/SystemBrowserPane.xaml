@@ -58,8 +58,8 @@
 
                 <ToggleButton IsChecked="{Binding IsInsertOpen, Mode=OneWay}"
                               Command="{Binding ToggleInsertCommand}"
-                              Content="Insert" Margin="0,0,4,4"
-                              ToolTip="Drag a valve or other inline component onto a pipe or duct run to add it to the model" />
+                              Content="Edit" Margin="0,0,4,4"
+                              ToolTip="Add, move, swap or remove valves, dampers and other inline components in the model" />
 
                 <Button Command="{Binding CaptureToFileCommand}"
                         Content="Save" Margin="0,0,4,4"
@@ -110,7 +110,7 @@
                     BorderThickness="0,0,1,0"
                     Panel.ZIndex="15">
                 <DockPanel Margin="8">
-                    <TextBlock DockPanel.Dock="Top" Text="Drag onto a pipe or duct run"
+                    <TextBlock DockPanel.Dock="Top" Text="Drag onto a line, or onto a component to swap it" TextWrapping="Wrap"
                                FontWeight="SemiBold" Margin="0,0,0,4"
                                Foreground="{DynamicResource SbTextForeground}" />
                     <TextBox DockPanel.Dock="Top" Margin="0,0,0,4"
@@ -118,7 +118,7 @@
                              ToolTip="Filter by family or type name" />
                     <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" Margin="0,4,0,0"
                                Foreground="{DynamicResource SbSecondaryText}"
-                               Text="The size follows the pipe. One undo in Revit removes the component." />
+                               Text="In the drawing, drag a component to move it, or right-click it to remove it. These change the Revit model, and each is one undo." />
                     <ListBox x:Name="ComponentList" AutomationProperties.Name="Components"
                              ItemsSource="{Binding ListedInsertableTypes}"
                              DisplayMemberPath="Display"
