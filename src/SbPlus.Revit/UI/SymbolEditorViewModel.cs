@@ -33,6 +33,11 @@ public interface ISymbolEditorDialogs
     bool Confirm(string question);
 }
 
+/// <summary>How the open drawing shows a family that has no symbol of its own.</summary>
+/// <param name="Symbol">The symbol it gets by the rules.</param>
+/// <param name="IsFolded">Whether all its components are part of their lines, so that the symbol does not show.</param>
+public sealed record DrawnFamily(string Symbol, bool IsFolded);
+
 /// <summary>
 /// Shows a <see cref="SymbolSession"/> in the symbol window. The session holds the symbol and its rules;
 /// this holds what is only of the window: the tool, what is selected and pictures loaded for the screen.
@@ -55,14 +60,14 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     private readonly SettingsStore _settings;
     private readonly IFamilySource? _source;
     private readonly ISymbolEditorDialogs _dialogs;
-    private readonly Func<string, string?, string?>? _drawnSymbol;
+    private readonly Func<string, string?, DrawnFamily?>? _drawnSymbol;
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private SymbolSession _session = null!; // set by the first Start, in the constructor
 
     /// <param name="open">Family and type to open, in place of those of the selected component.</param>
     public SymbolEditorViewModel(
         SettingsStore settings, IFamilySource? families, ISymbolEditorDialogs dialogs, (string Family, string? Type)? open = null,
-        Func<string, string?, string?>? drawnSymbol = null)
+        Func<string, string?, DrawnFamily?>? drawnSymbol = null)
     {
         _settings = settings;
         _source = families;

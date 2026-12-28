@@ -26,14 +26,20 @@ public sealed partial class SystemBrowserViewModel
             ? family as string
             : null;
 
-    /// <summary>The symbol a family has in the open drawing, or null when it is not in there or has none.</summary>
+    /// <summary>How the open drawing shows a family, or null when it is not in there.</summary>
     /// <param name="type">Null for any type.</param>
-    public string? DrawnSymbolOf(string family, string? type)
+    public DrawnFamily? DrawnSymbolOf(string family, string? type)
     {
         if (_sourceGraph is not { } graph || _settingsStore is not { } store) return null;
-        var node = graph.Nodes.FirstOrDefault(n => Is(n, SymbolResolver.FamilyKey, family)
-            && (type is null || Is(n, SymbolResolver.FamilyTypeKey, type)));
-        return node is null ? null : SymbolResolver.Resolve(node, store.Current.GetDiscipline(graph.Discipline), store.Symbols).Symbol;
+        var nodes = graph.Nodes.Where(n => Is(n, SymbolResolver.FamilyKey, family)
+            && (type is null || Is(n, SymbolResolver.FamilyTypeKey, type))).ToList();
+        if (nodes.Count == 0) return null;
+
+        // Some fittings of a family can be folded into a line while others stay, such as a tee with a plugged end.
+        var folded = _currentGraph?.Edges.SelectMany(e => e.InlineComponents).Select(c => c.Id).ToHashSet() ?? [];
+        var visible = nodes.FirstOrDefault(n => !folded.Contains(n.Id));
+        var symbol = SymbolResolver.Resolve(visible ?? nodes[0], store.Current.GetDiscipline(graph.Discipline), store.Symbols).Symbol;
+        return new DrawnFamily(symbol, IsFolded: visible is null);
 
         static bool Is(SysNode node, string key, string value) =>
             node.Metadata.TryGetValue(key, out var found) && value.Equals(found as string, StringComparison.OrdinalIgnoreCase);

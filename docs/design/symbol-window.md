@@ -37,6 +37,7 @@ Ribbon button, family list, drawing tools, picture import, connection points and
 - A new or picked symbol goes to the picked family (`AssignFamily`) when it is saved, also under another name. Opening a symbol
   from the library leaves the family, so nothing is assigned by accident.
 - An automatic symbol depends on more than the family. So it is shown only when the open drawing has the family (`DrawnSymbolOf`).
+  A fitting that is folded into its line has none there, and the page says so.
 
 ## Drawing (window)
 
