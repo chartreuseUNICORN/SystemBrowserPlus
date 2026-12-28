@@ -110,6 +110,11 @@ internal sealed class Switchboard
         return (half + TextGap, half + TextGap + (device.Text.Length == 0 ? 0 : _measure(device.Text, TextSize).Width));
     }
 
+    /// <summary>The length of line a device needs, with a lead at both ends and its text clear of what is above and below.</summary>
+    private double Drop(Device? way) => way is not { } device
+        ? 2 * Lead
+        : Math.Max(device.Glyph.Height + 2 * Lead, device.Text.Length == 0 ? 0 : _measure(device.Text, TextSize).Height + 2 * TextGap);
+
     /// <summary>Half the width of the board when its ways are at these distances from its centre.</summary>
     public double HalfWidth(IReadOnlyDictionary<string, double> ways)
     {
@@ -149,10 +154,8 @@ internal sealed class Switchboard
     public (SymbolGlyph Glyph, (double X, double Y) LabelAt) Draw(IReadOnlyDictionary<string, double> ways)
     {
         var half = HalfWidth(ways);
-        var mainHeight = _main?.Glyph.Height ?? 0;
-        var bus = 2 * Lead + mainHeight;
+        var bus = Drop(_main);
         double height, labelX, labelY;
-        double wayHeight = 0;
         if (_ways.Count == 0)
         {
             labelX = 0;
@@ -162,8 +165,7 @@ internal sealed class Switchboard
         else
         {
             bus = Math.Max(bus, _label.Height + Pad);
-            wayHeight = _ways.Values.Max(w => w?.Glyph.Height ?? 0);
-            height = bus + 2 * Lead + wayHeight;
+            height = bus + _ways.Values.Max(Drop);
             labelX = -half + Pad + _label.Width / 2;
             labelY = bus > _label.Height + 2 * Pad ? Pad + _label.Height / 2 : (bus - BusHeight) / 2;
         }

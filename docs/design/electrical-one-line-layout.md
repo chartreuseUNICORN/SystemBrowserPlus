@@ -10,7 +10,7 @@ This note is the rule set. Keep it in step with the code.
 
 1. `LayoutSelector.Resolve` returns `LayoutDirection.ElectricalOneLine` when the discipline is
    electrical, `OneLineSettings.ArrangeByCircuit` and `DisciplineSettings.UseComponentSymbols` are on,
-   and the graph has at least one edge. Otherwise the chosen layout direction is used. The value is
+   and the graph has at least one edge or panel. Otherwise the chosen layout direction is used. The value is
    never offered in the pane's list. A settings file that names it for another graph gets
    `SugiyamaLeftToRight`.
 2. `MsaglGraphAdapter` puts a `ConstructivePlan` with this placer on the drawing graph. There are no

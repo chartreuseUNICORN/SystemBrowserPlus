@@ -72,11 +72,11 @@ public sealed record OneLineSettings
     public BoardOutline Outline { get; init; } = BoardOutline.Solid;
 
     /// <summary>Name of the symbol drawn for every breaker, built in or from a symbol file.</summary>
-    public string Breaker { get; init; } = "CircuitBreaker";
+    public string Breaker { get; init => field = value ?? "CircuitBreaker"; } = "CircuitBreaker";
 
     /// <summary>
     /// Text beside each breaker, with circuit data in braces: Rating, Frame, Poles, CircuitNumber,
     /// Voltage, Current or WireSize. Left out when the circuit lacks any of them.
     /// </summary>
-    public string BreakerLabel { get; init; } = "{Rating}";
+    public string BreakerLabel { get; init => field = value ?? ""; } = "{Rating}";
 }

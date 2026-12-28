@@ -236,6 +236,40 @@ public class OneLineBoardTests
     }
 
     [Fact]
+    public void ALonePanel_ShowsItsMain()
+    {
+        var graph = Draw(null, Lighting);
+
+        Assert.Empty(graph.Edges);
+        Assert.Equal(["1200 A"], Symbol(graph, Lighting).Texts);
+    }
+
+    [Fact]
+    public void ATallLabel_StaysBetweenTheBusAndTheBottomOfTheBoard()
+    {
+        var glyph = Symbol(Draw(new OneLineSettings { BreakerLabel = @"{Rating}\n{Poles}P\n{Rating}\n{Poles}P\n{Rating}" }), Main).Glyph!;
+
+        // Labels are midway between the bus and the bottom, so room below is room above.
+        var labels = glyph.Texts.Where(l => l.Format.Contains('\n')).ToList();
+        Assert.Equal(5, labels.Count);
+        Assert.All(labels, l => Assert.True(l.Y + Plant.Measure(l.Format, l.Size).Item2 / 2 < glyph.Height / 2 - 2));
+    }
+
+    [Theory]
+    [InlineData("Switchboard")]
+    [InlineData("Transformer")]
+    public void Lines_ShowOnTheFillOfTheirSymbol_InBothThemes(string symbol)
+    {
+        var (fill, outline) = SymbolPalette.For(symbol)!.Value;
+        foreach (var palette in new[] { DrawingPalette.Light, DrawingPalette.Dark })
+        {
+            var contrast = DrawingPalette.Contrast(
+                palette.MapLine(MsaglGraphAdapter.ToMsaglColor(outline)), palette.MapFill(MsaglGraphAdapter.ToMsaglColor(fill)));
+            Assert.True(contrast >= DrawingPalette.MinLineContrast, $"{contrast:0.00}");
+        }
+    }
+
+    [Fact]
     public void ADataPanel_HasNoBreakers()
     {
         var circuits = new Dictionary<long, List<CircuitRecord>> { [50] = [new CircuitRecord { Id = 1, ElementIds = [51, 52] }] };

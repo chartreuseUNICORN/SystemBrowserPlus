@@ -16,7 +16,7 @@ internal static class SymbolPalette
         if (symbol is nameof(SymbolKind.Switchboard) or nameof(SymbolKind.TransferSwitch) or nameof(SymbolKind.Transformer)
             or nameof(SymbolKind.DisconnectSwitch) or nameof(SymbolKind.CircuitBreaker) or nameof(SymbolKind.CircuitBreakerSquare)
             or nameof(SymbolKind.Generator) or nameof(SymbolKind.Lugs))
-            return (new SymbolColor(240, 246, 251), NodeSymbolCatalog.Get(NodeKind.Panel).OutlineColor);
+            return (new SymbolColor(240, 246, 251), new SymbolColor(70, 120, 170));
 
         var role = symbol switch
         {

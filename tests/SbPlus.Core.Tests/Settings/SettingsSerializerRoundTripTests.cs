@@ -199,6 +199,11 @@ public class SettingsSerializerRoundTripTests
         var older = SettingsSerializer.Deserialize("""{ "disciplines": { "Electrical": { "compactLayout": false } } }""");
         Assert.Equal(new OneLineSettings(), older.GetDiscipline(Discipline.Electrical).OneLine);
 
+        // Edited by hand.
+        var blank = SettingsSerializer.Deserialize(
+            """{ "disciplines": { "Electrical": { "oneLine": { "breaker": null, "breakerLabel": null } } } }""");
+        Assert.Equal(new OneLineSettings { BreakerLabel = "" }, blank.GetDiscipline(Discipline.Electrical).OneLine);
+
         // Written before circuits could be arranged by number.
         var partial = SettingsSerializer.Deserialize(
             """{ "disciplines": { "Electrical": { "oneLine": { "depth": "EveryCircuit", "spares": "Hide" } } } }""");
