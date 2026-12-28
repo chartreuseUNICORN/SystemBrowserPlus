@@ -264,6 +264,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             ? InlineInserter.Insert(uidoc, request)
             : new InsertResult(false, "No active document."));
 
+    private readonly AsyncRequestExternalEvent<EditRequest, InsertResult> _editEvent =
+        new((app, request) => app.ActiveUIDocument is { } uidoc
+            ? InlineInserter.Edit(uidoc, request)
+            : new InsertResult(false, "No active document."));
+
     private List<InsertableType> _insertableTypes = [];
     private bool _insertInFlight;
 
@@ -1140,7 +1145,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             FilterInsertableTypes();
             IsInsertOpen = true;
             StatusMessage = ListedInsertableTypes.Count > 0 || InsertFilter.Length > 0
-                ? "Drag a component onto a line"
+                ? "Drag from the list onto a line to add, or onto a component to swap it"
                 : "No accessories or inline equipment for this system are loaded in this model";
         }
         catch (Exception ex)
@@ -1185,18 +1190,52 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
     }
 
-    public async Task InsertAsync(InsertableType type, DropCandidate drop)
+    public Task InsertAsync(InsertableType type, DropCandidate drop)
+    {
+        if (_sourceGraph is not { } graph || StopsOf(drop.Run) is not { } stops) return Task.CompletedTask;
+        return ChangeModelAsync($"Inserting {type.Display}…",
+            () => _insertEvent.RaiseAsync(new InsertRequest(stops, drop.At, type.TypeId, graph.Discipline)));
+    }
+
+    /// <summary>Whether a drawn component can be moved, swapped or removed; see <see cref="DropResolver.IsInline"/>.</summary>
+    public bool CanEditComponent(string nodeId) =>
+        IsInsertOpen && _sourceGraph is not null && DropResolver.IsInline(_sourceGraph, nodeId);
+
+    public Task MoveComponentAsync(string nodeId, DropCandidate drop) =>
+        StopsOf(drop.Run) is { } stops ? EditComponentAsync(nodeId, "Moving", new ComponentEdit.Move(stops, drop.At)) : Task.CompletedTask;
+
+    public Task SwapComponentAsync(string nodeId, InsertableType type) =>
+        EditComponentAsync(nodeId, "Swapping", new ComponentEdit.Swap(type.TypeId));
+
+    public Task RemoveComponentAsync(string nodeId) =>
+        EditComponentAsync(nodeId, "Removing", new ComponentEdit.Remove());
+
+    /// <summary>What to call a drawn component in a menu.</summary>
+    public string ComponentName(string nodeId)
+    {
+        var node = _sourceGraph?.Nodes.FirstOrDefault(n => n.Id == nodeId);
+        return node?.Metadata.GetValueOrDefault("Family") as string ?? node?.Name ?? "component";
+    }
+
+    private Task EditComponentAsync(string nodeId, string doing, ComponentEdit edit)
+    {
+        if (_sourceGraph is not { } graph || graph.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { } node)
+            return Task.CompletedTask;
+        return ChangeModelAsync($"{doing} {ComponentName(nodeId)}…",
+            () => _editEvent.RaiseAsync(new EditRequest(node.ElementId, edit, graph.Discipline)));
+    }
+
+    /// <summary>Runs one edit at a time and reports what came of it. The redraw follows from Revit's own
+    /// change event, as for any other edit.</summary>
+    private async Task ChangeModelAsync(string doing, Func<Task<InsertResult>> edit)
     {
         if (_insertInFlight) return;
-        if (_sourceGraph is null || StopsOf(drop.Run) is not { } stops) return;
-
         _insertInFlight = true;
-        StatusMessage = $"Inserting {type.Display}…";
+        StatusMessage = doing;
         try
         {
-            // The redraw follows from Revit's own change event, as for any other edit.
-            var result = await _insertEvent.RaiseAsync(new InsertRequest(stops, drop.At, type.TypeId, _sourceGraph.Discipline));
-            DebugLog.Write("Insert", $"{type.Display}: inserted={result.Inserted}, stale={result.IsStale}, {result.Message}");
+            var result = await edit();
+            DebugLog.Write("Insert", $"{doing} done={result.Inserted}, stale={result.IsStale}, {result.Message}");
             if (result.IsStale)
                 await ExtractAndDisplaySelectedAsync();
             else if (result.Inserted)
@@ -1205,8 +1244,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            DebugLog.Write("Insert", $"ERROR: {ex}");
-            StatusMessage = $"Insert error: {ex.Message}";
+            DebugLog.Write("Insert", $"{doing} ERROR: {ex}");
+            StatusMessage = $"Edit error: {ex.Message}";
         }
         finally
         {

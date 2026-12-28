@@ -294,7 +294,7 @@ Boards are drawn as main, bus and one way per circuit (`Switchboard`); see item 
 and starters as real families, on the insert tool of item 18.
 
 ### 18. Two-way editing: insert, then move/swap/remove inline components
-Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Moving, swapping and removing components follows insertion.
+Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . All four edits are behind the Edit button.
 A drop changes the model at once, as one undo step. In place: live refresh (`ModelChangeWatcher`), drop mapping
 (`src\SbPlus.Core\Editing\`), the pipe edit (`RunMeasurer`, `InlineInserter` in `src\SbPlus.Revit\Sync\`) and the
 palette (`SystemBrowserPane.Insert.cs`). Pipe and duct share one implementation, told apart by connector domain and shape.
@@ -308,6 +308,14 @@ a vertical pipe, the tapped pipe (HWS 4, 1340810) and a parallel run; a pipe tha
 nothing may be added and the status line says why (`RunPlacement.Locate` never goes to another pipe); that no neighbour
 moves (`NetworkSnapshot` compares the network before and after, and rolls back on any change); then a damper on a round
 and on a rectangular duct, level and vertical. TechDemo has no duct accessories loaded, so load one first.
+The user confirmed insertion on a pipe and a duct in Revit on 2026-12-28.
+Move, swap and remove (`InlineInserter.Edit.cs`) keep the element with its parameters and tags. A component slides between
+the lines beside it when no branch is in between; otherwise the gap is closed (one half is deleted, the other extended) and
+the component is put into the new line. Refused, with the reason: no room; a neighbour or the system would change; the two
+sides differ in type, size or insulation; branches tapped into both sides (remove, or move past them); a swap across
+categories. **Not run in Revit.** Task, on a copy of the model: slide a valve along its pipe, move one to another line and
+another level, swap a valve for one of another length, remove one; the same with a damper; one undo each; then a component
+against a fitting, on a tapped line, and with a tag, which should stay on it.
 Done when: each case behaves as the design says.
 
 ### 24. Building levels live check (human, ~10 min)

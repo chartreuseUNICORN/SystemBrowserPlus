@@ -29,7 +29,7 @@ public sealed record InsertResult(bool Inserted, string Message, bool IsStale = 
 /// may change: without room at the spot, or when Revit adjusts a neighbour, nothing is inserted.
 /// </summary>
 /// <remarks>Everything is told apart by connector domain and shape, never by family or system.</remarks>
-public static class InlineInserter
+public static partial class InlineInserter
 {
     /// <summary>Pipe or duct left on each side of the component, in feet (1 inch).</summary>
     private const double EndClearance = 1.0 / 12.0;
@@ -51,7 +51,7 @@ public static class InlineInserter
         var doc = uidoc.Document;
         if (doc.IsReadOnly) return new(false, "This model is read-only.");
         if (doc.GetElement(new ElementId(request.TypeId)) is not FamilySymbol symbol)
-            return new(false, "That component type is no longer in the model. Reopen the Insert list.");
+            return new(false, "That component type is no longer in the model. Reopen the Edit list.");
 
         if (request.Discipline is not (Discipline.Piping or Discipline.Duct))
             return new(false, "Components can only be inserted into pipe and duct.");
@@ -60,35 +60,42 @@ public static class InlineInserter
         if (pieces is null)
             return new(false, "The model changed since this was drawn. The schematic was refreshed, so drop again.", IsStale: true);
 
-        using var group = new TransactionGroup(doc, $"Insert {symbol.FamilyName}");
-        group.Start();
-        ElementId instanceId;
+        return AsOneStep(uidoc, $"Insert {symbol.FamilyName}", () => InsertInGroup(doc, request, symbol, pieces));
+    }
+
+    /// <summary>Runs an edit as a single undo step, or leaves the model as it was. The edit returns the
+    /// element to select, if any, and what to tell the user.</summary>
+    private static InsertResult AsOneStep(UIDocument uidoc, string name, Func<(ElementId? Select, string Message)> edit)
+    {
+        ElementId? select;
         string message;
+        using var group = new TransactionGroup(uidoc.Document, name);
+        group.Start();
         try
         {
-            (instanceId, message) = InsertInGroup(doc, request, symbol, pieces);
+            (select, message) = edit();
             group.Assimilate();
         }
         catch (InsertRefusedException ex)
         {
             RollBack(group);
-            return new(false, ex.Message);
+            return new(false, $"Nothing changed: {ex.Message}");
         }
         catch (Exception ex)
         {
             RollBack(group);
-            DebugLog.Write("Insert", $"FAILED, rolled back: {ex}");
-            return new(false, $"Not inserted, and the model is unchanged: {ex.Message}");
+            DebugLog.Write("Insert", $"{name} FAILED, rolled back: {ex}");
+            return new(false, $"Nothing changed: {ex.Message}");
         }
 
-        // The component is in the model from here on, so nothing below may report a failed insert.
+        // The edit is in the model from here on, so nothing below may report a failure.
         try
         {
-            uidoc.Selection.SetElementIds([instanceId]);
+            if (select is not null) uidoc.Selection.SetElementIds([select]);
         }
         catch (Exception ex)
         {
-            DebugLog.Write("Insert", $"Inserted, but could not select {instanceId}: {ex.Message}");
+            DebugLog.Write("Insert", $"{name} done, but could not select {select}: {ex.Message}");
         }
 
         return new(true, message);
@@ -97,7 +104,7 @@ public static class InlineInserter
     private static Domain DomainOf(Discipline discipline) =>
         discipline == Discipline.Duct ? Domain.DomainHvac : Domain.DomainPiping;
 
-    private static (ElementId InstanceId, string Message) InsertInGroup(
+    private static (ElementId? Select, string Message) InsertInGroup(
         Document doc, InsertRequest request, FamilySymbol symbol, List<MeasuredPiece> pieces)
     {
         ElementId instanceId;
@@ -132,43 +139,36 @@ public static class InlineInserter
             if (placement.PieceIndex != guess.PieceIndex)
                 FitToLine(doc, instance, line);
 
-            before = new NetworkSnapshot(line, DomainOf(line));
+            before = new NetworkSnapshot([line], DomainOf(line));
             systemId = line.MEPSystem?.Id;
             var along = (piece.End - piece.Start).Normalize();
             var center = piece.Start + along * placement.OffsetInPiece;
-            Align(doc, instance, line, center, along);
+            Align(doc, instance, line, center, FlowAlong(line, along) ?? along);
 
-            var newId = line is Duct
-                ? MechanicalUtils.BreakCurve(doc, line.Id, center)
-                : PlumbingUtils.BreakCurve(doc, line.Id, center);
-            if (newId == ElementId.InvalidElementId)
-                throw new InsertRefusedException($"Revit could not split the {Noun(line)} there.");
-            doc.Regenerate();
-
-            halves = [line.Id, newId];
-            foreach (var id in halves)
-                TrimAndConnect(doc, (MEPCurve)doc.GetElement(id), instance, center);
-            doc.Regenerate();
-
-            if (Opposed(instance, line).Any(c => !c.IsConnected))
-                throw new InsertRefusedException("The component did not connect on both sides.");
-
+            halves = Split(doc, line, instance, center);
             instanceId = instance.Id;
             typeName = $"{instance.Symbol.FamilyName} : {instance.Symbol.Name}";
             Commit(tx);
         }
 
-        EnsureSystem(doc, DomainOf(request.Discipline), systemId, instanceId, halves);
+        EnsureSystem(doc, DomainOf(request.Discipline), systemId, halves, instanceId);
 
-        // Checked last, because Revit can still adjust connected elements while it commits.
-        if (before.FirstChange(doc, halves) is { } changed)
-            throw new InsertRefusedException(
-                $"Not inserted: Revit would have changed something connected to it ({Describe(doc, changed)}). The model is unchanged.");
+        CheckNeighbours(doc, before, halves);
 
         var message = $"Inserted {typeName}.";
         if (Math.Abs(placement.Shift) > EndClearance)
-            message += $" It sits {Length(doc, Math.Abs(placement.Shift))} from where you dropped it, to clear the end.";
+            message += ShiftNote(doc, placement);
         return (instanceId, message);
+    }
+
+    private static string ShiftNote(Document doc, Placement placement) =>
+        $" It sits {Length(doc, Math.Abs(placement.Shift))} from where you dropped it, to clear the end.";
+
+    /// <summary>Checked after the last commit, because Revit can still adjust connected elements then.</summary>
+    private static void CheckNeighbours(Document doc, NetworkSnapshot before, IEnumerable<ElementId> lines)
+    {
+        if (before.FirstChange(doc, lines) is { } changed)
+            throw new InsertRefusedException($"Revit would have changed something connected to it ({Describe(doc, changed)}).");
     }
 
     // ---- placing -------------------------------------------------------------------------------
@@ -252,14 +252,19 @@ public static class InlineInserter
     /// <summary>The two connectors a line can run through, or a refusal when the family is not inline.</summary>
     private static List<Connector> Opposed(FamilyInstance instance, MEPCurve line)
     {
-        var ends = RunMeasurer.Connectors(instance, DomainOf(line)).ToList();
+        var ends = Opposed(instance, DomainOf(line));
+        var shape = RunMeasurer.Ends(line, DomainOf(line)).First().Shape;
+        return ends.All(c => c.Shape == shape)
+            ? ends
+            : throw new InsertRefusedException(
+                $"{instance.Symbol.FamilyName} doesn't have the same shape of connection as this {shape.ToString().ToLowerInvariant()} {Noun(line)}.");
+    }
+
+    private static List<Connector> Opposed(FamilyInstance instance, Domain domain)
+    {
+        var ends = RunMeasurer.Connectors(instance, domain).ToList();
         if (ends.Count == 2)
         {
-            var shape = RunMeasurer.Ends(line, DomainOf(line)).First().Shape;
-            if (ends.Any(c => c.Shape != shape))
-                throw new InsertRefusedException(
-                    $"{instance.Symbol.FamilyName} doesn't have the same shape of connection as this {shape.ToString().ToLowerInvariant()} {Noun(line)}.");
-
             var axis = ends[1].Origin - ends[0].Origin;
             if (axis.GetLength() > Tolerance
                 && ends[0].CoordinateSystem.BasisZ.DotProduct(axis.Normalize()) < -0.999
@@ -268,14 +273,13 @@ public static class InlineInserter
         }
 
         throw new InsertRefusedException(
-            $"{instance.Symbol.FamilyName} can't go inline: it needs exactly two {Noun(line)} connections, directly opposite each other.");
+            $"{instance.Symbol.FamilyName} can't go inline: it needs exactly two {(domain == Domain.DomainHvac ? "duct" : "pipe")} connections, directly opposite each other.");
     }
 
-    /// <summary>Turns the component onto the line, inlet upstream when both directions are known, and
+    /// <summary>Turns the component so that its inlet to outlet points along <paramref name="target"/>, and
     /// centres it between its connectors.</summary>
-    private static void Align(Document doc, FamilyInstance instance, MEPCurve line, XYZ center, XYZ along)
+    private static void Align(Document doc, FamilyInstance instance, MEPCurve line, XYZ center, XYZ target)
     {
-        var target = FlowAlong(line, along) ?? along;
         var axis = Axis(instance, line);
         var origin = ((LocationPoint)instance.Location).Point;
 
@@ -354,15 +358,39 @@ public static class InlineInserter
 
     // ---- connecting ----------------------------------------------------------------------------
 
+    /// <summary>Cuts a line where the component stands and joins both halves to it.</summary>
+    private static ElementId[] Split(Document doc, MEPCurve line, FamilyInstance instance, XYZ center)
+    {
+        var newId = line is Duct
+            ? MechanicalUtils.BreakCurve(doc, line.Id, center)
+            : PlumbingUtils.BreakCurve(doc, line.Id, center);
+        if (newId == ElementId.InvalidElementId)
+            throw new InsertRefusedException($"Revit could not split the {Noun(line)} there.");
+        doc.Regenerate();
+
+        ElementId[] halves = [line.Id, newId];
+        foreach (var id in halves)
+        {
+            var half = (MEPCurve)doc.GetElement(id);
+            var axis = ((LocationCurve)half.Location).Curve;
+            XYZ start = axis.GetEndPoint(0), end = axis.GetEndPoint(1);
+            TrimAndConnect(doc, half, instance, start.DistanceTo(center) < end.DistanceTo(center) ? end : start);
+        }
+
+        doc.Regenerate();
+        if (Opposed(instance, line).Any(c => !c.IsConnected))
+            throw new InsertRefusedException("the component did not connect on both sides.");
+        return halves;
+    }
+
     /// <summary>
-    /// Shortens one half to the component's connector and joins them. ConnectTo alone reports success
+    /// Shortens or lengthens one half, whose <paramref name="outer"/> end stays, to the component's connector and joins them. ConnectTo alone reports success
     /// but leaves the line running into the middle of the component.
     /// </summary>
-    private static void TrimAndConnect(Document doc, MEPCurve half, FamilyInstance instance, XYZ center)
+    private static void TrimAndConnect(Document doc, MEPCurve half, FamilyInstance instance, XYZ outer)
     {
         var curve = (Line)((LocationCurve)half.Location).Curve;
-        var cutAtStart = curve.GetEndPoint(0).DistanceTo(center) < curve.GetEndPoint(1).DistanceTo(center);
-        var outer = curve.GetEndPoint(cutAtStart ? 1 : 0);
+        var cutAtStart = curve.GetEndPoint(1).DistanceTo(outer) < curve.GetEndPoint(0).DistanceTo(outer);
         var side = Opposed(instance, half).OrderBy(c => c.Origin.DistanceTo(outer)).First();
 
         ((LocationCurve)half.Location).Curve = cutAtStart
@@ -373,7 +401,7 @@ public static class InlineInserter
         side = Opposed(instance, half).OrderBy(c => c.Origin.DistanceTo(outer)).First();
         var open = RunMeasurer.Ends(half, DomainOf(half)).OrderBy(c => c.Origin.DistanceTo(side.Origin)).First();
         if (open.Origin.DistanceTo(side.Origin) > Tolerance)
-            throw new InsertRefusedException($"The {Noun(half)} could not be trimmed to the component.");
+            throw new InsertRefusedException($"the {Noun(half)} could not be trimmed to the component.");
         if (!open.IsConnectedTo(side))
             open.ConnectTo(side);
     }
@@ -383,13 +411,13 @@ public static class InlineInserter
     /// connected. IsWellConnected does not notice, so membership is checked on the elements. Each
     /// repair is its own transaction because Revit settles systems on commit.
     /// </summary>
-    private static void EnsureSystem(Document doc, Domain domain, ElementId? systemId, ElementId instanceId, ElementId[] halves)
+    private static void EnsureSystem(Document doc, Domain domain, ElementId? systemId, IReadOnlyList<ElementId> lines, ElementId? instanceId = null)
     {
         if (systemId is null || InSystem()) return;
 
         using (var tx = Begin(doc, "Rejoin system"))
         {
-            foreach (var connector in halves.SelectMany(id => RunMeasurer.Connectors(doc.GetElement(id), domain)).ToList())
+            foreach (var connector in lines.SelectMany(id => RunMeasurer.Connectors(doc.GetElement(id), domain)).ToList())
             {
                 foreach (var neighbour in RunMeasurer.Neighbours(connector))
                 {
@@ -407,7 +435,7 @@ public static class InlineInserter
         using (var tx = Begin(doc, "Reassign system type"))
         {
             var systemType = doc.GetElement(systemId)?.GetTypeId();
-            foreach (var id in halves)
+            foreach (var id in lines)
             {
                 if (systemType is null) break;
                 switch (doc.GetElement(id))
@@ -422,13 +450,13 @@ public static class InlineInserter
 
         DebugLog.Write("Insert", $"System after reassigning the type: ok={InSystem()}");
         if (!InSystem())
-            throw new InsertRefusedException("Not inserted: Revit left part of the line out of its system. The model is unchanged.");
+            throw new InsertRefusedException("Revit left part of the line out of its system.");
 
-        // Revit may keep the old system or replace it with a new one; what matters is that both
-        // halves and the component share one.
+        // Revit may keep the old system or replace it with a new one; what matters is that the
+        // lines and the component share one.
         bool InSystem()
         {
-            var ids = halves.Append(instanceId)
+            var ids = lines.Concat(instanceId is null ? [] : [instanceId])
                 .SelectMany(id => RunMeasurer.Connectors(doc.GetElement(id), domain))
                 .Select(c => c.MEPSystem?.Id)
                 .Distinct().ToList();
@@ -438,28 +466,29 @@ public static class InlineInserter
 
     // ---- shared --------------------------------------------------------------------------------
 
-    private static void CheckEditable(Document doc, MEPCurve line)
+    private static void CheckEditable(Document doc, Element element)
     {
-        if (line.GroupId != ElementId.InvalidElementId)
-            throw new InsertRefusedException($"That {Noun(line)} is in a model group. Edit the group or ungroup it first.");
-        if (line.Pinned)
-            throw new InsertRefusedException($"That {Noun(line)} is pinned. Unpin it first.");
+        var name = element is MEPCurve line ? Noun(line) : "component";
+        if (element.GroupId != ElementId.InvalidElementId)
+            throw new InsertRefusedException($"that {name} is in a model group. Edit the group or ungroup it first.");
+        if (element.Pinned)
+            throw new InsertRefusedException($"that {name} is pinned. Unpin it first.");
         if (doc.IsWorkshared
-            && WorksharingUtils.GetCheckoutStatus(doc, line.Id, out var owner) == CheckoutStatus.OwnedByOtherUser)
-            throw new InsertRefusedException($"That {Noun(line)} is checked out by {owner}.");
+            && WorksharingUtils.GetCheckoutStatus(doc, element.Id, out var owner) == CheckoutStatus.OwnedByOtherUser)
+            throw new InsertRefusedException($"that {name} is checked out by {owner}.");
     }
 
     private static InsertRefusedException Refuse(
         Document doc, FamilySymbol symbol, Placement placement, List<MeasuredPiece> pieces, double distance)
     {
         if (placement.Outcome != PlacementOutcome.NotStraight)
-            return new($"Not inserted: {symbol.FamilyName} doesn't fit there. It needs at least {Length(doc, placement.RequiredLength)} of straight length, and that stretch has {Length(doc, placement.AvailableLength)}.");
+            return new($"{symbol.FamilyName} doesn't fit there. It needs at least {Length(doc, placement.RequiredLength)} of straight length, and that stretch has {Length(doc, placement.AvailableLength)}.");
 
         // The drawing leaves out elbows and other plain fittings, so say what is in the way.
         var at = RunPlacement.PieceAt(pieces.Select(p => p.Piece).ToList(), distance);
         return new(at < 0
-            ? "Not inserted: there is no straight pipe or duct at that spot."
-            : $"Not inserted: in the model that spot is on {doc.GetElement(pieces[at].ElementId).Name} ({Describe(doc, pieces[at].ElementId)}), which the drawing may not show. Drop it a little further along the line.");
+            ? "there is no straight pipe or duct at that spot."
+            : $"in the model that spot is on {doc.GetElement(pieces[at].ElementId).Name} ({Describe(doc, pieces[at].ElementId)}), which the drawing may not show. Drop it a little further along the line.");
     }
 
     private static string Describe(Document doc, ElementId id) =>
@@ -487,7 +516,7 @@ public static class InlineInserter
     private static void Commit(Transaction tx)
     {
         if (tx.Commit() != TransactionStatus.Committed)
-            throw new InsertRefusedException("Revit rejected the change, so the model is unchanged.");
+            throw new InsertRefusedException("Revit rejected the change.");
     }
 
     private static void RollBack(TransactionGroup group)

@@ -17,6 +17,8 @@ public sealed record MeasuredPiece(RunPiece Piece, ElementId ElementId, XYZ Star
 /// elements. <paramref name="domain"/> keeps to one kind where equipment has both.</summary>
 internal sealed class RunMeasurer(Domain domain)
 {
+    private const double Tolerance = 1e-3;
+
     /// <summary>Null when the elements are gone or no longer connected in this order, which means the
     /// schematic is out of date.</summary>
     public static List<MeasuredPiece>? Measure(
@@ -101,6 +103,34 @@ internal sealed class RunMeasurer(Domain domain)
                 && r.Owner.Id != connector.Owner.Id)
             .ToList();
 
+    /// <summary>
+    /// The straight stretch of a line around <paramref name="point"/>, between the nearest end or
+    /// branch on each side. Null when the line is not straight or the point is not on it.
+    /// </summary>
+    public static MeasuredPiece? Stretch(MEPCurve line, XYZ point, Domain domain)
+    {
+        if (line.Location is not LocationCurve { Curve: Line axis }) return null;
+
+        var measurer = new RunMeasurer(domain);
+        double Along(XYZ p) => (p - axis.GetEndPoint(0)).DotProduct(axis.Direction);
+        (double At, double Taken)[] ends = [(0, 0), (axis.Length, 0)];
+        var stops = measurer.Taps(line).Select(t => (At: Along(t.Origin), Taken: HalfWidth(t))).Concat(ends)
+            .OrderBy(s => s.At).ToList();
+        var at = Along(point);
+        for (var i = 1; i < stops.Count; i++)
+        {
+            if (at < stops[i - 1].At - Tolerance || at > stops[i].At + Tolerance) continue;
+            if (stops[i].At - stops[i - 1].At < Tolerance) continue;
+            var pieces = new List<MeasuredPiece>();
+            var origin = axis.GetEndPoint(0);
+            Add(pieces, 0, line, origin + axis.Direction * stops[i - 1].At, origin + axis.Direction * stops[i].At,
+                stops[i - 1].Taken, stops[i].Taken);
+            return pieces[0];
+        }
+
+        return null;
+    }
+
     private (Connector? Exit, Connector? NextEntry) Joint(Element element, Element next, Connector? entry)
     {
         foreach (var connector in Connectors(element, domain))
@@ -113,7 +143,7 @@ internal sealed class RunMeasurer(Domain domain)
         return (null, null);
     }
 
-    private bool HasTaps(Element element) => Taps(element).Any();
+    public bool HasTaps(Element element) => Taps(element).Any();
 
     private IEnumerable<Connector> Taps(Element element) =>
         Connectors(element, domain).Where(c => c.ConnectorType != ConnectorType.End && c.IsConnected);

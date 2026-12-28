@@ -2,6 +2,7 @@ using Microsoft.Msagl.Core.Geometry.Curves;
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Editing;
 using SbPlus.Core.Layout;
+using SbPlus.Core.Model;
 using Xunit;
 using Point = Microsoft.Msagl.Core.Geometry.Point;
 
@@ -70,6 +71,26 @@ public class DropResolverTests
         Assert.Equal("s2", drop.Run.NodeIds[3]);
         Assert.Null(DropResolver.OnNode(source, "A"));
         Assert.Null(DropResolver.OnNode(source, "f1"));
+    }
+
+    [Theory]
+    [InlineData(NodeKind.Apparatus, true)]
+    [InlineData(NodeKind.Equipment, true)]
+    [InlineData(NodeKind.InlineComponent, false)] // an elbow belongs to the shape of the line
+    [InlineData(NodeKind.Segment, false)]
+    [InlineData(NodeKind.Terminal, false)]
+    public void OnlyAComponentTheLineRunsThrough_CanBeEdited(NodeKind kind, bool expected)
+    {
+        Assert.Equal(expected, DropResolver.IsInline(With("s1-V V-s2"), "V"));
+        Assert.False(DropResolver.IsInline(With("s1-V"), "V"));
+        Assert.False(DropResolver.IsInline(With("s1-V V-s2 V-s3"), "V"));
+        Assert.False(DropResolver.IsInline(With("s1-V V~s2"), "V"));
+
+        SystemGraph With(string edges)
+        {
+            var graph = RunResolverTests.Graph(edges);
+            return graph with { Nodes = graph.Nodes.Select(n => n.Id == "V" ? n with { Kind = kind } : n).ToList() };
+        }
     }
 
     [Fact]

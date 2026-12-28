@@ -8,7 +8,8 @@ using SbPlus.Revit.Sync;
 
 namespace SbPlus.Revit.UI;
 
-/// <summary>Dragging a component from the palette onto a drawn run.</summary>
+/// <summary>Changing the model from the drawing while the Edit list is open: dragging a component in from
+/// the list, and moving, swapping or removing one that is drawn.</summary>
 public partial class SystemBrowserPane
 {
     /// <summary>How close to a line, in screen pixels, a drop has to be.</summary>
@@ -17,8 +18,105 @@ public partial class SystemBrowserPane
     private System.Windows.Point? _dragStart;
     private InsertableType? _dragType;
 
-    /// <summary>What lies under the pointer: a drawn line, or a pipe that is drawn as a node.</summary>
-    private sealed record DropSpot(EdgeHit? Edge, Node? Pipe, System.Windows.Point Screen);
+    private System.Windows.Point? _componentDragStart;
+    private string? _draggedComponent;
+
+    /// <summary>A drawn component on its way to another spot.</summary>
+    private sealed record DrawnComponent(string NodeId);
+
+    /// <summary>What lies under the pointer: a drawn line, a pipe that is drawn as a node, or a component.</summary>
+    private sealed record DropSpot(EdgeHit? Edge, Node? Pipe, Node? Component, System.Windows.Point Screen);
+
+    // ---- components in the drawing -------------------------------------------------------------
+
+    private void ListenForEdits()
+    {
+        GraphPanel.PreviewMouseLeftButtonDown += OnDrawnComponentDown;
+        GraphPanel.PreviewMouseMove += OnDrawnComponentMove;
+        GraphPanel.PreviewMouseLeftButtonUp += OnDrawnComponentUp;
+        GraphPanel.PreviewMouseRightButtonDown += (_, e) => e.Handled = EditableAt(e) is not null;
+        GraphPanel.PreviewMouseRightButtonUp += OnDrawnComponentMenu;
+    }
+
+    // The viewer must not see this press, or it would drag the symbol around in the drawing.
+    private void OnDrawnComponentDown(object sender, MouseButtonEventArgs e)
+    {
+        _draggedComponent = _viewModel?.IsInspectMode == true ? null : EditableAt(e)?.Id;
+        _componentDragStart = _draggedComponent is null ? null : e.GetPosition(GraphPanel);
+        e.Handled = _draggedComponent is not null;
+    }
+
+    private void OnDrawnComponentMove(object sender, MouseEventArgs e)
+    {
+        if (_componentDragStart is not { } start || _draggedComponent is not { } id) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            _componentDragStart = null; // released outside the panel
+            return;
+        }
+
+        e.Handled = true;
+        if (!IsDrag(e.GetPosition(GraphPanel) - start)) return;
+        _componentDragStart = null;
+        Drag(GraphPanel, new DrawnComponent(id), DragDropEffects.Move);
+    }
+
+    // Runs after the click handler, so a press without a drag still selects the component.
+    private void OnDrawnComponentUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_componentDragStart is null) return;
+        _componentDragStart = null;
+        e.Handled = true;
+    }
+
+    private void OnDrawnComponentMenu(object sender, MouseButtonEventArgs e)
+    {
+        if (EditableAt(e) is not { } node) return;
+        e.Handled = true;
+
+        var remove = new MenuItem { Header = $"Remove {MenuText(_viewModel!.ComponentName(node.Id))} from the model" };
+        remove.Click += (_, _) => _ = _viewModel!.RemoveComponentAsync(node.Id);
+        var menu = new ContextMenu { PlacementTarget = GraphPanel, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
+        menu.Items.Add(remove);
+        menu.IsOpen = true;
+
+        // An underscore in a menu header would become an access key.
+        static string MenuText(string name) => name.Replace("_", "__");
+    }
+
+    private Node? EditableAt(MouseEventArgs e) =>
+        GraphCanvas() is { } canvas ? EditableAt(e.GetPosition(canvas)) : null;
+
+    private Node? EditableAt(System.Windows.Point at)
+    {
+        if (_viewModel is not { IsInsertOpen: true } || _viewer?.Graph is not { } graph) return null;
+        var point = new Microsoft.Msagl.Core.Geometry.Point(at.X, at.Y);
+        return graph.Nodes.FirstOrDefault(n =>
+            n.GeometryNode?.BoundingBox.Contains(point) == true && _viewModel.CanEditComponent(n.Id));
+    }
+
+    private static bool IsDrag(Vector moved) =>
+        Math.Abs(moved.X) >= SystemParameters.MinimumHorizontalDragDistance
+        || Math.Abs(moved.Y) >= SystemParameters.MinimumVerticalDragDistance;
+
+    /// <summary>Returns when the drag has ended, wherever that was.</summary>
+    private void Drag(DependencyObject from, object what, DragDropEffects effect)
+    {
+        try
+        {
+            DragDrop.DoDragDrop(from, new DataObject(what.GetType(), what), effect);
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("Insert", $"Drag failed: {ex}");
+        }
+        finally
+        {
+            DropMarker.Visibility = System.Windows.Visibility.Collapsed;
+        }
+    }
+
+    // ---- the list ------------------------------------------------------------------------------
 
     private void OnComponentMouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -31,30 +129,21 @@ public partial class SystemBrowserPane
     {
         if (_dragStart is not { } start || _dragType is not { } type || e.LeftButton != MouseButtonState.Pressed) return;
 
-        var moved = e.GetPosition(ComponentList) - start;
-        if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance
-            && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        if (!IsDrag(e.GetPosition(ComponentList) - start)) return;
 
         _dragStart = null;
-        try
-        {
-            DragDrop.DoDragDrop(ComponentList, new DataObject(typeof(InsertableType), type), DragDropEffects.Copy);
-        }
-        catch (Exception ex)
-        {
-            DebugLog.Write("Insert", $"Drag failed: {ex}");
-        }
-        finally
-        {
-            DropMarker.Visibility = System.Windows.Visibility.Collapsed;
-        }
+        Drag(ComponentList, type, DragDropEffects.Copy);
     }
+
+    // ---- dropping ------------------------------------------------------------------------------
 
     private void OnComponentDragOver(object sender, DragEventArgs e)
     {
         e.Handled = true;
-        var spot = e.Data.GetDataPresent(typeof(InsertableType)) ? FindDropSpot(e) : null;
-        e.Effects = spot is null ? DragDropEffects.None : DragDropEffects.Copy;
+        var isNew = e.Data.GetDataPresent(typeof(InsertableType));
+        var spot = isNew || e.Data.GetDataPresent(typeof(DrawnComponent)) ? FindDropSpot(e) : null;
+        if (!isNew && spot?.Component is not null) spot = null; // a component can't move onto another
+        e.Effects = spot is null ? DragDropEffects.None : isNew ? DragDropEffects.Copy : DragDropEffects.Move;
 
         if (spot is null)
         {
@@ -74,8 +163,27 @@ public partial class SystemBrowserPane
     {
         e.Handled = true;
         DropMarker.Visibility = System.Windows.Visibility.Collapsed;
-        if (_viewModel is null || e.Data.GetData(typeof(InsertableType)) is not InsertableType type) return;
-        if (FindDropSpot(e) is not { } spot) return;
+        if (_viewModel is not { } viewModel || FindDropSpot(e) is not { } spot) return;
+
+        Action<DropCandidate> put;
+        if (e.Data.GetData(typeof(InsertableType)) is InsertableType type)
+        {
+            if (spot.Component is { } swapped)
+            {
+                _ = viewModel.SwapComponentAsync(swapped.Id, type);
+                return;
+            }
+
+            put = candidate => _ = viewModel.InsertAsync(type, candidate);
+        }
+        else if (e.Data.GetData(typeof(DrawnComponent)) is DrawnComponent moved && spot.Component is null)
+        {
+            put = candidate => _ = viewModel.MoveComponentAsync(moved.NodeId, candidate);
+        }
+        else
+        {
+            return;
+        }
 
         IReadOnlyList<DropCandidate> candidates;
         if (spot.Pipe is not null)
@@ -86,16 +194,16 @@ public partial class SystemBrowserPane
         if (candidates.Count == 0)
             _viewModel.StatusMessage = "There is no modeled pipe or duct behind that line.";
         else if (candidates.Count == 1)
-            _ = _viewModel.InsertAsync(type, candidates[0]);
+            put(candidates[0]);
         else
-            AskWhichRun(type, candidates);
+            AskWhichRun(put, candidates);
     }
 
     /// <summary>One line can stand for parallel runs. Pointing at a choice selects that run in Revit.</summary>
-    private void AskWhichRun(InsertableType type, IReadOnlyList<DropCandidate> candidates)
+    private void AskWhichRun(Action<DropCandidate> put, IReadOnlyList<DropCandidate> candidates)
     {
         var menu = new ContextMenu { PlacementTarget = GraphPanel, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
-        menu.Items.Add(new MenuItem { Header = "This line stands for parallel runs. Insert in:", IsEnabled = false });
+        menu.Items.Add(new MenuItem { Header = "This line stands for parallel runs. Put it in:", IsEnabled = false });
 
         for (var i = 0; i < candidates.Count; i++)
         {
@@ -103,7 +211,7 @@ public partial class SystemBrowserPane
             var parts = candidate.Run.NodeIds.Count - 2;
             var item = new MenuItem { Header = $"Run {i + 1} ({parts} {(parts == 1 ? "element" : "elements")})" };
             item.MouseEnter += (_, _) => _ = _viewModel!.PreviewRunAsync(candidate.Run);
-            item.Click += (_, _) => _ = _viewModel!.InsertAsync(type, candidate);
+            item.Click += (_, _) => put(candidate);
             menu.Items.Add(item);
         }
 
@@ -119,16 +227,22 @@ public partial class SystemBrowserPane
         var point = new Microsoft.Msagl.Core.Geometry.Point(at.X, at.Y);
         var toScreen = canvas.TransformToVisual(InspectCanvas);
 
+        if (EditableAt(at) is { } component)
+            return new DropSpot(null, null, component, CenterOf(component));
+
         var pipe = graph.Nodes.FirstOrDefault(n =>
             n.GeometryNode?.BoundingBox.Contains(point) == true && _viewModel?.ResolveDropOnNode(n.Id) is not null);
         if (pipe is not null)
-        {
-            var center = pipe.GeometryNode.Center;
-            return new DropSpot(null, pipe, toScreen.Transform(new System.Windows.Point(center.X, center.Y)));
-        }
+            return new DropSpot(null, pipe, null, CenterOf(pipe));
 
         var scale = Math.Abs(_viewer.Transform[0, 0]);
         if (scale <= 0 || EdgeHitTester.Nearest(graph, point, DropReach / scale) is not { } hit) return null;
-        return new DropSpot(hit, null, toScreen.Transform(new System.Windows.Point(hit.Point.X, hit.Point.Y)));
+        return new DropSpot(hit, null, null, toScreen.Transform(new System.Windows.Point(hit.Point.X, hit.Point.Y)));
+
+        System.Windows.Point CenterOf(Node node)
+        {
+            var center = node.GeometryNode.Center;
+            return toScreen.Transform(new System.Windows.Point(center.X, center.Y));
+        }
     }
 }
