@@ -9,7 +9,7 @@ using Autodesk.Revit.UI;
 namespace SbPlus.Revit.App;
 
 /// <summary>
-/// Diagnostic for <c>docs/design/embedded-symbols.md</c>: what happens to data stored on a family when it is
+/// Diagnostic for <c>docs/design/symbol-library.md</c>: what happens to data stored on a family when it is
 /// loaded, reloaded, edited and copied. Works in new documents that are closed without saving and in a temporary
 /// folder that is deleted, so no open model changes. Run it with <c>rvtharness reload-run probe-family-storage</c>.
 /// </summary>
