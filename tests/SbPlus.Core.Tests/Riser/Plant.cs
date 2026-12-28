@@ -82,6 +82,13 @@ internal sealed class Plant
         Nodes = _nodes, Edges = _edges, Classifications = ["SupplyHydronic", "ReturnHydronic"],
     };
 
+    /// <summary>
+    /// The same system as a model with known flow gives it. The fixtures name every line in the
+    /// direction of the water, so that is the default; other choices give flow that makes no sense.
+    /// </summary>
+    public static SystemGraph WithFlow(SystemGraph system, Func<SysEdge, FlowSense>? sense = null) =>
+        system with { Edges = system.Edges.Select(e => EdgeFlow.With(e, sense?.Invoke(e) ?? FlowSense.Forward)).ToList() };
+
     public Graph Draw() => Draw(Build());
 
     public static Graph Draw(SystemGraph system, SymbolCatalog? catalog = null)
@@ -148,6 +155,63 @@ internal sealed class Plant
         .Return("AHU-2 r2", 25).Return("AHU-1 r2").Return("r2 r1").Return("HX-1 r1").Return("r1 r0").Return("r0 CH-1").Return("r0 CH-2", 25)
         .Supply("HX-1 P-3 t1").Supply("t1 FCU-1").Supply("t1 t2").Supply("t2 FCU-2").Supply("t2 FCU-3", 25)
         .Return("FCU-3 u2", 25).Return("FCU-2 u2").Return("u2 u1").Return("FCU-1 u1").Return("u1 HX-1");
+
+    /// <summary>
+    /// Boilers with a circulator each, raised above its boiler, on the return or the supply side.
+    /// The other side is left out, or has two pumps of its own that serve all boilers.
+    /// </summary>
+    public static Plant BoilerPumps(int boilers, bool onReturn, bool otherSide, int perBoiler = 1, int without = 0)
+    {
+        var p = new Plant();
+        for (var i = 1; i <= boilers; i++) p.Chiller($"B-{i}");
+        p.Load("AHU-1", 1).Load("AHU-2", 2);
+        Side(onReturn);
+        if (otherSide) Side(!onReturn);
+        return p;
+
+        void Side(bool isReturn)
+        {
+            Plant Line(string path, double length = 10) => isReturn
+                ? p.Return(string.Join(' ', Enumerable.Reverse(path.Split(' '))), length) : p.Supply(path, length);
+            var s = isReturn ? "r" : "s";
+            for (var i = 1; i <= boilers; i++)
+            {
+                if (i < boilers) p.Tee($"{s}{i}");
+                var tee = $"{s}{Math.Min(i, boilers - 1)}";
+                if (i > 1 && i < boilers) Line($"{tee} {s}{i - 1}");
+                if (isReturn != onReturn || i > boilers - without) Line($"B-{i} {tee}", 5 + 5 * i);
+                else if (perBoiler == 1)
+                {
+                    p.Pump($"P-{i}");
+                    if (isReturn) p.Return($"{tee} P-{i}").Drop($"P-{i} B-{i}", true, 6, 9);
+                    else p.Drop($"B-{i} P-{i}", false, 6, 9).Supply($"P-{i} {tee}");
+                }
+                else
+                {
+                    p.Tee($"{s}x{i}", $"{s}y{i}").Pump($"P-{i}a").Pump($"P-{i}b");
+                    Line($"B-{i} {s}x{i}");
+                    Line($"{s}x{i} P-{i}a {s}y{i}");
+                    Line($"{s}x{i} P-{i}b {s}y{i}", 25);
+                    Line($"{s}y{i} {tee}");
+                }
+            }
+
+            var main = $"{s}1";
+            if (isReturn != onReturn)
+            {
+                p.Tee($"{s}p", $"{s}q").Pump($"HWP-1{s}").Pump($"HWP-2{s}");
+                Line($"{main} {s}p");
+                Line($"{s}p HWP-1{s} {s}q");
+                Line($"{s}p HWP-2{s} {s}q", 25);
+                main = $"{s}q";
+            }
+
+            p.Tee($"{s}l");
+            Line($"{main} {s}l");
+            Line($"{s}l AHU-1");
+            Line($"{s}l AHU-2", 25);
+        }
+    }
 
     /// <summary>One unit on the floor under its pipes with a valve on the branch, one hung beside them.</summary>
     public static Plant FloorAndCeiling() => new Plant().Chiller("CH-1").Pump("P-1").Load("AHU-1", 1, z: 2).Load("FCU-1", 2).Valve("V-1").Tee("s", "r")

@@ -25,15 +25,14 @@ internal sealed class TeeShape
     private readonly Dictionary<string, (Pt Min, Pt Max)> _boxes;
     private readonly Dictionary<string, List<int>> _at = new(StringComparer.Ordinal);
 
-    private TeeShape(IReadOnlyList<Line> lines, RiserSkeleton skeleton, Dictionary<string, Pt> positions, Func<string, Extent> extent)
+    private TeeShape(IReadOnlyList<Line> lines, RiserSkeleton skeleton, Dictionary<string, Pt> positions, Func<string, (Pt Min, Pt Max)> box)
     {
         _lines = lines;
         _skeleton = skeleton;
         _boxes = positions.ToDictionary(p => p.Key, p =>
         {
-            var size = extent(p.Key);
-            return (new Pt(p.Value.X - size.Width / 2, p.Value.Y - size.Height / 2),
-                new Pt(p.Value.X + size.Width / 2, p.Value.Y + size.Height / 2 + size.LabelHeight));
+            var (min, max) = box(p.Key);
+            return (new Pt(p.Value.X + min.X, p.Value.Y + min.Y), new Pt(p.Value.X + max.X, p.Value.Y + max.Y));
         }, StringComparer.Ordinal);
         for (var i = 0; i < lines.Count; i++)
         {
@@ -46,10 +45,11 @@ internal sealed class TeeShape
         }
     }
 
+    /// <param name="box">What a symbol and its label cover, from its centre.</param>
     public static void Straighten(
-        IReadOnlyList<Line> lines, RiserSkeleton skeleton, Dictionary<string, Pt> positions, Func<string, Extent> extent)
+        IReadOnlyList<Line> lines, RiserSkeleton skeleton, Dictionary<string, Pt> positions, Func<string, (Pt Min, Pt Max)> box)
     {
-        var shape = new TeeShape(lines, skeleton, positions, extent);
+        var shape = new TeeShape(lines, skeleton, positions, box);
         foreach (var tee in shape._at.Keys) shape.Straighten(tee);
     }
 

@@ -277,7 +277,8 @@ project units, sizes on supply lines, breaks where lines cross. Then: selecting 
 the crossing pieces on it; dragging a component puts it back; critical path still colours runs; PNG, SVG and To Sheet
 include floor lines and sizes; settings "Riser layout", drop height and equal length apply and persist, and switching
 it off gives the process loop layout as before. Check two readings of the model in particular: `RBS_CALCULATED_SIZE`
-text, and the level of equipment hung from the floor above. Rules: `docs\riser-layout.md`. Done when: each bullet
+text, and the level of equipment hung from the floor above. On the boiler loop (HWR 2, then with HWS 2): each
+circulator stands on its own boiler's line and points at the boiler. Rules: `docs\riser-layout.md`. Done when: each bullet
 observed; failures become new items here.
 
 ### Electrical one-line: live check of the data and settings (human, ~10 min)

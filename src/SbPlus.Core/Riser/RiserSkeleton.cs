@@ -39,6 +39,12 @@ internal sealed class Circuit
     public Circuit? Parent { get; set; }
     /// <summary>Position from the left: a loop is drawn to the right of the one that feeds it.</summary>
     public int Band { get; set; }
+
+    /// <summary>
+    /// Whether pipework leaves the plant on the right: supply does, and return comes back round to
+    /// the left of it. Return that is drawn without its supply has the right side to itself.
+    /// </summary>
+    public bool IsOnRight(bool isReturn) => !isReturn || (Link is null && Nets.All(n => n.IsReturn));
 }
 
 /// <summary>Reduces a system graph to equipment, plant pumps, branch points and the lines between them.</summary>
@@ -63,12 +69,14 @@ internal sealed class RiserSkeleton
 
         var branchPumps = new HashSet<string>(StringComparer.Ordinal);
         BuildConductors(edges, branchPumps);
+        BuildCircuits();
         foreach (var pump in _nodes.Values.Where(n => n.Role == NodeRole.Pump).OrderBy(n => n.ElementId))
         {
-            if (ServesOnlySomeLoads(pump.Id)) branchPumps.Add(pump.Id);
+            if (ServesOnlySomeLoads(pump.Id) || ServesOnlySomeSources(pump.Id)) branchPumps.Add(pump.Id);
         }
 
-        if (branchPumps.Count > 0) BuildConductors(edges, branchPumps);
+        if (branchPumps.Count == 0) return;
+        BuildConductors(edges, branchPumps);
         BuildCircuits();
     }
 
@@ -87,6 +95,50 @@ internal sealed class RiserSkeleton
     /// <summary>Equipment ends a line; everything else lets the water through.</summary>
     public bool IsEquipment(string id) =>
         !IsPump(id) && (_nodes[id].Role != NodeRole.None || _nodes[id].Kind is NodeKind.Equipment or NodeKind.Terminal);
+
+    /// <summary>
+    /// Whether water runs from A to B on a line, from what it connects: supply runs away from the
+    /// sources of its loop, return towards them. Null when both ends lead to the same places.
+    /// </summary>
+    public bool? RunsForward(Conductor line)
+    {
+        if (Circuits.FirstOrDefault(c => c.Nets.Any(n => n.Conductors.Contains(line))) is not { } circuit) return null;
+        var own = circuit.Nets.Where(n => n.IsReturn == line.IsReturn).SelectMany(n => n.Conductors).ToHashSet();
+        own.Remove(line);
+        // A loop is drawn from one link only, but exchangers side by side all feed it.
+        var parent = circuit.Parent?.Nets.SelectMany(n => n.Conductors).ToHashSet() ?? [];
+        bool IsSource(string id) => circuit.Sources.Contains(id)
+            || (_nodes[id].Role == NodeRole.HeatTransfer && At(id).Any(parent.Contains));
+        // Pumps in parallel are a way round each other, so the second time no pump is passed.
+        return (Leads(true) ?? Leads(false)) is { } fromSource ? fromSource != line.IsReturn : null;
+
+        // Whether the sources are at end A.
+        bool? Leads(bool passPumps)
+        {
+            var (a, b) = (Reach(line.A, passPumps), Reach(line.B, passPumps));
+            if (a.HasSource != b.HasSource) return a.HasSource;
+            return a.HasSource && a.HasLoad != b.HasLoad ? b.HasLoad : null;
+        }
+
+        (bool HasSource, bool HasLoad) Reach(string start, bool passPumps)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal) { start };
+            var queue = new Queue<string>([start]);
+            var (hasSource, hasLoad) = (false, false);
+            while (queue.TryDequeue(out var id))
+            {
+                var isSource = IsSource(id);
+                hasSource |= isSource;
+                // Equipment with one line only is where the water goes; a tank in between has two.
+                hasLoad |= !isSource && IsEquipment(id) && At(id).Count(c => c == line || own.Contains(c)) == 1;
+                if (IsPump(id) && !passPumps && id != start) continue;
+                foreach (var next in At(id).Where(own.Contains))
+                    if (seen.Add(next.Other(id))) queue.Enqueue(next.Other(id));
+            }
+
+            return (hasSource, hasLoad);
+        }
+    }
 
     public IReadOnlyList<Conductor> At(string id) => _incident.GetValueOrDefault(id) ?? [];
 
@@ -256,6 +308,36 @@ internal sealed class RiserSkeleton
         return after.Count > 0 && after.Count < before.Count;
     }
 
+    /// <summary>
+    /// A pump between some sources of a plant and the pipework that joins them to the others, such
+    /// as the circulator of one boiler, belongs to those sources and is drawn on their line.
+    /// </summary>
+    private bool ServesOnlySomeSources(string pump)
+    {
+        if (At(pump) is not { Count: 2 } lines) return false;
+        var sources = Circuits.Where(c => c.Link is null && c.Nets.Any(n => n.Conductors.Contains(lines[0])))
+            .SelectMany(c => c.Sources).ToHashSet(StringComparer.Ordinal);
+        if (sources.Count < 2) return false;
+
+        var sides = lines.Select(line => EquipmentReached(line, pump)).ToList();
+        return sides.Any(own => own.Count > 0 && own.Count < sources.Count && own.IsSubsetOf(sources));
+    }
+
+    /// <summary>Equipment on the pipework at the far end of a line, without passing the pump it starts from.</summary>
+    private HashSet<string> EquipmentReached(Conductor line, string pump)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal) { pump, line.Other(pump) };
+        var queue = new Queue<string>([line.Other(pump)]);
+        while (queue.TryDequeue(out var id))
+        {
+            if (IsEquipment(id)) continue;
+            foreach (var next in At(id).Where(c => c.IsReturn == line.IsReturn).Select(c => c.Other(id)))
+                if (seen.Add(next)) queue.Enqueue(next);
+        }
+
+        return seen.Where(IsEquipment).ToHashSet(StringComparer.Ordinal);
+    }
+
     private HashSet<string> LoadsReached(List<string> sources, bool isReturn, string? without)
     {
         var reached = new HashSet<string>(sources, StringComparer.Ordinal);
@@ -274,6 +356,7 @@ internal sealed class RiserSkeleton
 
     private void BuildCircuits()
     {
+        Circuits.Clear();
         var nets = new List<Net>();
         var netOf = new Dictionary<Conductor, Net>();
         foreach (var seed in Conductors)

@@ -37,7 +37,9 @@ internal static class RiserEngine
         var lines = LinesByEnds(graph);
         var pieces = new List<(Edge Edge, List<Pt> Route)>();
         foreach (var (conductor, route) in layout.Routes)
-            pieces.AddRange(Cut(graph, conductor, route, positions, lines));
+            pieces.AddRange(Cut(graph, skeleton, conductor, route, positions, lines));
+
+        TurnPumps(graph, skeleton, pieces);
 
         PlaceLoose(skeleton, diagram.Graph, layout, positions);
         foreach (var (stub, parent, edge) in skeleton.Stubs)
@@ -45,7 +47,7 @@ internal static class RiserEngine
 
         // The tees with a dead end, which only now has a place.
         var shaped = pieces.Select(p => p.Edge.UserData is SysEdge e ? new TeeShape.Line(p.Edge.Source, p.Edge.Target, e, e, p.Route) : null).ToList();
-        TeeShape.Straighten(shaped.OfType<TeeShape.Line>().ToList(), skeleton, positions, id => ExtentOf(graph.FindNode(id)));
+        TeeShape.Straighten(shaped.OfType<TeeShape.Line>().ToList(), skeleton, positions, id => Covered(graph.FindNode(id)));
         pieces = pieces.Zip(shaped, (p, s) => (p.Edge, s?.Route ?? p.Route)).ToList();
 
         foreach (var (edge, route) in pieces)
@@ -57,10 +59,16 @@ internal static class RiserEngine
         }
 
         TurnToLines(graph, pieces, layout);
+        FaceFreeSides(graph, skeleton, positions, pieces);
 
         foreach (var id in layout.PumpsAboveReturn)
         {
             if (SymbolPlacement.Of(graph.FindNode(id)) is { } pump) pump.LabelSide = Side.Top;
+        }
+
+        foreach (var id in layout.SourcePumps)
+        {
+            if (SymbolPlacement.Of(graph.FindNode(id)) is { QuarterTurns: 0 or 2 } pump) pump.LabelSide = Side.Bottom;
         }
 
         foreach (var node in graph.Nodes)
@@ -99,8 +107,11 @@ internal static class RiserEngine
         if (SymbolPlacement.Of(node) is { Glyph: { } glyph } placement)
         {
             var label = placement.LabelWidth > 0;
-            return new Extent(glyph.Width, glyph.Height, placement.LabelWidth,
+            var extent = new Extent(glyph.Width, glyph.Height, placement.LabelWidth,
                 label ? placement.LabelHeight + SymbolPlacement.LabelGap : 0);
+            if (!glyph.Rotates || glyph.Ports.Count != 2) return extent;
+            var (_, top, _, bottom) = GlyphOutline.Bounds(glyph);
+            return extent with { Body = Math.Min(-top, bottom) };
         }
 
         var box = node.GeometryNode.BoundingBox;
@@ -125,6 +136,16 @@ internal static class RiserEngine
         return PortAssigner.Assign(glyph with { CanRotate = false }, glyph.Width, glyph.Height, placement.Snap, ends, true).Ends;
     }
 
+    /// <summary>What a symbol covers as it is turned now, with room for its label below.</summary>
+    private static (Pt Min, Pt Max) Covered(Node node)
+    {
+        var size = ExtentOf(node);
+        // A tee may still be turned, so all of its box counts.
+        if (SymbolPlacement.Of(node) is not { Glyph.Ports.Count: 2 } placement) return size.Box;
+        var drawn = GlyphOutline.Drawn(placement);
+        return (new Pt(drawn.Left, drawn.Top), new Pt(drawn.Right, drawn.Bottom + size.LabelHeight));
+    }
+
     private static Dictionary<(string, string), Queue<Edge>> LinesByEnds(Graph graph) =>
         graph.Edges.GroupBy(e => Key(e.Source, e.Target)).ToDictionary(g => g.Key, g => new Queue<Edge>(g));
 
@@ -132,12 +153,13 @@ internal static class RiserEngine
 
     /// <summary>Cuts a route at the valves and fittings on it and gives each piece to its line.</summary>
     private static IEnumerable<(Edge, List<Pt>)> Cut(
-        Graph graph, Conductor conductor, List<Pt> route, Dictionary<string, Pt> positions,
+        Graph graph, RiserSkeleton skeleton, Conductor conductor, List<Pt> route, Dictionary<string, Pt> positions,
         Dictionary<(string, string), Queue<Edge>> lines)
     {
         var from = conductor.A;
         var index = 0;
         var start = route[0];
+        var expected = conductor.Inner.Count > 0 ? skeleton.RunsForward(conductor) : null;
         for (var i = 0; i < conductor.Edges.Count; i++)
         {
             var to = i < conductor.Inner.Count ? conductor.Inner[i] : conductor.B;
@@ -148,7 +170,7 @@ internal static class RiserEngine
                 while (index < route.Count - 1 && !Lies(at, route[index], route[index + 1])) piece.Add(route[++index]);
                 piece.Add(at);
                 start = at;
-                Turn(graph.FindNode(to), route[index], route[index + 1], conductor.IsReturn, conductor.Edges[i], from);
+                Turn(graph.FindNode(to), route[index], route[index + 1], conductor.IsReturn, conductor.Edges[i], from, expected);
             }
             else piece.AddRange(route.Skip(index + 1));
             // A tee on a bend ends one piece and starts the next at the same point.
@@ -169,17 +191,45 @@ internal static class RiserEngine
         && p.Y >= Math.Min(a.Y, b.Y) - 0.1 && p.Y <= Math.Max(a.Y, b.Y) + 0.1;
 
     /// <summary>Points an in-line symbol along its line, with the flow when that is known.</summary>
-    private static void Turn(Node node, Pt a, Pt b, bool isReturn, SysEdge line, string from)
+    private static void Turn(Node node, Pt a, Pt b, bool isReturn, SysEdge line, string from, bool? expected = null)
     {
         if (SymbolPlacement.Of(node) is not { Glyph: { } glyph } placement || !glyph.Rotates) return;
         if (glyph == SymbolLibrary.Get(SymbolKind.Elbow)) placement.Glyph = SymbolLibrary.StraightElbow;
 
         var flow = EdgeFlow.Get(line);
+        // On a symbol without a direction it only decides the side of an actuator: up, or down on return,
+        // whatever is known of the flow, so that the drawing does not depend on it.
+        if (glyph.Ports.All(p => p.Flow == PortFlow.Any && p.Wide is null)) (flow, expected) = (FlowSense.Unknown, null);
         var forward = flow == FlowSense.Unknown
-            ? !isReturn == (b.X > a.X || (b.X == a.X && b.Y < a.Y))
+            ? expected ?? !isReturn == (b.X > a.X || (b.X == a.X && b.Y < a.Y))
             : (flow == FlowSense.Forward) == (line.SourceId == from);
         if (forward) Turn(node, a, b); else Turn(node, b, a);
         if (isReturn && placement.LabelSide == Side.Top) placement.LabelSide = Side.Bottom;
+    }
+
+    /// <summary>Points the pumps that lines end at with the flow; those on a line are turned with it.</summary>
+    private static void TurnPumps(Graph graph, RiserSkeleton skeleton, List<(Edge Edge, List<Pt> Route)> pieces)
+    {
+        foreach (var id in skeleton.Conductors.SelectMany(c => new[] { c.A, c.B }).Where(skeleton.IsPump).Distinct())
+        {
+            var node = graph.FindNode(id);
+            var lines = pieces.Where(p => p.Route.Count > 1 && p.Edge.UserData is SysEdge && (p.Edge.Source == id || p.Edge.Target == id)).ToList();
+            if (lines.Count != 2 || SymbolPlacement.Of(node) is not { } placement) continue;
+
+            var (edge, route) = lines.OrderBy(p => EdgeFlow.Get((SysEdge)p.Edge.UserData) == FlowSense.Unknown).First();
+            var (a, b) = edge.Target == id ? (route[^2], route[^1]) : (route[0], route[1]);
+            var line = (SysEdge)edge.UserData;
+            var side = placement.LabelSide;
+            // Found by what it connects: a line that carries an arrow is a copy of the skeleton's.
+            var own = skeleton.At(id).Where(c => (c.A == id ? c.Edges[0] : c.Edges[^1]) is var e
+                && Key(e.SourceId, e.TargetId) == Key(line.SourceId, line.TargetId)).ToList();
+            // The line and the edge can run opposite ways: compare whether each enters the pump. A pump
+            // piped in a ring has two lines between the same ends, which tell nothing.
+            var expected = own.Count == 1 && skeleton.RunsForward(own[0]) is { } forward
+                ? forward == ((own[0].B == id) == (edge.Target == id)) : (bool?)null;
+            Turn(node, a, b, PipeData.Text(line.Metadata, PipeData.Side) == PipeData.Return, line, edge.Source, expected);
+            placement.LabelSide = side;
+        }
     }
 
     /// <summary>Points a symbol from one point to the other.</summary>
@@ -240,6 +290,54 @@ internal static class RiserEngine
             var next = route.Where(p => Math.Abs(p.X - route[0].X) + Math.Abs(p.Y - route[0].Y) > 0.01).DefaultIfEmpty(route[0]).First();
             if (!ends.TryGetValue(node, out var lines)) ends[node] = lines = [];
             lines.Add(new LineEnd(next.X - route[0].X, next.Y - route[0].Y, sense == FlowSense.Unknown ? null : sense == inwards));
+        }
+    }
+
+    /// <summary>
+    /// Turns a valve round when its actuator would sit on another line or symbol and the other side
+    /// is clearer. A symbol that shows a direction stays as it is.
+    /// </summary>
+    private static void FaceFreeSides(Graph graph, RiserSkeleton skeleton, Dictionary<string, Pt> positions, List<(Edge Edge, List<Pt> Route)> pieces)
+    {
+        var symbols = graph.Nodes.Where(n => SymbolPlacement.Of(n)?.Glyph is not null).ToList();
+        var drawn = symbols.ToDictionary(n => n, n => DrawnAt(n));
+        foreach (var node in symbols)
+        {
+            var placement = SymbolPlacement.Of(node)!;
+            if (placement.Glyph is not { Rotates: true, Ports.Count: 2 } glyph || glyph.Ports.Any(p => p.Flow != PortFlow.Any || p.Wide is not null)
+                || skeleton.IsEquipment(node.Id) || skeleton.IsPump(node.Id)) continue;
+
+            var now = InTheWay();
+            if (now == (0, 0)) continue;
+            var before = drawn[node];
+            placement.QuarterTurns = (placement.QuarterTurns + 2) % 4;
+            drawn[node] = DrawnAt(node);
+            if (InTheWay().CompareTo(now) >= 0)
+            {
+                placement.QuarterTurns = (placement.QuarterTurns + 2) % 4;
+                drawn[node] = before;
+            }
+
+            // What it lies on counts first, what it only touches after that.
+            (int, int) InTheWay() => (Met(-0.5), Met(1));
+
+            int Met(double margin)
+            {
+                var own = drawn[node];
+                return drawn.Count(o => o.Key != node && Meets(o.Value.Left, o.Value.Top, o.Value.Right, o.Value.Bottom))
+                    + pieces.Where(p => p.Edge.SourceNode != node && p.Edge.TargetNode != node)
+                        .Sum(p => p.Route.Zip(p.Route.Skip(1), (a, b) =>
+                            Meets(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y)) ? 1 : 0).Sum());
+
+                bool Meets(double left, double top, double right, double bottom) =>
+                    left < own.Right + margin && right > own.Left - margin && top < own.Bottom + margin && bottom > own.Top - margin;
+            }
+        }
+
+        (double Left, double Top, double Right, double Bottom) DrawnAt(Node node)
+        {
+            var (at, box) = (positions[node.Id], GlyphOutline.Drawn(SymbolPlacement.Of(node)!));
+            return (at.X + box.Left, at.Y + box.Top, at.X + box.Right, at.Y + box.Bottom);
         }
     }
 

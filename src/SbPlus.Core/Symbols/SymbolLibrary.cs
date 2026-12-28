@@ -68,7 +68,7 @@ public static class SymbolLibrary
             Paths = [new(Bowtie, GlyphFill.Body), new("M 0 0 L -7 12 L 7 12 Z", GlyphFill.Body)],
             Ports = [.. ValvePorts, new(0, 12, Side.Bottom)],
         },
-        [SymbolKind.Strainer] = Valve(26,
+        [SymbolKind.Strainer] = Directional(24, 26, 12,
             new GlyphPath("M -12 0 L 12 0 M -12 -5 L -12 5 M 12 -5 L 12 5 M -4 0 L 5 11 M 1 13 L 8.5 8")),
         [SymbolKind.FlowMeter] = Instrument("FM"),
         [SymbolKind.TemperatureInstrument] = Instrument("TI"),
