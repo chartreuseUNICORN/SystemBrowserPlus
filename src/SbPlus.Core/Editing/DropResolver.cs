@@ -68,6 +68,20 @@ public static class DropResolver
         return new DropCandidate(run, new DropPoint.MiddleOfNode(run.NodeIds.ToList().IndexOf(nodeId)));
     }
 
+    /// <summary>
+    /// Whether a node is a component that a line runs through, such as a valve, a damper or an inline
+    /// pump. Fittings are left out: they belong to the shape of the line and can't be moved along it.
+    /// </summary>
+    public static bool IsInline(SystemGraph source, string nodeId)
+    {
+        if (source.Discipline == Discipline.Electrical
+            || source.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { Kind: NodeKind.Apparatus or NodeKind.Equipment })
+            return false;
+
+        var joined = source.Edges.Where(e => e.SourceId == nodeId || e.TargetId == nodeId).ToList();
+        return joined.Count == 2 && joined.All(e => e.Kind == EdgeKind.Modeled && e.SourceId != e.TargetId);
+    }
+
     private static int JointIndex(ConductorRun run, string fromId, string toId)
     {
         for (var i = 0; i < run.NodeIds.Count - 1; i++)
