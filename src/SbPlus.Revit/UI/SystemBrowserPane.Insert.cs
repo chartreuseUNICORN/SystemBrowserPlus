@@ -19,6 +19,9 @@ public partial class SystemBrowserPane
     /// More than the hand slips in a click, and more than <see cref="DropReach"/>.</summary>
     private const double ShortestMove = 24;
 
+    /// <summary>The model that was drawn when the drag began; see <see cref="SystemBrowserViewModel.DrawnModel"/>.</summary>
+    private Autodesk.Revit.DB.Document? _dragModel;
+
     private System.Windows.Point? _dragStart;
     private InsertableType? _dragType;
 
@@ -48,6 +51,7 @@ public partial class SystemBrowserPane
     {
         _draggedComponent = _viewModel?.IsInspectMode == true ? null : EditableAt(e)?.Id;
         _componentDragStart = _draggedComponent is null ? null : e.GetPosition(GraphPanel);
+        _dragModel = _viewModel?.DrawnModel;
         e.Handled = _draggedComponent is not null;
     }
 
@@ -79,8 +83,9 @@ public partial class SystemBrowserPane
         if (EditableAt(e) is not { } node) return;
         e.Handled = true;
 
+        var model = _viewModel!.DrawnModel;
         var remove = new MenuItem { Header = $"Remove {MenuText(_viewModel!.ComponentName(node.Id))} from the model" };
-        remove.Click += (_, _) => _ = _viewModel!.RemoveComponentAsync(node.Id);
+        remove.Click += (_, _) => _ = _viewModel!.RemoveComponentAsync(model, node.Id);
         var menu = new ContextMenu { PlacementTarget = GraphPanel, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
         if (EditSymbolItem(node.Id) is { } edit)
         {
@@ -134,6 +139,7 @@ public partial class SystemBrowserPane
         var item = ItemsControl.ContainerFromElement(ComponentList, (DependencyObject)e.OriginalSource) as ListBoxItem;
         _dragType = item?.DataContext as InsertableType;
         _dragStart = _dragType is null ? null : e.GetPosition(ComponentList);
+        _dragModel = _viewModel?.DrawnModel;
     }
 
     private void OnComponentMouseMove(object sender, MouseEventArgs e)
@@ -183,6 +189,7 @@ public partial class SystemBrowserPane
         e.Handled = true;
         DropMarker.Visibility = System.Windows.Visibility.Collapsed;
         if (_viewModel is not { } viewModel) return;
+        var model = _dragModel;
         var moved = e.Data.GetData(typeof(DrawnComponent)) as DrawnComponent;
         if ((moved is null ? FindDropSpot(e) : FindMoveSpot(e, moved)) is not { } spot) return;
 
@@ -191,15 +198,15 @@ public partial class SystemBrowserPane
         {
             if (spot.Component is { } swapped)
             {
-                _ = viewModel.SwapComponentAsync(swapped.Id, type);
+                _ = viewModel.SwapComponentAsync(model, swapped.Id, type);
                 return;
             }
 
-            put = candidate => _ = viewModel.InsertAsync(type, candidate);
+            put = candidate => _ = viewModel.InsertAsync(model, type, candidate);
         }
         else if (moved is not null)
         {
-            put = candidate => _ = viewModel.MoveComponentAsync(moved.NodeId, candidate);
+            put = candidate => _ = viewModel.MoveComponentAsync(model, moved.NodeId, candidate);
         }
         else
         {
@@ -217,11 +224,11 @@ public partial class SystemBrowserPane
         else if (candidates.Count == 1)
             put(candidates[0]);
         else
-            AskWhichRun(put, candidates);
+            AskWhichRun(model, put, candidates);
     }
 
     /// <summary>One line can stand for parallel runs. Pointing at a choice selects that run in Revit.</summary>
-    private void AskWhichRun(Action<DropCandidate> put, IReadOnlyList<DropCandidate> candidates)
+    private void AskWhichRun(Autodesk.Revit.DB.Document? model, Action<DropCandidate> put, IReadOnlyList<DropCandidate> candidates)
     {
         var menu = new ContextMenu { PlacementTarget = GraphPanel, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
         menu.Items.Add(new MenuItem { Header = "This line stands for parallel runs. Put it in:", IsEnabled = false });
@@ -231,7 +238,7 @@ public partial class SystemBrowserPane
             var candidate = candidates[i];
             var parts = candidate.Run.NodeIds.Count - 2;
             var item = new MenuItem { Header = $"Run {i + 1} ({parts} {(parts == 1 ? "element" : "elements")})" };
-            item.MouseEnter += (_, _) => _ = _viewModel!.PreviewRunAsync(candidate.Run);
+            item.MouseEnter += (_, _) => _ = _viewModel!.PreviewRunAsync(model, candidate.Run);
             item.Click += (_, _) => put(candidate);
             menu.Items.Add(item);
         }

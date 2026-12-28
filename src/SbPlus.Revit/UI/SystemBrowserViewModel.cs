@@ -1225,11 +1225,26 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     public DropCandidate? ResolveDropOnNode(string nodeId) =>
         _sourceGraph is null ? null : DropResolver.OnNode(_sourceGraph, nodeId);
 
+    /// <summary>
+    /// The model behind the drawing. Take it when an edit starts, at the press of the button or when a menu
+    /// opens, and hand it back with the edit: node ids are element ids, and those repeat across models.
+    /// </summary>
+    public Document? DrawnModel => _sourceDocument;
+
+    private bool IsDrawn(Document? model) =>
+        model is { IsValidObject: true } && _sourceDocument is { IsValidObject: true } drawn && drawn.Equals(model);
+
+    private Task RefuseReplaced()
+    {
+        StatusMessage = "Nothing changed: the drawing was replaced before the edit was finished. Start it again.";
+        return Task.CompletedTask;
+    }
+
     /// <summary>Selects a run in Revit, so the user can tell parallel runs apart before choosing.</summary>
-    public async Task PreviewRunAsync(ConductorRun run)
+    public async Task PreviewRunAsync(Document? model, ConductorRun run)
     {
         // The selection event holds one request at a time; skipping a hover is harmless.
-        if (_runPreviewInFlight) return;
+        if (_runPreviewInFlight || !IsDrawn(model)) return;
         _runPreviewInFlight = true;
         try
         {
@@ -1243,25 +1258,28 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
     }
 
-    public Task InsertAsync(InsertableType type, DropCandidate drop)
+    /// <param name="model">The <see cref="DrawnModel"/> the edit was started in, as for the other edits.</param>
+    public Task InsertAsync(Document? model, InsertableType type, DropCandidate drop)
     {
-        if (_sourceGraph is not { } graph || _sourceDocument is not { } document || StopsOf(drop.Run) is not { } stops) return Task.CompletedTask;
+        if (!IsDrawn(model) || _sourceGraph is not { } graph || StopsOf(drop.Run) is not { } stops) return RefuseReplaced();
         return ChangeModelAsync($"Inserting {type.Display}…",
-            () => _insertEvent.RaiseAsync(new InsertRequest(document, stops, drop.At, type.TypeId, graph.Discipline)));
+            () => _insertEvent.RaiseAsync(new InsertRequest(model!, stops, drop.At, type.TypeId, graph.Discipline)));
     }
 
     /// <summary>Whether a drawn component can be moved, swapped or removed; see <see cref="DropResolver.IsInline"/>.</summary>
     public bool CanEditComponent(string nodeId) =>
         IsInsertOpen && _sourceGraph is not null && DropResolver.IsInline(_sourceGraph, nodeId);
 
-    public Task MoveComponentAsync(string nodeId, DropCandidate drop) =>
-        StopsOf(drop.Run) is { } stops ? EditComponentAsync(nodeId, "Moving", new ComponentEdit.Move(stops, drop.At)) : Task.CompletedTask;
+    public Task MoveComponentAsync(Document? model, string nodeId, DropCandidate drop) =>
+        IsDrawn(model) && StopsOf(drop.Run) is { } stops
+            ? EditComponentAsync(model, nodeId, "Moving", new ComponentEdit.Move(stops, drop.At))
+            : RefuseReplaced();
 
-    public Task SwapComponentAsync(string nodeId, InsertableType type) =>
-        EditComponentAsync(nodeId, "Swapping", new ComponentEdit.Swap(type.TypeId));
+    public Task SwapComponentAsync(Document? model, string nodeId, InsertableType type) =>
+        EditComponentAsync(model, nodeId, "Swapping", new ComponentEdit.Swap(type.TypeId));
 
-    public Task RemoveComponentAsync(string nodeId) =>
-        EditComponentAsync(nodeId, "Removing", new ComponentEdit.Remove());
+    public Task RemoveComponentAsync(Document? model, string nodeId) =>
+        EditComponentAsync(model, nodeId, "Removing", new ComponentEdit.Remove());
 
     /// <summary>What to call a drawn component in a menu.</summary>
     public string ComponentName(string nodeId)
@@ -1270,13 +1288,13 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         return node?.Metadata.GetValueOrDefault("Family") as string ?? node?.Name ?? "component";
     }
 
-    private Task EditComponentAsync(string nodeId, string doing, ComponentEdit edit)
+    private Task EditComponentAsync(Document? model, string nodeId, string doing, ComponentEdit edit)
     {
-        if (_sourceGraph is not { } graph || _sourceDocument is not { } document
+        if (!IsDrawn(model) || _sourceGraph is not { } graph
             || graph.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { } node)
-            return Task.CompletedTask;
+            return RefuseReplaced();
         return ChangeModelAsync($"{doing} {ComponentName(nodeId)}…",
-            () => _editEvent.RaiseAsync(new EditRequest(document, node.ElementId, edit, graph.Discipline)));
+            () => _editEvent.RaiseAsync(new EditRequest(model!, node.ElementId, edit, graph.Discipline)));
     }
 
     /// <summary>Runs one edit at a time and reports what came of it. The redraw follows from Revit's own
