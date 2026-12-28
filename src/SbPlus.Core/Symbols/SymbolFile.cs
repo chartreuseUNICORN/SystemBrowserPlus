@@ -37,6 +37,9 @@ public static class SymbolFile
         public bool? Rotate { get; init; }
         public bool UsesLineColor { get; init; }
         public bool HideLabel { get; init; }
+        public string? OutlineColor { get; init; }
+        public string? FillColor { get; init; }
+        public string? Outline { get; init; }
         public List<PathDto>? Paths { get; init; }
         public List<ImageDto>? Images { get; init; }
         public List<PortDto>? Ports { get; init; }
@@ -49,7 +52,8 @@ public static class SymbolFile
     /// <param name="File">A file beside the symbol file; ignored when <paramref name="TypeImage"/> is set.</param>
     private sealed record ImageDto(string? File, bool TypeImage, double Width, double Height, double X, double Y);
 
-    private sealed record PortDto(string? Name, Side? Side, double At, PortFlow Flow, bool? Wide);
+    private sealed record PortDto(
+        string? Name, Side? Side, double At, PortFlow Flow, bool? Wide, double? X = null, double? Y = null, string? System = null);
 
     private sealed record TextDto(string? Text, double X, double Y, double Size);
 
@@ -80,6 +84,10 @@ public static class SymbolFile
             CanRotate = dto.Rotate ?? true,
             IsLine = dto.UsesLineColor,
             HideDefaultLabel = dto.HideLabel,
+            OneLinePerPort = true,
+            Outline = dto.Outline is null ? null : CheckPath(dto.Outline),
+            OutlineColor = CheckColor(dto.OutlineColor),
+            FillColor = CheckColor(dto.FillColor),
             Ports = ports,
             Paths = (dto.Paths ?? []).Select(p => new GlyphPath(CheckPath(p.Data), p.Fill)).ToList(),
             Images = (dto.Images ?? []).Select(i => Image(i, folder, dto)).ToList(),
@@ -104,11 +112,32 @@ public static class SymbolFile
             Rotate = glyph.CanRotate ? null : false,
             UsesLineColor = glyph.IsLine,
             HideLabel = glyph.HideDefaultLabel,
+            OutlineColor = glyph.OutlineColor,
+            FillColor = glyph.FillColor,
+            Outline = glyph.Outline,
             Paths = glyph.Paths.Select(p => new PathDto(p.Data, p.Fill)).ToList(),
-            Ports = glyph.Ports.Select(p =>
-                new PortDto(p.Name, p.Side, p.Side is Side.Left or Side.Right ? p.Y : p.X, p.Flow, p.Wide)).ToList(),
+            Images = glyph.Images.Count == 0 ? null : glyph.Images.Select(i =>
+                new ImageDto(Path.GetFileName(i.File), i.File is null, i.Width, i.Height, i.X, i.Y)).ToList(),
+            Ports = glyph.Ports.Select(p => ToDto(p, glyph)).ToList(),
             Texts = glyph.Texts.Count == 0 ? null : glyph.Texts.Select(t => new TextDto(t.Format, t.X, t.Y, t.Size)).ToList(),
         }, Options);
+    }
+
+    private static PortDto ToDto(GlyphPort port, SymbolGlyph glyph)
+    {
+        var (ox, oy) = PortAssigner.Outward(port.Side);
+        var upright = port.Side is Side.Left or Side.Right;
+        var onEdge = Math.Abs(ox * port.X + oy * port.Y - (upright ? glyph.Width : glyph.Height) / 2) < 1e-6;
+        return onEdge
+            ? new PortDto(port.Name, port.Side, upright ? port.Y : port.X, port.Flow, port.Wide, System: port.System)
+            : new PortDto(port.Name, port.Side, 0, port.Flow, port.Wide, port.X, port.Y, port.System);
+    }
+
+    private static string? CheckColor(string? color)
+    {
+        if (color is null) return null;
+        Require(Regex.IsMatch(color, "^#[0-9A-Fa-f]{6}$"), $"color \"{color}\" must look like #1A2B3C");
+        return color;
     }
 
     private static GlyphPort Port(PortDto port, int index, FileDto symbol)
@@ -118,12 +147,20 @@ public static class SymbolFile
         var side = port.Side!.Value;
         var upright = side is Side.Left or Side.Right;
         var half = (upright ? symbol.Height : symbol.Width) / 2;
+        if (port.X is not null || port.Y is not null)
+        {
+            double x = port.X ?? 0, y = port.Y ?? 0;
+            Require(port.At == 0, $"port {name} has both \"at\" and \"x\" or \"y\"; use one of them");
+            Require(Math.Abs(x) <= symbol.Width / 2 && Math.Abs(y) <= symbol.Height / 2, $"port {name} is off the symbol");
+            return new GlyphPort(x, y, side, port.Flow, port.Name, port.Wide, port.System);
+        }
+
         Require(Math.Abs(port.At) <= half, $"port {name} is off the symbol: \"at\" must be between -{half} and {half}");
 
         var (ox, oy) = PortAssigner.Outward(side);
         return upright
-            ? new GlyphPort(ox * symbol.Width / 2, port.At, side, port.Flow, port.Name, port.Wide)
-            : new GlyphPort(port.At, oy * symbol.Height / 2, side, port.Flow, port.Name, port.Wide);
+            ? new GlyphPort(ox * symbol.Width / 2, port.At, side, port.Flow, port.Name, port.Wide, port.System)
+            : new GlyphPort(port.At, oy * symbol.Height / 2, side, port.Flow, port.Name, port.Wide, port.System);
     }
 
     private static GlyphImage Image(ImageDto image, string folder, FileDto symbol)

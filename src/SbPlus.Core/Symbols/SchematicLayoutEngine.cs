@@ -206,7 +206,9 @@ public static class SchematicLayoutEngine
         }
     }
 
-    private readonly record struct End(Point Port, Point Outward, double RunIn);
+    /// <param name="Port">Where the line crosses the edge of the component's box.</param>
+    /// <param name="Tip">Where the line ends: on that edge, or straight in from it.</param>
+    private readonly record struct End(Point Port, Point Outward, double RunIn, Point Tip);
 
     private static Dictionary<(Edge Edge, bool AtSource), End> AttachLines(Graph graph, bool horizontal)
     {
@@ -235,6 +237,7 @@ public static class SchematicLayoutEngine
                     lines[i] = lines[i] with { Wide = ConnectorAt(incident[i].Edge, incident[i].AtSource) is { } id ? id == wide : null };
             }
 
+            ApplyLinks(placement, incident, lines);
             var straight = StraightRuns(placement?.Component, incident);
             for (var i = 0; i < lines.Count; i++)
                 lines[i] = lines[i] with { StraightOnTo = straight[i] };
@@ -267,10 +270,10 @@ public static class SchematicLayoutEngine
             {
                 var (ox, oy) = PortAssigner.Outward(ends[i].Side);
                 var outward = new Point(ox, -oy);
-                var port = new Point(center.X + ends[i].X, center.Y - ends[i].Y);
+                var tip = new Point(center.X + ends[i].X, center.Y - ends[i].Y);
                 if (glyph is null)
-                    port = OntoOutline(node.GeometryNode.BoundaryCurve, port, outward);
-                result[incident[i]] = new End(port, outward, placement?.RunIn ?? 0);
+                    tip = OntoOutline(node.GeometryNode.BoundaryCurve, tip, outward);
+                result[incident[i]] = new End(tip + outward * ends[i].Inset, outward, placement?.RunIn ?? 0, tip);
             }
         }
 
@@ -314,6 +317,21 @@ public static class SchematicLayoutEngine
         static string? WayOf(Switchboard? board, Edge edge) =>
             board is not null && edge.UserData is SysEdge line && Switchboard.KeyOf(line) is var key && board.HasWay(key) ? key : null;
     }
+
+    /// <summary>Records the system of each line, and the connection point the user tied its connector to.</summary>
+    private static void ApplyLinks(SymbolPlacement? placement, List<(Edge Edge, bool AtSource)> incident, List<LineEnd> lines)
+    {
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (incident[i].Edge.UserData is SysEdge line)
+                lines[i] = WithLink(lines[i], placement, line, incident[i].AtSource ? line.SourceEnd : line.TargetEnd);
+        }
+    }
+
+    internal static LineEnd WithLink(LineEnd at, SymbolPlacement? placement, SysEdge line, EdgeEndpoint? end) =>
+        placement?.Glyph is { OneLinePerPort: true } glyph
+            ? at with { System = line.SystemClassification, Port = placement.Link?.PortFor(end, line.SystemClassification, glyph) }
+            : at;
 
     /// <summary>
     /// Whether flow runs into this end of the line, from <c>SysEdge.Metadata["FlowReversed"]</c>
@@ -433,7 +451,7 @@ public static class SchematicLayoutEngine
             End from = ends[(edge, true)], to = ends[(edge, false)];
             Point a = starts[(edge, true)], b = starts[(edge, false)];
             var middle = middles?[i] ?? ThreeLegs(a, from.Outward, b, to.Outward);
-            routes.Add(Simplify([from.Port, a, .. middle, b, to.Port]));
+            routes.Add(Simplify([from.Tip, a, .. middle, b, to.Tip]));
         }
 
         if (middles is not null)
@@ -446,7 +464,7 @@ public static class SchematicLayoutEngine
         for (var i = 0; i < edges.Count; i++)
             SetCurve(edges[i], routes[i]);
 
-        double RunInOf(Edge edge, bool atSource) => (starts[(edge, atSource)] - ends[(edge, atSource)].Port).Length;
+        double RunInOf(Edge edge, bool atSource) => (starts[(edge, atSource)] - ends[(edge, atSource)].Tip).Length;
     }
 
     /// <summary>

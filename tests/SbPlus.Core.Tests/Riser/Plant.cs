@@ -84,12 +84,12 @@ internal sealed class Plant
 
     public Graph Draw() => Draw(Build());
 
-    public static Graph Draw(SystemGraph system)
+    public static Graph Draw(SystemGraph system, SymbolCatalog? catalog = null)
     {
         system = GraphCompactor.Compact(system);
         var settings = new DisciplineSettings();
         var graph = MsaglGraphAdapter.ToDrawingGraph(system, settings);
-        SymbolComposer.Attach(graph, system, settings);
+        SymbolComposer.Attach(graph, system, settings, catalog);
         SchematicLayoutEngine.Layout(graph, Measure);
         return graph;
     }

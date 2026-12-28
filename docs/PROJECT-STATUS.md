@@ -436,6 +436,18 @@ Sheet always use paper colors. Rendered from the real XAML outside Revit in both
 
 Done when: each bullet observed.
 
+### 34. Connection points and family links: live check (human, ~10 min)
+
+First step of the symbol editor: symbol files only, no window yet. Format: `docs/symbol-files.md`.
+
+- [ ] Put a symbol with four named ports and a `families.links` entry for a chiller in the symbol folder, then Apply.
+      Each pipe ends at its own point, in the riser drawing and with Riser layout off.
+- [ ] Remove the ports from the symbol, Apply: pipes stop at the visible outline, not at an invisible box around it.
+- [ ] Without colours in the symbol file, the symbol has the line colour and material colour of its category in
+      Object Styles. Check a material with "Use Render Appearance" on: the fill is the render colour. Only the Generic
+      appearance is read; others use the shading colour.
+- [ ] Reload the family with a moved connector: its pipe still goes to the same point.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

@@ -21,13 +21,17 @@ internal static class RiserEngine
     public static void Layout(Graph graph, RiserDiagram diagram, MeasureLabel measure)
     {
         var skeleton = new RiserSkeleton(diagram.Graph);
-        var layout = new RiserLayout(skeleton, diagram, id => ExtentOf(graph.FindNode(id)));
+        var layout = new RiserLayout(skeleton, diagram, id => ExtentOf(graph.FindNode(id)), (id, lines) => Attach(graph.FindNode(id), lines));
         layout.Run();
         foreach (var node in graph.Nodes)
         {
             // Room for labels was only needed to place things; lines end on the symbol itself.
-            if (SymbolPlacement.Of(node) is { Glyph: not null } placement) SetBox(node, placement);
+            if (SymbolPlacement.Of(node) is not { Glyph: not null } placement) continue;
+            placement.LabelDrop = 0;
+            SetBox(node, placement);
         }
+
+        foreach (var (id, drop) in layout.LabelDrops) SymbolPlacement.Of(graph.FindNode(id))!.LabelDrop = drop;
 
         var positions = layout.Positions;
         var lines = LinesByEnds(graph);
@@ -101,6 +105,24 @@ internal static class RiserEngine
 
         var box = node.GeometryNode.BoundingBox;
         return new Extent(box.Width, box.Height, 0, 0);
+    }
+
+    /// <summary>
+    /// The connection points for the lines of a piece of equipment, or null when its symbol has none.
+    /// Equipment stays upright in this drawing.
+    /// </summary>
+    private static Attachment[]? Attach(Node node, IReadOnlyList<(SysEdge Line, Side From)> lines)
+    {
+        if (SymbolPlacement.Of(node) is not { Glyph: { Ports.Count: > 0 } glyph } placement) return null;
+        var ends = lines.Select(l =>
+        {
+            var (x, y) = PortAssigner.Outward(l.From);
+            var atSource = l.Line.SourceId == node.Id;
+            var flow = EdgeFlow.Get(l.Line);
+            bool? flowsIn = flow == FlowSense.Unknown ? null : (flow == FlowSense.Reverse) == atSource;
+            return SchematicLayoutEngine.WithLink(new LineEnd(x, y, flowsIn), placement, l.Line, atSource ? l.Line.SourceEnd : l.Line.TargetEnd);
+        }).ToList();
+        return PortAssigner.Assign(glyph with { CanRotate = false }, glyph.Width, glyph.Height, placement.Snap, ends, true).Ends;
     }
 
     private static Dictionary<(string, string), Queue<Edge>> LinesByEnds(Graph graph) =>

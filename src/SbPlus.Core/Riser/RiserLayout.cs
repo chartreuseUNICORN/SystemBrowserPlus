@@ -1,4 +1,5 @@
 using SbPlus.Core.Model;
+using SbPlus.Core.Symbols;
 
 namespace SbPlus.Core.Riser;
 
@@ -10,6 +11,9 @@ internal readonly record struct Extent(double Width, double Height, double Label
 {
     public double FullWidth => Math.Max(Width, LabelWidth);
 }
+
+/// <summary>Chooses the connection point of each line of a component, given the side it comes from.</summary>
+internal delegate Attachment[]? AttachLines(string id, IReadOnlyList<(SysEdge Line, Side From)> lines);
 
 /// <summary>
 /// Places a hydronic system as a riser diagram. The plant is at the bottom left; every load has a
@@ -29,6 +33,9 @@ internal sealed class RiserLayout
     private readonly RiserSkeleton _skeleton;
     private readonly Func<string, Extent> _extent;
     private readonly RiserDiagram _diagram;
+    private readonly AttachLines _attach;
+    /// <summary>How far the supply of a plant unit leaves from its centre line.</summary>
+    private readonly Dictionary<string, double> _supplyOffset = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, (string Name, double Elevation)> _levels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, double> _rowTop = new(StringComparer.Ordinal);
@@ -43,6 +50,8 @@ internal sealed class RiserLayout
     public Dictionary<Conductor, List<Pt>> Routes { get; } = [];
     public HashSet<Conductor> Mains { get; } = [];
     public List<(string Name, double Y)> Floors { get; } = [];
+    /// <summary>How far the label of equipment moves down for lines that pass below its symbol.</summary>
+    public Dictionary<string, double> LabelDrops { get; } = new(StringComparer.Ordinal);
     public double Right { get; private set; }
     public bool IsLoad(string id) => _drop.ContainsKey(id);
 
@@ -57,8 +66,9 @@ internal sealed class RiserLayout
     /// </summary>
     private readonly record struct Port(Pt At, double Line);
 
-    public RiserLayout(RiserSkeleton skeleton, RiserDiagram diagram, Func<string, Extent> extent)
+    public RiserLayout(RiserSkeleton skeleton, RiserDiagram diagram, Func<string, Extent> extent, AttachLines attach)
     {
+        _attach = attach;
         _skeleton = skeleton;
         _diagram = diagram;
         _extent = extent;
@@ -88,6 +98,7 @@ internal sealed class RiserLayout
         foreach (var conductor in _skeleton.Conductors.Where(c => !Routes.ContainsKey(c)))
             RouteDirect(conductor);
         ShapeTees();
+        LeadToPorts();
         PlaceInnerNodes();
     }
 
@@ -222,9 +233,10 @@ internal sealed class RiserLayout
             var extent = _extent(link);
             var own = circuit.Nets.SelectMany(n => n.Conductors).Where(c => c.A == link || c.B == link)
                 .OrderBy(c => c.IsReturn).ToList();
+            var offsets = PortHeights(link, own.Select(c => (c, Side.Right)).ToList());
             for (var i = 0; i < own.Count; i++)
             {
-                var y = linkAt.Y + Spread(i, own.Count, extent.Height);
+                var y = linkAt.Y + (offsets?[i] ?? Spread(i, own.Count, extent.Height));
                 _ports[(own[i], link)] = new Port(new Pt(linkAt.X + extent.Width / 2, y), y);
             }
 
@@ -290,12 +302,15 @@ internal sealed class RiserLayout
             var at = new Pt(x + width / 2, y + extent.Height / 2);
             Positions[id] = at;
             var own = _skeleton.At(id).ToList();
+            var offsets = PortHeights(id, own.Select(c => (c, c.IsReturn ? Side.Left : Side.Right)).ToList());
+            if (offsets is not null) _supplyOffset[id] = own.Zip(offsets, (c, o) => (c, o)).FirstOrDefault(p => !p.c.IsReturn).o;
             foreach (var side in own.GroupBy(c => c.IsReturn))
             {
                 var lines = side.ToList();
                 for (var i = 0; i < lines.Count; i++)
                 {
-                    var py = lines.Count == 1 ? at.Y : at.Y + Spread(i, lines.Count, extent.Height);
+                    var py = offsets is not null ? at.Y + offsets[own.IndexOf(lines[i])]
+                        : lines.Count == 1 ? at.Y : at.Y + Spread(i, lines.Count, extent.Height);
                     _ports[(lines[i], id)] = new Port(new Pt(at.X + (side.Key ? -1 : 1) * extent.Width / 2, py), py);
                 }
             }
@@ -384,11 +399,12 @@ internal sealed class RiserLayout
 
             var lines = circuit.Nets.SelectMany(n => n.Conductors).Where(c => c.A == id || c.B == id)
                 .OrderBy(c => c.IsReturn).ToList();
+            var offsets = drop == 0 ? PortHeights(id, lines.Select(c => (c, Side.Left)).ToList()) : null;
             for (var i = 0; i < lines.Count; i++)
             {
                 if (drop == 0)
                 {
-                    var py = y + Spread(i, lines.Count, extent.Height);
+                    var py = y + (offsets?[i] ?? Spread(i, lines.Count, extent.Height));
                     _ports[(lines[i], id)] = new Port(new Pt(x - extent.Width / 2, py), py);
                     continue;
                 }
@@ -403,6 +419,80 @@ internal sealed class RiserLayout
         }
 
         return left + width;
+    }
+
+    // ---------------------------------------------------------------- connection points
+
+    /// <summary>
+    /// Heights of the lines from the centre of the unit, when each has a connection point on the side
+    /// it comes from and they keep their order; lines then run straight in. Otherwise null, and
+    /// <see cref="LeadToPorts"/> leads them round.
+    /// </summary>
+    private double[]? PortHeights(string id, List<(Conductor Line, Side From)> lines)
+    {
+        const double apart = 6;
+        if (_attach(id, lines.Select(l => (EdgeAt(l.Line, id), l.From)).ToList()) is not { } at) return null;
+        foreach (var side in lines.Select((l, i) => (l.From, At: at[i])).GroupBy(p => p.From))
+        {
+            var heights = side.Select(p => p.At.Y).ToList();
+            if (side.Any(p => p.At.Side != side.Key) || heights.Zip(heights.Skip(1), (a, b) => b - a).Any(d => d < apart)) return null;
+        }
+
+        return at.Select(a => a.Y).ToArray();
+    }
+
+    private static SysEdge EdgeAt(Conductor line, string id) => line.A == id ? line.Edges[0] : line.Edges[^1];
+
+    /// <summary>Ends the lines of equipment on the connection points of its symbol.</summary>
+    private void LeadToPorts()
+    {
+        foreach (var id in Positions.Keys.Where(_skeleton.IsEquipment).ToList())
+        {
+            var (center, extent) = (Positions[id], _extent(id));
+            var own = Routes.Keys.Where(c => c.A != c.B && (c.A == id || c.B == id) && Routes[c].Count > 1)
+                .Select(c => (Line: c, Route: c.A == id ? Enumerable.Reverse(Routes[c]).ToList() : Routes[c].ToList()))
+                .Select(o => (o.Line, o.Route, From: SideOf(o.Route[^1], center, extent))).ToList();
+            if (own.Count == 0 || own.Any(o => o.From is null)) continue;
+            if (_attach(id, own.Select(o => (EdgeAt(o.Line, id), o.From!.Value)).ToList()) is not { } to) continue;
+
+            foreach (var o in own) DropRepeats(o.Route);
+            var paths = PortDetour.Find(center, extent.Width, extent.Height,
+                own.Select((o, i) => new PortDetour.Line(o.Route[^2], o.Route[^1], o.From!.Value, to[i])).ToList());
+            var foot = center.Y + extent.Height / 2;
+            LabelDrops[id] = Math.Max(0, paths.SelectMany(p => p).Max(p => p.Y) - foot);
+            for (var i = 0; i < own.Count; i++)
+            {
+                var route = own[i].Route;
+                route.RemoveAt(route.Count - 1);
+                foreach (var point in paths[i]) Extend(route, point);
+                if (own[i].Line.A == id) route.Reverse();
+                Routes[own[i].Line] = route;
+            }
+        }
+
+        static Side? SideOf(Pt end, Pt center, Extent extent)
+        {
+            double x = end.X - center.X, y = end.Y - center.Y;
+            if (Math.Abs(Math.Abs(x) - extent.Width / 2) < 0.5 && Math.Abs(y) <= extent.Height / 2) return x > 0 ? Side.Right : Side.Left;
+            if (Math.Abs(Math.Abs(y) - extent.Height / 2) < 0.5 && Math.Abs(x) <= extent.Width / 2) return y > 0 ? Side.Bottom : Side.Top;
+            return null;
+        }
+
+        static void DropRepeats(List<Pt> route)
+        {
+            for (var i = route.Count - 1; i > 0 && route.Count > 2; i--)
+                if (Math.Abs(route[i].X - route[i - 1].X) + Math.Abs(route[i].Y - route[i - 1].Y) < 0.01) route.RemoveAt(i - 1);
+        }
+
+        // Points along a straight stretch would count as bends for the tees on the line.
+        static void Extend(List<Pt> route, Pt point)
+        {
+            if (Math.Abs(route[^1].X - point.X) + Math.Abs(route[^1].Y - point.Y) < 0.01) return;
+            if (route.Count > 1 && (Same(route[^2].X, route[^1].X, point.X) || Same(route[^2].Y, route[^1].Y, point.Y))) route[^1] = point;
+            else route.Add(point);
+        }
+
+        static bool Same(double a, double b, double c) => Math.Abs(a - b) < 0.01 && Math.Abs(b - c) < 0.01;
     }
 
     // ---------------------------------------------------------------- everything else
@@ -1493,7 +1583,7 @@ internal sealed class RiserLayout
 
     /// <summary>Height of the supply line leaving the top piece of plant.</summary>
     private double PlantLine(Circuit circuit, double fallback) =>
-        circuit.Sources.Select(id => Positions[id].Y).DefaultIfEmpty(fallback).Min();
+        circuit.Sources.Select(id => Positions[id].Y + _supplyOffset.GetValueOrDefault(id)).DefaultIfEmpty(fallback).Min();
 }
 
 internal static class NetExtensions

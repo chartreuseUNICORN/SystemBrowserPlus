@@ -16,6 +16,8 @@ internal static class ComponentMetadata
 
         metadata ??= new();
         metadata[SymbolResolver.FamilyKey] = family.Name;
+        metadata[SymbolResolver.FamilyTypeKey] = ((FamilyInstance)element).Symbol.Name;
+        AddObjectStyles(metadata, element);
 
         // Undefined and non-MEP families carry no usable value; the family name decides then.
         var part = family.get_Parameter(BuiltInParameter.FAMILY_CONTENT_PART_TYPE)?.AsInteger();
@@ -31,6 +33,38 @@ internal static class ComponentMetadata
         if (TypeImageFile(element) is { } image)
             metadata[SymbolResolver.TypeImageKey] = image;
         return metadata;
+    }
+
+    /// <summary>
+    /// The colours of the component's category in Object Styles: its line colour, and the colour its
+    /// material is shaded with.
+    /// </summary>
+    private static void AddObjectStyles(Dictionary<string, object?> metadata, Element element)
+    {
+        try
+        {
+            if (element.Category is not { } category) return;
+            if (category.LineColor is { IsValid: true } line) metadata[SymbolResolver.StyleOutlineKey] = Hex(line);
+            if (category.Material is { } material && ShadedColor(material) is { } fill) metadata[SymbolResolver.StyleFillKey] = Hex(fill);
+        }
+        catch (Exception ex)
+        {
+            // The symbol keeps its default colours.
+            DebugLog.Write("ComponentMetadata", $"Object style of {element.Id.Value} not read: {ex.Message}");
+        }
+
+        static string Hex(Color c) => $"#{c.Red:X2}{c.Green:X2}{c.Blue:X2}";
+    }
+
+    /// <summary>The shading colour, or the render colour when the material is set to use that for shading.</summary>
+    private static Color? ShadedColor(Material material)
+    {
+        if (material.UseRenderAppearanceForShading
+            && material.Document.GetElement(material.AppearanceAssetId) is AppearanceAssetElement appearance
+            && appearance.GetRenderingAsset().FindByName("generic_diffuse") is Autodesk.Revit.DB.Visual.AssetPropertyDoubleArray4d diffuse
+            && diffuse.GetValueAsColor() is { IsValid: true } render)
+            return render;
+        return material.Color is { IsValid: true } shading ? shading : null;
     }
 
     /// <summary>

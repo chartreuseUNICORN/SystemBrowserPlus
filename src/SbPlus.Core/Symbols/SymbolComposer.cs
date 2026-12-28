@@ -65,6 +65,15 @@ public static class SymbolComposer
                 if (!onCriticalPath) stroke = MsaglGraphAdapter.ToMsaglColor(own?.OutlineColor ?? colors.Outline);
             }
 
+            if (catalog.CustomNames.Contains(style.Symbol, StringComparer.OrdinalIgnoreCase))
+            {
+                // The user's own symbols: a category override, then the symbol's colour, then Object Styles.
+                var own = node.Category is not null ? ds.CategoryOverrides.GetValueOrDefault(node.Category) : null;
+                if (own?.FillColor is null && ColorOf(glyph.FillColor, node, SymbolResolver.StyleFillKey) is { } ownFill) fill = ownFill;
+                if (!onCriticalPath && own?.OutlineColor is null && ColorOf(glyph.OutlineColor, node, SymbolResolver.StyleOutlineKey) is { } ownLine)
+                    stroke = ownLine;
+            }
+
             if (glyph.IsLine && !onCriticalPath && msagl.Edges.FirstOrDefault() is { } line)
                 stroke = line.Attr.Color;
 
@@ -78,6 +87,7 @@ public static class SymbolComposer
                 Symbol = style.Symbol,
                 Glyph = glyph,
                 Board = board,
+                Link = SymbolResolver.LinkOf(node, catalog) is { } link && link.Symbol.Equals(style.Symbol, StringComparison.OrdinalIgnoreCase) ? link : null,
                 Snap = style.Snap,
                 RunIn = style.RunIn,
                 Stroke = stroke,
@@ -104,6 +114,12 @@ public static class SymbolComposer
         if (oneLine is not null) oneLine.Boards = boards;
         return true;
     }
+
+    private static Color? ColorOf(string? own, SysNode node, string styleKey) =>
+        (own ?? node.Metadata.GetValueOrDefault(styleKey) as string) is { } hex 
+        && MsaglGraphAdapter.TryParseColorHex(hex, out var r, out var g, out var b)
+            ? new Color(r, g, b)
+            : null;
 
     /// <summary>Stands in for a type image the family does not have, so the component stays visible.</summary>
     private static GlyphPath Frame(SymbolGlyph glyph)

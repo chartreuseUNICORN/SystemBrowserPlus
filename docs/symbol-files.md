@@ -41,11 +41,13 @@ Positions are measured from the centre of the symbol: x to the right, y **down**
 | `width`, `height` | Required. Size of the symbol; a built-in valve is about 24 wide. |
 | `paths` | Line art. Give at least one path or image. |
 | `images` | Pictures, drawn behind the paths. |
-| `ports` | Connection points. Without any, lines share out the sides evenly. |
+| `ports` | Connection points, one line each. Lines without a point of their own stop at the outline of the drawing. |
 | `texts` | Upright text at fixed places. |
 | `rotate` | `false` keeps the symbol upright. By default a symbol with ports turns to face its neighbours. |
 | `usesLineColor` | `true` draws it in the colour of the pipe, duct or circuit. |
 | `hideLabel` | `true` leaves out the label beside it, unless its category has a label pattern. |
+| `outlineColor`, `fillColor` | Colours such as `"#1A2B3C"`. See Colours below. |
+| `outline` | A closed path, written like `data`, where lines without a connection point stop. By default they stop at the drawing itself. |
 | `anchors` | Named `[x, y]` points that are not connections, for symbols assembled from smaller ones. |
 
 **Paths.** `data` uses `M x y` (move), `L x y` (line), `A rx ry angle large sweep x y` (arc) and `Z` (close), all in
@@ -70,6 +72,38 @@ either, a plain frame is drawn.
 a tapered fitting, `wide` is `true` on the larger end (on a takeoff, the end on the duct) and `false` on the other. `name` must
 be unique within the symbol.
 
+Use `x` and `y` in place of `at` for a point inside the symbol; its line then runs in from `side`. `system` limits a
+point to one system classification, such as `"SupplyHydronic"`. Each point takes one line.
+
+**Colours.** A symbol uses the first of these that is set: the colour of its category in the settings, its own
+`outlineColor` and `fillColor`, then the category's line colour and material colour in the project's Object Styles.
+The critical path is always red.
+
 **Texts.** `text` uses the label syntax: `{Mark}` for a parameter, `[Name]` for a property of the component, anything
 else as written. Values follow changes in the model. `size` defaults to 10. Text does not resize the symbol, so leave
 room for it.
+
+## Linking a family to a symbol
+
+A file named `families.links` in the symbol folder gives a family its symbol and ties the family's connectors to the
+connection points. It wins over component rules. The symbol window that will write this file is not built yet.
+
+```json
+{
+  "families": [
+    {
+      "family": "Water Cooled Chiller",
+      "symbol": "AcmeChiller",
+      "connectors": [
+        { "id": 2, "port": "chws", "system": "SupplyHydronic" },
+        { "id": 3, "port": "chwr", "system": "ReturnHydronic" }
+      ]
+    }
+  ]
+}
+```
+
+`id` is the connector's id in Revit and `port` the name of a connection point. Add `"type"` to an entry to give one
+family type a link of its own. A linked connector goes to its point even when the `system` or `flow` of the point says
+otherwise. When a change to the family gives a connector a new id, it is found again by `origin` and `direction`
+(`{ "x": 0, "y": 0, "z": 0 }`, in feet, in the family), or by `system` when only one connector has it.

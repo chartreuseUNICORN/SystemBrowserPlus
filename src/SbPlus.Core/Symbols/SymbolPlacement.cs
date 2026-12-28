@@ -29,6 +29,9 @@ public sealed class SymbolPlacement
     /// <summary>Connector at the wide end of a transition or takeoff, when known.</summary>
     public int? WideConnector { get; init; }
 
+    /// <summary>Which connector of the component goes to which connection point, when the user said so.</summary>
+    internal FamilyLink? Link { get; init; }
+
     /// <summary>What <see cref="Glyph"/> is drawn from, for an electrical board; it changes with the layout.</summary>
     internal Switchboard? Board { get; init; }
 
@@ -48,6 +51,9 @@ public sealed class SymbolPlacement
     /// <summary>Where the label sits relative to the symbol.</summary>
     public Side LabelSide { get; internal set; } = Side.Bottom;
 
+    /// <summary>Extra distance to a label below the symbol, for lines that pass between the two.</summary>
+    internal double LabelDrop { get; set; }
+
     /// <summary>Whether the label is shown beside the symbol (plain nodes label themselves).</summary>
     public bool ShowLabel { get; init; }
 
@@ -64,7 +70,7 @@ public sealed class SymbolPlacement
         Side.Top => (0, -(DrawnHeight + LabelHeight) / 2 - LabelGap),
         Side.Left => (-(DrawnWidth + LabelWidth) / 2 - LabelGap, 0),
         Side.Right => ((DrawnWidth + LabelWidth) / 2 + LabelGap, 0),
-        _ => (0, (DrawnHeight + LabelHeight) / 2 + LabelGap),
+        _ => (0, (DrawnHeight + LabelHeight) / 2 + LabelGap + LabelDrop),
     };
 
     internal const double LabelGap = 3;
