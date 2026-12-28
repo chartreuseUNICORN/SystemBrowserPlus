@@ -216,6 +216,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             if (view is not ViewSheet sheet)
                 return "Active view is not a sheet. Navigate to a sheet view first.";
 
+            var paper = sheet.Outline; // before the image, which would count
             using var tx = new Transaction(doc, "SB+ Capture to Sheet");
             tx.Start();
 
@@ -229,10 +230,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             // Revit goes by the resolution it reads in the file, which says nothing of the size on paper.
             image.LockProportions = true;
             image.Width = picture.WidthFeet;
-
-            var paper = sheet.Outline;
             tx.Commit();
-            return picture.WidthFeet > paper.Max.U - paper.Min.U || picture.HeightFeet > paper.Max.V - paper.Min.V
+
+            var (width, height) = (paper.Max.U - paper.Min.U, paper.Max.V - paper.Min.V);
+            // A sheet without a title block has no size.
+            return width > 0 && height > 0 && (picture.WidthFeet > width || picture.HeightFeet > height)
                 ? "Image placed at full size, which is larger than the sheet. Drag a corner to make it fit; symbols then get smaller too."
                 : null;
         });

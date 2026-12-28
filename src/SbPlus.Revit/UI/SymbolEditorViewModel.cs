@@ -55,16 +55,19 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     private readonly SettingsStore _settings;
     private readonly IFamilySource? _source;
     private readonly ISymbolEditorDialogs _dialogs;
+    private readonly Func<string, string?, string?>? _drawnSymbol;
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private SymbolSession _session = null!; // set by the first Start, in the constructor
 
     /// <param name="open">Family and type to open, in place of those of the selected component.</param>
     public SymbolEditorViewModel(
-        SettingsStore settings, IFamilySource? families, ISymbolEditorDialogs dialogs, (string Family, string? Type)? open = null)
+        SettingsStore settings, IFamilySource? families, ISymbolEditorDialogs dialogs, (string Family, string? Type)? open = null,
+        Func<string, string?, string?>? drawnSymbol = null)
     {
         _settings = settings;
         _source = families;
         _dialogs = dialogs;
+        _drawnSymbol = drawnSymbol;
         IsMetric = families?.IsMetric ?? RegionInfo.CurrentRegion.IsMetric;
         _optionsTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromMilliseconds(300) };
         _optionsTimer.Tick += (_, _) =>

@@ -108,7 +108,7 @@ internal static class ModifyTabPanel
             if (hasSystem != _selectionHasSystem)
                 DebugLog.Write("App", $"ModifyTabPanel: selection has a system={hasSystem}");
             _selectionHasSystem = hasSystem;
-            _selectionHasFamily = SelectedSystems.AnyFamily(e.GetDocument(), e.GetSelectedElements());
+            _selectionHasFamily = SelectedSystems.FirstFamily(e.GetDocument(), e.GetSelectedElements()) is not null;
             UpdateVisibility();
             UpdateVisibilityLater();
         }

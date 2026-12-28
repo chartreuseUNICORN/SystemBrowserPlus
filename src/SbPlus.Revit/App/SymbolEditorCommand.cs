@@ -31,7 +31,11 @@ public class SymbolEditorCommand : IExternalCommand
 
         // The family editor has nothing to place a family in, and no systems to draw.
         var families = app.ActiveUIDocument is { Document.IsFamilyDocument: false } uidoc ? new Sync.FamilySource(uidoc) : null;
-        var window = new SymbolEditorWindow(settings, theme.ShouldUseDarkMode(settings.Current.ColorScheme), families, open);
+        // A pipe or duct component first. The other one can be electrical: it has no connectors to link, but can have a symbol.
+        if (open is null && families is not null)
+            open = families.Selected ?? Sync.SelectedSystems.FirstFamily(app.ActiveUIDocument!.Document, app.ActiveUIDocument.Selection.GetElementIds());
+        var window = new SymbolEditorWindow(settings, theme.ShouldUseDarkMode(settings.Current.ColorScheme), families, open,
+            SystemBrowserPlusApp.ViewModel is { } pane ? pane.DrawnSymbolOf : null);
         _ = new WindowInteropHelper(window) { Owner = app.MainWindowHandle };
         window.ShowDialog();
         return true;
@@ -46,7 +50,7 @@ public class SelectionHasFamily : IExternalCommandAvailability
         try
         {
             return applicationData.ActiveUIDocument is { } uidoc
-                && Sync.SelectedSystems.AnyFamily(uidoc.Document, uidoc.Selection.GetElementIds());
+                && Sync.SelectedSystems.FirstFamily(uidoc.Document, uidoc.Selection.GetElementIds()) is not null;
         }
         catch (Exception ex)
         {

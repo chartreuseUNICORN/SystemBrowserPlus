@@ -102,7 +102,9 @@ public sealed partial class SymbolCanvas
         if (_fieldUse != FieldUse.Dimension || _edited is not { } dimension || Editor is not { } editor) return;
         var text = _field.First;
         CloseField(takesFocus);
-        if (editor.SetDimension(dimension, text) is { } reason) editor.Tell(reason);
+        if (editor.SetDimension(dimension, text) is not { } reason) return;
+        editor.Tell(reason);
+        editor.InputRefused = true;
     }
 
     /// <summary>The point the mouse and the fields say, or null when a field cannot be read.</summary>

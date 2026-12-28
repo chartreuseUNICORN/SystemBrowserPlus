@@ -19,7 +19,9 @@ public partial class SymbolEditorWindow : Window, ISymbolEditorDialogs
 
     /// <param name="families">Null when no project is open.</param>
     /// <param name="open">Family and type to open; without it those of the selected component.</param>
-    public SymbolEditorWindow(SettingsStore settings, bool dark, IFamilySource? families, (string Family, string? Type)? open = null)
+    /// <param name="drawnSymbol">The symbol a family and type have in the open drawing, or null.</param>
+    public SymbolEditorWindow(SettingsStore settings, bool dark, IFamilySource? families, (string Family, string? Type)? open = null,
+        Func<string, string?, string?>? drawnSymbol = null)
     {
         InitializeComponent();
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
@@ -28,9 +30,9 @@ public partial class SymbolEditorWindow : Window, ISymbolEditorDialogs
         {
             Source = new Uri($"pack://application:,,,/SbPlus.Revit;component/UI/Themes/{(dark ? "Dark" : "Light")}Theme.xaml"),
         });
-        PortCanvas.Look = LinkCanvas.Look = PickerPreview.Look = dark ? SymbolLook.Dark : SymbolLook.Light;
+        PortCanvas.Look = LinkCanvas.Look = PickerPreview.Look = EmptyPreview.Look = dark ? SymbolLook.Dark : SymbolLook.Light;
 
-        _viewModel = new SymbolEditorViewModel(settings, families, this, open);
+        _viewModel = new SymbolEditorViewModel(settings, families, this, open, drawnSymbol);
         DataContext = _viewModel;
         // A menu is not part of the window it opens from, so it is given both.
         foreach (var menu in new[] { NewMenu, LibraryMenu, ParameterMenu })
@@ -108,6 +110,8 @@ public partial class SymbolEditorWindow : Window, ISymbolEditorDialogs
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        // Clicks on the title bar are not mouse events of the window, so an earlier refusal would still count.
+        _viewModel.InputRefused = false;
         FinishTyping();
         if (!_viewModel.ConfirmLeave()) e.Cancel = true;
         base.OnClosing(e);
@@ -168,7 +172,7 @@ public partial class SymbolEditorWindow : Window, ISymbolEditorDialogs
 
     /// <summary>Whether a letter is for the drawing, rather than for a field or a list that is searched by typing.</summary>
     private bool CanSwitchTool => _viewModel is { Tab: 0, IsEmpty: false, IsPicking: false }
-        && Keyboard.FocusedElement is not (TextBox or ListBox or ListBoxItem or ComboBox or ComboBoxItem or MenuItem);
+        && Keyboard.FocusedElement is not (TextBox or ListBox or ListBoxItem or ComboBox or ComboBoxItem or MenuItem or System.Windows.Controls.ContextMenu);
 
     /// <summary>Most fields count once they lose the focus, which a key does not take away.</summary>
     private void FinishTyping()
@@ -222,7 +226,12 @@ public partial class SymbolEditorWindow : Window, ISymbolEditorDialogs
         });
     }
 
-    private void OnPickDoubleClick(object sender, MouseButtonEventArgs e) => _viewModel.AcceptPickCommand.Execute(null);
+    private void OnPickDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        // The scroll bar is part of the list too.
+        if (e.OriginalSource is DependencyObject source && ItemsControl.ContainerFromElement(PickerList, source) is ListBoxItem)
+            _viewModel.AcceptPickCommand.Execute(null);
+    }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
 }

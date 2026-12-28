@@ -25,7 +25,9 @@ Ribbon button, family list, drawing tools, picture import, connection points and
   the drawing each time, so rounding does not add up. A path nobody touched keeps its text.
 - All lines look alike, so only fills have an order that matters. A drawing is a list of parts, one per path: a fill, then lines.
 - A fill refers to the lines around it. In the file it has to repeat them; reading finds the repeated ones again when the other
-  line is the same or longer and drawn earlier. A longer one that is drawn later is a thing of its own (the bar of a check valve).
+  line is the same or longer and drawn earlier. A longer one that is drawn later is a thing of its own (the bar of a check valve),
+  unless the path of the fill has it too, without closing it: `... Z M 0 -30 L 0 30`. That encloses nothing. An arc is written
+  there and back for the same reason.
 - Taking the fill out of part of a filled area adds a loop that runs the other way, because SVG fills by direction and WPF by parity.
 
 ## Family first
@@ -34,6 +36,7 @@ Ribbon button, family list, drawing tools, picture import, connection points and
   its symbol. A family without one shows a page that offers ways to give it one. The library is for symbols without a family.
 - A new or picked symbol goes to the picked family (`AssignFamily`) when it is saved, also under another name. Opening a symbol
   from the library leaves the family, so nothing is assigned by accident.
+- An automatic symbol depends on more than the family. So it is shown only when the open drawing has the family (`DrawnSymbolOf`).
 
 ## Drawing (window)
 

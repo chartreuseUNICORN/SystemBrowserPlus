@@ -2,6 +2,7 @@ using Autodesk.Revit.DB;
 #if !NETFRAMEWORK
 using Nice3point.Revit.Toolkit.External;
 #endif
+using SbPlus.Core.Model;
 using SbPlus.Core.Symbols;
 using SbPlus.Revit.App;
 
@@ -24,6 +25,19 @@ public sealed partial class SystemBrowserViewModel
         _currentGraph?.Nodes.FirstOrDefault(n => n.Id == nodeId)?.Metadata.TryGetValue(SymbolResolver.FamilyKey, out var family) == true
             ? family as string
             : null;
+
+    /// <summary>The symbol a family has in the open drawing, or null when it is not in there or has none.</summary>
+    /// <param name="type">Null for any type.</param>
+    public string? DrawnSymbolOf(string family, string? type)
+    {
+        if (_sourceGraph is not { } graph || _settingsStore is not { } store) return null;
+        var node = graph.Nodes.FirstOrDefault(n => Is(n, SymbolResolver.FamilyKey, family)
+            && (type is null || Is(n, SymbolResolver.FamilyTypeKey, type)));
+        return node is null ? null : SymbolResolver.Resolve(node, store.Current.GetDiscipline(graph.Discipline), store.Symbols).Symbol;
+
+        static bool Is(SysNode node, string key, string value) =>
+            node.Metadata.TryGetValue(key, out var found) && value.Equals(found as string, StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Opens the symbol window for the family of a drawn component.</summary>
     public async Task EditSymbolAsync(string nodeId)

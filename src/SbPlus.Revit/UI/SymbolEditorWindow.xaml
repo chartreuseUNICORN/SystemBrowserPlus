@@ -443,8 +443,16 @@
                 <StackPanel Visibility="{Binding IsEmpty, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                             HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460" Margin="24">
                     <TextBlock Text="{Binding EmptyText}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,14" />
+                    <Border Visibility="{Binding HasShownSymbol, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                            Width="240" Height="160" Margin="0,0,0,14"
+                            BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1">
+                        <controls:SymbolPreview x:Name="EmptyPreview" Drawing="{Binding ShownDrawing, Mode=OneWay}" />
+                    </Border>
                     <StackPanel Visibility="{Binding HasPickedFamily, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                                 HorizontalAlignment="Center" MinWidth="240">
+                        <Button Content="Change this symbol" Command="{Binding CopyShownCommand}" Margin="0,0,0,6"
+                                Visibility="{Binding HasShownSymbol, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                ToolTip="Start from a copy that is for this family only" />
                         <Button Content="Draw a new one" Command="{Binding NewBlankCommand}" Style="{StaticResource SbPrimaryButton}" Margin="0,0,0,6" />
                         <Button Content="From picture..." Command="{Binding NewFromPictureCommand}" Margin="0,0,0,6" />
                         <Button Content="Copy a built-in..." Command="{Binding PickBuiltInCommand}" Margin="0,0,0,6" />

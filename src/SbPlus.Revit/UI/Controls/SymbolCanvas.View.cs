@@ -22,6 +22,8 @@ public sealed partial class SymbolCanvas
     private bool _needsFit = true;
     /// <summary>Whether the view is as <see cref="Fit"/> left it, so that it can follow the size of the window.</summary>
     private bool _isFitted;
+    /// <summary>The symbol it was fitted to.</summary>
+    private (double Width, double Height, SketchPoint Origin) _fittedTo;
 
     private SketchPoint ToDrawing(Point p) => new((p.X - _zero.X) / _zoom, (p.Y - _zero.Y) / _zoom);
 
@@ -38,6 +40,7 @@ public sealed partial class SymbolCanvas
             _zero = new Point((ActualWidth + RulerSize) / 2 - drawing.Origin.X * _zoom, (ActualHeight + RulerSize) / 2 - drawing.Origin.Y * _zoom);
             _needsFit = false;
             _isFitted = true;
+            _fittedTo = (drawing.Glyph.Width, drawing.Glyph.Height, drawing.Origin);
             if (Editor is { } editor) editor.ViewScale = _zoom;
         }
 
@@ -59,7 +62,9 @@ public sealed partial class SymbolCanvas
 
     protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
     {
-        if (_isFitted) _needsFit = true;
+        // A message that comes or goes changes the size as well, and must not move the drawing under the mouse.
+        if (_isFitted && _drag == Drag.None && _points.Count == 0 && Drawing is { } drawing
+            && _fittedTo == (drawing.Glyph.Width, drawing.Glyph.Height, drawing.Origin)) _needsFit = true;
         base.OnRenderSizeChanged(sizeInfo);
     }
 

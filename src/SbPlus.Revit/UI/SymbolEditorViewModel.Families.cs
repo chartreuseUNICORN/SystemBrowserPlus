@@ -138,13 +138,20 @@ public sealed partial class SymbolEditorViewModel
         _isUnreadable = _family is null;
         _family ??= new FamilyDetails(family, type, type is null ? [] : [type], [], 0);
         _familyName = family;
+        // The connectors can come from another type, when this one is not placed.
+        if (thisTypeOnly && type is not null) _family = _family with { Type = type };
         _thisTypeOnly = thisTypeOnly && _family.Type is not null;
         Types = [AllTypes, .. _family.Types];
 
         var symbol = Links.Find(family, _thisTypeOnly ? _family.Type : null)?.Symbol;
         if (symbol is null)
         {
-            ShowEmpty($"{WhoText} has no symbol of its own. It gets one automatically, by the component rules in the settings and what it is.");
+            var drawn = _drawnSymbol?.Invoke(family, _thisTypeOnly ? _family.Type : null);
+            var glyph = drawn is null ? null : _settings.Symbols.Get(drawn);
+            ShowEmpty(glyph is not null
+                    ? $"{WhoText} has no symbol of its own. In the open drawing it gets this one automatically: {drawn}."
+                    : $"{WhoText} has no symbol of its own. It gets one automatically, by the component rules in the settings and what it is.",
+                glyph is null ? null : drawn);
         }
         else if (SymbolNames.FirstOrDefault(n => IgnoreCase.Equals(n, symbol)) is { } own)
         {
@@ -154,7 +161,8 @@ public sealed partial class SymbolEditorViewModel
         {
             ShowEmpty(IgnoreCase.Equals(symbol, nameof(SymbolKind.Plain)) ? $"{WhoText} is set to have no symbol."
                 : _settings.Symbols.Contains(symbol) ? $"{WhoText} has the built-in symbol {symbol}. Copy it to make changes."
-                : $"{WhoText} has the symbol {symbol}, which is not in the symbol folder.");
+                : $"{WhoText} has the symbol {symbol}, which is not in the symbol folder.",
+                _settings.Symbols.Get(symbol) is null ? null : symbol);
         }
     }
 
@@ -170,10 +178,28 @@ public sealed partial class SymbolEditorViewModel
     public string? FamilyName => _familyName;
     public bool HasLibrary => SymbolNames.Count > 0;
 
-    private void ShowEmpty(string text)
+    /// <summary>The symbol the family has without one of its own, or null. Shown in place of an open one.</summary>
+    private string? _shownBuiltIn;
+
+    public SymbolDrawing? ShownDrawing { get; private set; }
+    public bool HasShownSymbol => ShownDrawing is not null;
+
+    /// <summary>Starts a symbol for the family from the one it has now.</summary>
+    [RelayCommand]
+    private void CopyShown()
+    {
+        if (_shownBuiltIn is { } name) StartCopy(name, _familyName);
+    }
+
+    /// <param name="symbol">What the family is drawn with all the same.</param>
+    private void ShowEmpty(string text, string? symbol = null)
     {
         var message = Message; // why a symbol could not be opened
         Begin(session => session.NewBlank(), emptyText: text);
+        _shownBuiltIn = symbol;
+        ShownDrawing = symbol is null ? null : DrawingOf(symbol);
+        OnPropertyChanged(nameof(ShownDrawing));
+        OnPropertyChanged(nameof(HasShownSymbol));
         Message = message;
     }
 
@@ -198,6 +224,7 @@ public sealed partial class SymbolEditorViewModel
         _session = session;
         _session.Changed += Refresh;
         _openName = name;
+        _shownBuiltIn = null;
         _files.Clear();
         IsDragging = false;
         IsPicking = false;
@@ -452,11 +479,14 @@ public sealed partial class SymbolEditorViewModel
 
     partial void OnSelectedPickChanged(string? value)
     {
-        PickerDrawing = value is not null && _settings.Symbols.Get(value) is { } glyph
+        PickerDrawing = value is null ? null : DrawingOf(value);
+    }
+
+    private SymbolDrawing? DrawingOf(string symbol) =>
+        _settings.Symbols.Get(symbol) is { } glyph
             ? new SymbolDrawing(glyph, glyph.Images.Select(i => i.File is { } file ? GlyphDrawing.LoadImage(file) : null).ToList(),
                 ToColor(glyph.OutlineColor ?? _family?.OutlineColor, Color.Black), ToColor(glyph.FillColor ?? _family?.FillColor, Color.White))
             : null;
-    }
 
     [RelayCommand]
     private void PickBuiltIn(string? scope)
@@ -473,7 +503,7 @@ public sealed partial class SymbolEditorViewModel
     {
         (_picksBuiltIn, _pickerScope) = (builtIn, scope);
         PickerNames = names;
-        SelectedPick = names.FirstOrDefault();
+        SelectedPick = names.FirstOrDefault(n => IgnoreCase.Equals(n, _shownBuiltIn)) ?? names.FirstOrDefault();
         IsPicking = true;
         OnPropertyChanged(nameof(PickerTitle));
         OnPropertyChanged(nameof(PickerButton));
@@ -492,9 +522,11 @@ public sealed partial class SymbolEditorViewModel
             return;
         }
 
-        var family = FamilyFor(_pickerScope);
-        Start(session => session.Open(name, copyName: family), null, family is not null);
+        StartCopy(name, FamilyFor(_pickerScope));
     }
+
+    private void StartCopy(string builtIn, string? family) =>
+        Start(session => session.Open(builtIn, copyName: family), null, family is not null);
 
     private bool CanAcceptPick() => SelectedPick is not null;
 }
