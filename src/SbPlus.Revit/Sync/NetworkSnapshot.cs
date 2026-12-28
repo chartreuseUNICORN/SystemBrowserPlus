@@ -36,7 +36,8 @@ internal sealed class NetworkSnapshot
             .Where(c => !RunMeasurer.Neighbours(c).Any(n => seen.Contains(n.Owner.Id)))
             .Select(c => c.Origin).ToList();
 
-        _mounted = edited.OfType<MEPCurve>().SelectMany(MountedOn).DistinctBy(e => e.Id)
+        // Revit may name the line as the host of the component that is edited, which is no part mounted on it.
+        _mounted = edited.OfType<MEPCurve>().SelectMany(MountedOn).Where(e => !IsEdited(e)).DistinctBy(e => e.Id)
             .ToDictionary(e => e.Id, e => new Mounted(OriginOf(e), IsOnLine(e)));
         _apart.UnionWith(edited.SelectMany(OtherSystems));
 
@@ -49,6 +50,17 @@ internal sealed class NetworkSnapshot
             {
                 if (seen.Add(neighbour.Owner.Id)) stack.Push(neighbour.Owner);
             }
+        }
+
+        // The component itself, or a part nested in it.
+        bool IsEdited(Element? element)
+        {
+            for (; element is not null; element = (element as FamilyInstance)?.SuperComponent)
+            {
+                if (edited.Any(e => e.Id == element.Id)) return true;
+            }
+
+            return false;
         }
     }
 

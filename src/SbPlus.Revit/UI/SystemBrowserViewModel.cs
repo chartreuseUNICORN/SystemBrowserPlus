@@ -1695,12 +1695,6 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             var extracted = isElectrical
                 ? await _extractPanelsEvent.RaiseAsync(ids)
                 : await _extractSystemsEvent.RaiseAsync(ids);
-            if (extracted is { Document.IsValidObject: false })
-            {
-                ClearGraph("Document closed"); // while its systems were on the way
-                return;
-            }
-
             var graph = extracted?.Graph;
 
             DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");

@@ -152,7 +152,7 @@ public static partial class InlineInserter
             if (placement.PieceIndex != guess.PieceIndex)
                 FitToLine(doc, instance, line);
 
-            before = new NetworkSnapshot([line], DomainOf(line));
+            before = new NetworkSnapshot([instance, line], DomainOf(line));
             systemId = line.MEPSystem?.Id;
             var along = (piece.End - piece.Start).Normalize();
             var center = piece.Start + along * placement.OffsetInPiece;
