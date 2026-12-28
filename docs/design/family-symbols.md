@@ -29,6 +29,6 @@ any document active:
 
     rvtharness reload-run probe-family-parameters
 
-It works in new documents that are closed without saving, shows its answers and saves them to
+It works in new documents that are never saved, because the harness blocks saving, and writes its answers to
 `%APPDATA%\SystemBrowserPlus\logs\FamilyParameterProbe_<year>.txt`. It also tries an image parameter, which the plan
-does not use.
+does not use. Still to check by hand: a family saved as `.rfa` and loaded from disk.

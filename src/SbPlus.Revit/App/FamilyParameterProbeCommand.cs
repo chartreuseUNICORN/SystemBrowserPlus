@@ -8,8 +8,8 @@ namespace SbPlus.Revit.App;
 
 /// <summary>
 /// Diagnostic for <c>docs/design/family-symbols.md</c>: whether hidden shared parameters can carry a symbol inside a
-/// family. Works in new documents that are closed without saving and in a temporary folder that is deleted, so no open
-/// model changes. Run it with <c>rvtharness reload-run probe-family-parameters</c>.
+/// family. Works in new documents that are never saved and in a temporary folder that is deleted, so no open model
+/// changes. It therefore does not test a family that comes from an .rfa file on disk. Run it with <c>rvtharness reload-run probe-family-parameters</c>.
 /// </summary>
 [Transaction(TransactionMode.Manual)]
 public class FamilyParameterProbeCommand : IExternalCommand
@@ -17,6 +17,8 @@ public class FamilyParameterProbeCommand : IExternalCommand
     /// <summary>Parameters of its own, so that the probe can never clash with the real ones.</summary>
     private static readonly Guid TextId = new("5d0a5b0e-6f0c-4c39-9d0b-3b8d4f6f7a11");
     private static readonly Guid ImageId = new("5d0a5b0e-6f0c-4c39-9d0b-3b8d4f6f7a12");
+
+    private const string TypeName = "Standard";
 
     private readonly List<string> _report = [];
     private Autodesk.Revit.ApplicationServices.Application _app = null!;
@@ -36,34 +38,45 @@ public class FamilyParameterProbeCommand : IExternalCommand
         _folder = Path.Combine(Path.GetTempPath(), $"SbPlusParameterProbe-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_folder);
         _report.Add($"Revit {_app.VersionNumber} {_app.VersionBuild}");
+        var logs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SystemBrowserPlus", "logs");
+        Directory.CreateDirectory(logs);
+        var log = Path.Combine(logs, $"FamilyParameterProbe_{_app.VersionNumber}.txt");
+
+        // The shared parameter file is a setting of the user. It is written down first, in case Revit does not get to put it back.
         var userFile = _app.SharedParametersFilename;
+        _report.Add($"Shared parameter file before the probe: \"{userFile}\"");
+        File.WriteAllLines(log, [.. _report, "The probe did not finish. If the shared parameter file is wrong now, set it to the one above."]);
         try
         {
             CreateDefinitions();
             CreatePicture();
             Probe();
         }
-        finally
+        catch (Exception ex)
         {
-            // The shared parameter file is a setting of the user.
-            _app.SharedParametersFilename = userFile;
-            try
-            {
-                Directory.Delete(_folder, true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _report.Add($"Left behind: {_folder} ({ex.Message})");
-            }
+            _report.Add($"Stopped, {ex.GetType().Name}: {ex.Message}");
         }
 
-        var result = string.Join(Environment.NewLine, _report);
-        var logs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SystemBrowserPlus", "logs");
-        Directory.CreateDirectory(logs);
-        var file = Path.Combine(logs, $"FamilyParameterProbe_{_app.VersionNumber}.txt");
-        File.WriteAllText(file, result);
-        TaskDialog.Show("Family parameter probe", $"{result}\n\nSaved to {file}");
+        CleanUp("Shared parameter file not put back", () => _app.SharedParametersFilename = userFile);
+        CleanUp($"Left behind: {_folder}", () => Directory.Delete(_folder, true));
+        _report.Add($"Shared parameter file after the probe: \"{_app.SharedParametersFilename}\"");
+
+        // No dialog: nobody may be there to close it.
+        File.WriteAllLines(log, _report);
         return Result.Succeeded;
+    }
+
+    /// <summary>A failure is reported and does not stop what comes after it.</summary>
+    private void CleanUp(string problem, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            _report.Add($"{problem}, {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     private void Probe()
@@ -73,7 +86,7 @@ public class FamilyParameterProbeCommand : IExternalCommand
         {
             Step("1 A loaded family brings its hidden text", () =>
             {
-                Load(project, SaveFamily("ProbeText", Json("first", 0), 1), overwrite: true);
+                LoadNew(project, "ProbeText", Json("first", 0));
                 var parameter = SymbolOf(project, "ProbeText").get_Parameter(TextId);
                 return $"{Shown(parameter?.AsString())}; visible: {(parameter?.Definition as InternalDefinition)?.Visible}";
             });
@@ -82,7 +95,7 @@ public class FamilyParameterProbeCommand : IExternalCommand
                 Step($"2 Text of {size} characters comes back unchanged", () =>
                 {
                     var text = Json("long", size);
-                    Load(project, SaveFamily($"ProbeText{size}", text, 1), overwrite: true);
+                    LoadNew(project, $"ProbeText{size}", text);
                     var read = SymbolOf(project, $"ProbeText{size}").get_Parameter(TextId)?.AsString();
                     return read == text ? "yes" : $"no, {text.Length} characters became {read?.Length ?? 0}";
                 });
@@ -94,23 +107,13 @@ public class FamilyParameterProbeCommand : IExternalCommand
                 Change(project, () => copy = SymbolOf(project, "ProbeText").Duplicate("Copy").get_Parameter(TextId)?.AsString());
                 return Shown(copy);
             });
-            Step("4 Reload without overwriting parameter values", () => Reload(project, "second", 2, overwrite: false));
-            Step("5 Reload with overwriting parameter values", () => Reload(project, "third", 3, overwrite: true));
+            Step("4 Reload without overwriting parameter values", () => Reload(project, "ProbeText", "second", overwrite: false));
+            Step("5 Reload with overwriting parameter values", () => Reload(project, "ProbeText", "third", overwrite: true));
             Step("6 A loaded family brings its picture", () => Picture(SymbolOf(project, "ProbeText")));
             Step("7 Parameters added to a family from inside the project", () =>
             {
-                Load(project, SaveFamily("ProbePlain", null, 1), overwrite: true);
-                var editor = project.EditFamily(SymbolOf(project, "ProbePlain").Family);
-                try
-                {
-                    Change(editor, () => Embed(editor, Json("from project", 0)));
-                    editor.LoadFamily(project, new LoadOptions(true));
-                }
-                finally
-                {
-                    editor.Close(false);
-                }
-
+                LoadNew(project, "ProbePlain", null);
+                Edit(project, "ProbePlain", editor => Embed(editor, Json("from project", 0)), overwrite: true);
                 var symbol = SymbolOf(project, "ProbePlain");
                 return $"{Shown(symbol.get_Parameter(TextId)?.AsString())}; picture: {Picture(symbol)}";
             });
@@ -165,35 +168,49 @@ public class FamilyParameterProbeCommand : IExternalCommand
     /// <summary>Quotes, line breaks and other alphabets, as symbol files have.</summary>
     private static string Json(string name, int size) => $"{{\n  \"name\": \"{name} \u00b0 \u03a9\",\n  \"data\": \"{new string('L', size)}\"\n}}";
 
-    /// <summary>Saves a family that is a cube. Another size makes the file a real change to one loaded before.</summary>
-    private string SaveFamily(string name, string? text, double size)
+    /// <summary>
+    /// Loads a new family that is a cube, straight from its open document, because the harness blocks saving. The family
+    /// gets its name in the project, as an unsaved document has none.
+    /// </summary>
+    private void LoadNew(Document project, string name, string? text)
     {
-        var family = _app.NewFamilyDocument(_template);
+        var document = _app.NewFamilyDocument(_template);
         try
         {
-            Change(family, () =>
+            Change(document, () =>
             {
-                XYZ[] corners = [XYZ.Zero, new(size, 0, 0), new(size, size, 0), new(0, size, 0)];
+                XYZ[] corners = [XYZ.Zero, new(1, 0, 0), new(1, 1, 0), new(0, 1, 0)];
                 var loop = new CurveArray();
                 for (var i = 0; i < corners.Length; i++)
                     loop.Append(Line.CreateBound(corners[i], corners[(i + 1) % corners.Length]));
                 var profile = new CurveArrArray();
                 profile.Append(loop);
-                var plane = SketchPlane.Create(family, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero));
-                family.FamilyCreate.NewExtrusion(true, profile, plane, size);
-                // The same type name in every version, so that a reload updates the type.
-                family.FamilyManager.NewType("Standard");
-                if (text is not null) Embed(family, text);
+                var plane = SketchPlane.Create(document, Plane.CreateByNormalAndOrigin(XYZ.BasisZ, XYZ.Zero));
+                document.FamilyCreate.NewExtrusion(true, profile, plane, 1);
+                document.FamilyManager.NewType(TypeName);
+                if (text is not null) Embed(document, text);
             });
-
-            // The file name is the family name, so every version needs a folder of its own.
-            var path = Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, Guid.NewGuid().ToString("N"))).FullName, $"{name}.rfa");
-            family.SaveAs(path);
-            return path;
+            var family = document.LoadFamily(project, new LoadOptions(true));
+            Change(project, () => family.Name = name);
         }
         finally
         {
-            family.Close(false);
+            document.Close(false);
+        }
+    }
+
+    /// <summary>Opens a family of the project, changes it and loads it back.</summary>
+    private static void Edit(Document project, string name, Action<Document> change, bool overwrite)
+    {
+        var editor = project.EditFamily(SymbolOf(project, name).Family);
+        try
+        {
+            Change(editor, () => change(editor));
+            editor.LoadFamily(project, new LoadOptions(overwrite));
+        }
+        finally
+        {
+            editor.Close(false);
         }
     }
 
@@ -213,17 +230,20 @@ public class FamilyParameterProbeCommand : IExternalCommand
         }
     }
 
-    private static void Load(Document project, string path, bool overwrite)
+    private static string Reload(Document project, string name, string text, bool overwrite)
     {
-        var loaded = false;
-        Change(project, () => loaded = project.LoadFamily(path, new LoadOptions(overwrite), out _));
-        if (!loaded) throw new InvalidOperationException($"{Path.GetFileName(path)} was not loaded");
-    }
-
-    private string Reload(Document project, string text, double size, bool overwrite)
-    {
-        Load(project, SaveFamily("ProbeText", Json(text, 0), size), overwrite);
-        return Shown(SymbolOf(project, "ProbeText").get_Parameter(TextId)?.AsString());
+        var added = $"Added with {text}";
+        Edit(project, name, editor =>
+        {
+            var manager = editor.FamilyManager;
+            manager.CurrentType = manager.Types.Cast<FamilyType>().First(t => t.Name == TypeName);
+            manager.Set(manager.get_Parameter(TextId), Json(text, 0));
+            // A second change, which shows that the family was loaded even when the text stays.
+            manager.NewType(added);
+        }, overwrite);
+        var symbol = SymbolOf(project, name);
+        var arrived = symbol.Family.GetFamilySymbolIds().Any(id => project.GetElement(id).Name == added);
+        return $"{Shown(symbol.get_Parameter(TextId)?.AsString())}; family was reloaded: {arrived}";
     }
 
     private static string Picture(FamilySymbol symbol)
@@ -257,7 +277,7 @@ public class FamilyParameterProbeCommand : IExternalCommand
     {
         using var symbols = new FilteredElementCollector(document);
         return symbols.OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
-            .First(s => s.Family.Name == family && s.Name != "Copy");
+            .First(s => s.Family.Name == family && s.Name == TypeName);
     }
 
     private static string Shown(string? text) => text is null ? "no text" : text.Replace("\r", "").Replace("\n", " ");
