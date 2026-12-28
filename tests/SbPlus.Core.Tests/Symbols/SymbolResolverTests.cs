@@ -95,7 +95,6 @@ public class SymbolResolverTests
     [Theory]
     [InlineData(NodeKind.Junction, "Pipe Fittings", "Manifold", "MultiPort")]
     [InlineData(NodeKind.InlineComponent, "Duct Fittings", "Special Piece", null)]
-    [InlineData(NodeKind.Terminal, "Air Terminals", "Displacement Unit", null)]
     [InlineData(NodeKind.Equipment, "Plumbing Fixtures", "Water Closet - Flush Tank", null)]
     [InlineData(NodeKind.Equipment, "Plumbing Fixtures", "Lavatory - Wall", null)]
     public void AComponentNothingIsKnownAbout_IsNotDrawnAsAnother(NodeKind kind, string category, string family, string? partType) =>
@@ -225,5 +224,29 @@ public class SymbolResolverTests
             .GetDiscipline(Discipline.Piping);
         Assert.True(old.UseComponentSymbols);
         Assert.Empty(old.ComponentRules);
+    }
+
+    [Fact]
+    public void WhatRevitKnowsTheKindOf_KeepsItsSymbol()
+    {
+        Assert.Equal(SymbolKind.Union, SymbolResolver.BuiltIn(Node(NodeKind.InlineComponent, "Pipe Fittings", "Grooved Joint", "PipeMechanicalCoupling")));
+        Assert.Equal(SymbolKind.SupplyDiffuser, SymbolResolver.BuiltIn(Node(NodeKind.Terminal, "Air Terminals", "Displacement Unit")));
+        Assert.Equal(SymbolKind.Tank, SymbolResolver.BuiltIn(Node(NodeKind.Equipment, "Mechanical Equipment", "Self-flushing Tank")));
+    }
+
+    [Fact]
+    public void TheBoxOfAnUnknownJunction_KnowsItsLabel()
+    {
+        var node = Node(NodeKind.Junction, "Pipe Fittings", "Thingamajig");
+        var system = new SystemGraph { SystemTypeName = "Test", Discipline = Discipline.Piping, SystemIds = [], RootNodeId = node.Id, Nodes = [node], Edges = [] };
+        var settings = new DisciplineSettings
+        {
+            CategoryOverrides = new() { ["Pipe Fittings"] = new CategorySymbolConfig { LabelFormat = "{Mark}" } },
+        };
+        var drawing = MsaglGraphAdapter.ToDrawingGraph(system, settings);
+        SymbolComposer.Attach(drawing, system, settings);
+
+        // The pane fills in the mark later, with this label and not the hidden one of a junction.
+        Assert.Equal("{Mark}", SymbolPlacement.Of(drawing.FindNode(node.Id))!.OwnLabel!.Format);
     }
 }

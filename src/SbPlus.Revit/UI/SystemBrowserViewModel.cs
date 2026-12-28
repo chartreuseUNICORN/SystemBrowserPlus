@@ -354,12 +354,20 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private ElementIdMap? _elementIdMap;
     /// <summary>The raw extracted graph (every modeled element). Survives compaction so the
     /// display graph can be rebuilt whenever the CompactLayout setting changes.</summary>
+    /// <summary>Everything extracted, with the root of the drawing (see <see cref="Adopt"/>). Lines are looked up here for Edit and Inspect.</summary>
     private SystemGraph? _sourceGraph;
+    /// <summary>The root as extracted; another layout may start there.</summary>
+    private string? _extractedRoot;
     /// <summary>The graph actually rendered: <see cref="_sourceGraph"/>, or its compacted form.</summary>
     private SystemGraph? _currentGraph;
     private UserSettings? _userSettings;
     internal volatile bool SuppressNextModelSync;
     private HashSet<long> _lastKnownSelection = [];
+    /// <summary>Like <see cref="_lastKnownSelection"/>, but a new drawing does not reset it.</summary>
+    private HashSet<long> _lastRevitSelection = [];
+
+    /// <summary>Something else was selected in Revit, and is marked now. Not raised when only the drawing changed.</summary>
+    public event Action<SelectionMarks?>? RevitSelectionChanged;
     private bool _isPolling;
     private DispatcherTimer? _selectionPollTimer;
     private Dictionary<long, Dictionary<string, string?>> _paramSnapshot = new();
@@ -395,6 +403,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     /// <summary>Text inside these nodes' symbols changed; they need a redraw but no new layout.</summary>
     public event Action<IReadOnlyList<string>>? SymbolTextsChanged;
+
+    private LabelDef LabelOf(SysNode node, DisciplineSettings? settings) =>
+        (MsaglGraph?.FindNode(node.Id) is { } drawn ? SymbolPlacement.Of(drawn)?.OwnLabel : null)
+        ?? EffectiveConfigResolver.Resolve(node.Kind, node.Category, settings).Label;
 
     /// <summary>Every parameter shown on a node: in its label, and in the text slots of its symbol.</summary>
     private List<string> DisplayedParameters(SysNode node, LabelDef label)
@@ -1407,6 +1419,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             _lastKnownSelection = currentSelection;
 
             MarkedSelection = _currentGraph is null ? null : SelectionMarks.Find(_currentGraph, currentSelection);
+
+            if (currentSelection.SetEquals(_lastRevitSelection)) return;
+            _lastRevitSelection = currentSelection;
+            RevitSelectionChanged?.Invoke(MarkedSelection);
         }
         catch
         {
@@ -1429,8 +1445,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
             foreach (var node in _currentGraph.Nodes)
             {
-                var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-                var paramNames = DisplayedParameters(node, config.Label);
+                var shown = LabelOf(node, dsSettings);
+                var paramNames = DisplayedParameters(node, shown);
                 if (paramNames.Count == 0) continue;
 
                 if (!elemParamRequests.TryGetValue(node.ElementId, out var existing))
@@ -1485,7 +1501,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 var prevValues = _paramSnapshot.GetValueOrDefault(node.ElementId);
                 if (prevValues is not null && ParamDictsEqual(prevValues, paramValues)) continue;
 
-                var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
+                var shown = LabelOf(node, dsSettings);
                 var updatedMeta = node.Metadata.ToDictionary(m => m.Key, m => m.Value);
                 foreach (var (name, value) in paramValues)
                 {
@@ -1495,7 +1511,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 }
 
                 var tempNode = node with { Metadata = updatedMeta };
-                var resolvedLabel = LabelResolver.Resolve(tempNode, config.Label);
+                var resolvedLabel = LabelResolver.Resolve(tempNode, shown);
                 if (dsSettings is not null && MsaglGraph is not null && RiserDiagram.Of(MsaglGraph) is not null)
                     resolvedLabel = PipeData.Label(tempNode, resolvedLabel, dsSettings);
                 changedLabels[node.Id] = resolvedLabel;
@@ -1623,8 +1639,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// <summary>Keeps the drawing but takes the new graph's data, such as moved tap positions.</summary>
     private void AdoptWithoutRedraw(SystemGraph graph)
     {
-        _sourceGraph = graph;
-        _currentGraph = DeriveDisplayGraph(graph).Display;
+        Adopt(graph);
+        _currentGraph = DeriveDisplayGraph(_sourceGraph!).Display;
         _elementIdMap = ElementIdMap.Build(_currentGraph);
     }
 
@@ -1638,8 +1654,16 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return;
         }
 
-        _sourceGraph = graph;
+        Adopt(graph);
         RefreshDisplayGraph(label);
+    }
+
+    /// <summary>Takes an extracted graph with the root the current settings draw it from. A line must
+    /// resolve to the same run in it as on the drawing, and a root ends a run.</summary>
+    private void Adopt(SystemGraph extracted)
+    {
+        _extractedRoot = extracted.RootNodeId;
+        _sourceGraph = LayoutSelector.Start(extracted, _userSettings?.GetDiscipline(extracted.Discipline) ?? new DisciplineSettings());
     }
 
     /// <summary>What the current settings show of an extracted graph: the one-line reduction for
@@ -1664,6 +1688,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
 
         var ds = _userSettings?.GetDiscipline(_sourceGraph.Discipline);
+        // The settings may ask for another drawing than when the graph was read.
+        Adopt(_sourceGraph with { RootNodeId = _extractedRoot });
         (var reduced, _currentGraph, _) = DeriveDisplayGraph(_sourceGraph);
         FilterInsertableTypes(); // another discipline takes other components
 
@@ -1863,8 +1889,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var dsSettings = GetCurrentDisciplineSettings();
         foreach (var node in graph.Nodes)
         {
-            var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-            var paramNames = DisplayedParameters(node, config.Label);
+            var shown = LabelOf(node, dsSettings);
+            var paramNames = DisplayedParameters(node, shown);
             if (paramNames.Count == 0) continue;
 
             var values = new Dictionary<string, string?>();

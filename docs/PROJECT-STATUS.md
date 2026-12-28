@@ -313,7 +313,8 @@ Done when: each case behaves as the design says.
 ### 35. Large systems and components without a symbol: live check (human, ~5 min)
 Built and unit-tested without Revit. Open Sanitary, Building Sanitary: the drawing opens at a readable size around its root,
 with pipes and elbows folded into the lines; "Fit" shows all of it; selecting an element in Revit that is out of view brings
-it into view; resizing the pane before moving the drawing keeps it readable. A large duct and electrical system open readable as
+it into view, but To Sheet, a refresh or a settings change does not move the view; Edit on a line of a plumbing drawing
+changes the pipe that was pointed at, also where two pipes run in parallel; resizing the pane before moving the drawing keeps it readable. A large duct and electrical system open readable as
 well (`StartView`, Core). A fitting, air terminal or fixture that nothing is known about is a labelled box; flex pipe folds
 like pipe. Done when: each bullet observed; failures become new items here.
 

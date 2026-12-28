@@ -67,13 +67,11 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             }
         };
 
+        viewModel.RevitSelectionChanged += Reveal;
         viewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(SystemBrowserViewModel.MarkedSelection) or nameof(SystemBrowserViewModel.SelectionColor))
-            {
                 ShowSelection(viewModel.MarkedSelection);
-                if (e.PropertyName == nameof(SystemBrowserViewModel.MarkedSelection)) Reveal(viewModel.MarkedSelection);
-            }
             else if (e.PropertyName == nameof(SystemBrowserViewModel.IsInspectMode))
                 OnInspectModeChanged(viewModel.IsInspectMode);
             else if (e.PropertyName == nameof(SystemBrowserViewModel.CurrentInspectData))

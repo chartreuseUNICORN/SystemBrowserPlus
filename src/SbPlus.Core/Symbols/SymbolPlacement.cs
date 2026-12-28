@@ -54,6 +54,9 @@ public sealed class SymbolPlacement
     /// <summary>Extra distance to a label below the symbol, for lines that pass between the two.</summary>
     internal double LabelDrop { get; set; }
 
+    /// <summary>The label the component shows when that is not the one of its kind, as on the box of an unknown junction.</summary>
+    public LabelDef? OwnLabel { get; init; }
+
     /// <summary>Whether the label is shown beside the symbol (plain nodes label themselves).</summary>
     public bool ShowLabel { get; init; }
 

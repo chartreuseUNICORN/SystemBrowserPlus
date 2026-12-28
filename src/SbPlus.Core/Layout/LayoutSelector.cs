@@ -71,13 +71,17 @@ public static class LayoutSelector
         direction is LayoutDirection.Riser or LayoutDirection.PlumbingRiser;
 
     /// <summary>
-    /// The graph a drawing is made from: folded when the drawing or the user asks for it, and a
-    /// plumbing riser starts at the outlet or the source, which is where the pane opens.
+    /// The graph with the root its drawing starts from: a plumbing riser starts at the outlet or the source.
+    /// A root is never folded away, so whatever looks up a drawn line in the unfolded graph needs this one.
     /// </summary>
+    public static SystemGraph Start(SystemGraph graph, DisciplineSettings settings) =>
+        Resolve(graph, settings) == LayoutDirection.PlumbingRiser ? SystemStart.Apply(graph) : graph;
+
+    /// <summary>The graph a drawing is made from: at its <see cref="Start"/>, and folded when the drawing or the user asks for it.</summary>
     public static SystemGraph Fold(SystemGraph graph, DisciplineSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        if (Resolve(graph, settings) == LayoutDirection.PlumbingRiser) graph = SystemStart.Apply(graph);
+        graph = Start(graph, settings);
         return settings.CompactLayout || IsByFloor(Resolve(graph, settings)) ? GraphCompactor.Compact(graph) : graph;
     }
 

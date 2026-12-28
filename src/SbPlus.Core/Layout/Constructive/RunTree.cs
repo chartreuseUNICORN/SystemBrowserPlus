@@ -9,6 +9,9 @@ namespace SbPlus.Core.Layout.Constructive;
 /// </summary>
 internal sealed class RunTree
 {
+    /// <summary>Drawings nest one call per branch, so what hangs on more branches than this becomes a part of its own.</summary>
+    internal const int MaxDepth = 100;
+
     private readonly Dictionary<string, SysNode> _nodes;
     private readonly Dictionary<string, List<SysEdge>> _edges;
     private readonly Dictionary<string, SysEdge> _arrival = new(StringComparer.Ordinal);
@@ -20,7 +23,8 @@ internal sealed class RunTree
     /// <summary>One node per separate part, the graph's own root first.</summary>
     public List<string> Roots { get; } = [];
 
-    public RunTree(SystemGraph graph)
+    /// <param name="levelOf">The floor of every node, for a drawing in which a pipe to another floor is a branch as well.</param>
+    public RunTree(SystemGraph graph, IReadOnlyDictionary<string, int>? levelOf = null)
     {
         _nodes = graph.Nodes.ToDictionary(n => n.Id, StringComparer.Ordinal);
         _edges = _nodes.Keys.ToDictionary(id => id, _ => new List<SysEdge>(), StringComparer.Ordinal);
@@ -57,8 +61,26 @@ internal sealed class RunTree
 
         foreach (var id in Enumerable.Reverse(order))
             _size[id] = 1 + Children(id).Sum(c => _size[c]);
+        var depth = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var id in order)
+        {
             _straight[id] = FindStraight(id);
+            foreach (var child in Children(id))
+            {
+                var isNested = child != _straight[id] || levelOf is not null && levelOf[child] != levelOf[id];
+                depth[child] = depth.GetValueOrDefault(id) + (isNested ? 1 : 0);
+                if (depth[child] > MaxDepth) Detach(id, child);
+            }
+        }
+
+        void Detach(string id, string child)
+        {
+            _onward[id].Remove(_arrival[child]);
+            _arrival.Remove(child);
+            if (_straight[id] == child) _straight[id] = null;
+            depth[child] = 0;
+            Roots.Add(child);
+        }
     }
 
     public List<string> Children(string id) => _onward[id].Select(e => Far(e, id)).ToList();

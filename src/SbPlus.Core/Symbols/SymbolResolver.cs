@@ -130,7 +130,7 @@ public static class SymbolResolver
             "Cross" or "LateralCross" => SymbolKind.Cross,
             "Transition" => SymbolKind.Reducer,
             "Cap" => SymbolKind.Cap,
-            "Union" or "PipeFlange" or "Offset" => SymbolKind.Union,
+            "Union" or "PipeFlange" or "PipeMechanicalCoupling" or "Offset" => SymbolKind.Union,
             _ => (SymbolKind?)null,
         };
         if (byPart is { } known) return known;
@@ -204,7 +204,7 @@ public static class SymbolResolver
 
         if (!Has(text, "supply") && Has(text, "return", "exhaust", "extract", "grille"))
             return SymbolKind.ReturnGrille;
-        return Has(text, "supply", "diffuser", "register") ? SymbolKind.SupplyDiffuser : SymbolKind.Plain;
+        return Has(category, "Air Terminal") || Has(text, "supply", "diffuser", "register") ? SymbolKind.SupplyDiffuser : SymbolKind.Plain;
     }
 
     private static SymbolKind EquipmentSymbol(SysNode node, string text)
@@ -220,7 +220,7 @@ public static class SymbolResolver
             || AirUnitWord.IsMatch(text))
             return SymbolKind.AirHandler;
         // The flush tank of a water closet is part of the fixture.
-        if (Has(text, "tank", "separator", "vessel") && !Has(text, "flush")) return SymbolKind.Tank;
+        if (Has(text, "tank", "separator", "vessel") && !(Has(text, "flush") && Has(node.Category ?? "", "Fixture"))) return SymbolKind.Tank;
         if (Has(text, "coil")) return SymbolKind.Coil;
         if (FanWord.IsMatch(text)) return SymbolKind.Fan;
         return Has(node.Category ?? "", "Mechanical") ? SymbolKind.Equipment : SymbolKind.Plain;

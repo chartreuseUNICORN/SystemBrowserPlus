@@ -85,12 +85,18 @@ A node's level is, in order:
 
 ### 3. Where the drawing starts
 
-At the outlet of a drain, the source of a supply and the open end of a vent. `SystemStart.Find` takes, in the largest
-connected part:
+At the outlet of a drain, the source of a supply and the open end of a vent. `SystemStart.Find` looks at open pipe ends,
+equipment that is not a fixture, and nodes all known flow runs out of (into, for a drain), in the largest connected part.
+Of these it takes, in this order:
 
-1. for a drain, the node all its flow runs into; for a supply, the node all its flow runs out of;
-2. when flow does not tell, and for a vent, an open pipe end;
-3. of several, the lowest, or the highest for a vent.
+1. the one all flow runs out of, or into for a drain; flow says nothing in a vent;
+2. equipment: any for a supply, except something that heats cold water; for a drain only below, and for a vent only above
+   all other candidates, such as a pit or a roof cap;
+3. the largest pipe, because a main is larger than a stub left open;
+4. the lowest, or the highest for a vent.
+
+Edit and Inspect look a drawn line up in the graph before folding. That graph gets the same start (`LayoutSelector.Start`),
+because a line ends at the start and must stand for the same pipe in both.
 
 When none is found, the root the extractor gave stays. The pane opens around the start.
 
@@ -114,7 +120,8 @@ riser keeps its column free on every floor it passes, and what stands on a floor
 A line bends only where a square one is impossible: when the pipe itself turns up or down (it does so past the
 component), when more lines go one way than a component has room for, and where a loop closes.
 
-Separate parts of a system stand beside each other.
+Separate parts of a system stand beside each other. So does what hangs on more than 100 branches in a row
+(`RunTree.MaxDepth`); its line is still drawn.
 
 ### 6. Nodes without a level
 
@@ -148,6 +155,11 @@ at the end of the pipe.
 5. **An inferred level is the lower one on a tie.** A fitting between two floors could as well belong above.
 6. **Dead-end stubs stay as bare nodes**, as in every layout (PROJECT-STATUS item 16).
 7. **Separate parts stand side by side**, which can widen a drawing with much debris.
+
+8. **A single two-ended fitting cannot be picked on the drawing.** A trap, reducer, coupling, cleanout or flex pipe is part
+   of its line; clicking the line selects all of it. Selecting the fitting in Revit marks the line.
+9. **A drain assigned to the floor below its fixtures gives a very wide drawing**, because every fixture is then a riser of
+   its own.
 
 ## Adding an example
 

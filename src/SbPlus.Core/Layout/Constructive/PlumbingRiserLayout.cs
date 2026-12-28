@@ -229,7 +229,7 @@ public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : 
         {
             RootNodeId = graph.RootNodeId ?? SystemStart.Find(graph),
             Nodes = [.. graph.Nodes.Where(n => levelOf.ContainsKey(n.Id))],
-        });
+        }, levelOf);
 
         var all = new Piece();
         foreach (var root in tree.Roots)
@@ -369,7 +369,9 @@ public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : 
                 {
                     var mirrored = new Piece();
                     mirrored.Add(toLeft, 0, 0, -1);
-                    result.Add(mirrored, Push(result, mirrored, level, x, -1, _options.BranchGap), 0);
+                    // Beside everything that hangs on this component, which can reach over the pipe to the left.
+                    var free = up.Concat(down).Select(p => x + p.Left - _options.BranchGap).Append(x - width / 2 - _options.RunGap).Min();
+                    result.Add(mirrored, Push(result, mirrored, level, Math.Min(x, free - mirrored.Right), -1, _options.BranchGap), 0);
                 }
 
                 // No connection point is left for these, so their lines bend.
@@ -402,7 +404,13 @@ public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : 
             var result = new Piece();
             // A pipe that goes on to another floor stays in line, so everything beside it makes room there.
             var onward = tree.Straight(run[^1]) is { } last && Math.Sign(levelOf[last] - level) == direction ? last : null;
-            if (onward is not null) result.Add(Riser(run[^1], onward, level), 0, 0);
+            if (onward is not null)
+            {
+                var riser = Riser(run[^1], onward, level);
+                // What comes back down to this floor cannot stand in line with the pipe.
+                if (riser.Columns.ContainsKey(level)) onward = null;
+                else result.Add(riser, 0, 0);
+            }
 
             var clear = run.Max(id => sizes[id].Width) / 2 + _options.BranchGap;
             double toLeft = start - _options.BranchGap, toRight = toLeft, end = 0;

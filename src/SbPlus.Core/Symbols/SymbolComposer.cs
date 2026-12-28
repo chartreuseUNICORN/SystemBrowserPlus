@@ -47,8 +47,11 @@ public static class SymbolComposer
 
             if (glyph is null)
             {
-                if (node.Kind == NodeKind.Junction) DrawAsBox(msagl, node, ds);
-                msagl.UserData = new SymbolPlacement { Component = node, Symbol = nameof(SymbolKind.Plain), Snap = style.Snap, RunIn = style.RunIn };
+                var ownLabel = node.Kind == NodeKind.Junction ? DrawAsBox(msagl, node, ds) : null;
+                msagl.UserData = new SymbolPlacement
+                {
+                    Component = node, Symbol = nameof(SymbolKind.Plain), Snap = style.Snap, RunIn = style.RunIn, OwnLabel = ownLabel,
+                };
                 continue;
             }
 
@@ -120,7 +123,8 @@ public static class SymbolComposer
     /// A junction without a symbol would be a black dot without a label, the mark of a branch point.
     /// As a component of its own it gets the labelled box of any other fitting.
     /// </summary>
-    private static void DrawAsBox(Node drawn, SysNode node, DisciplineSettings settings)
+    /// <returns>The label it shows, which is not the one of its kind.</returns>
+    private static LabelDef DrawAsBox(Node drawn, SysNode node, DisciplineSettings settings)
     {
         var config = EffectiveConfigResolver.Resolve(NodeKind.InlineComponent, node.Category, settings);
         var (outline, width) = (drawn.Attr.Color, drawn.Attr.LineWidth);
@@ -128,9 +132,13 @@ public static class SymbolComposer
         drawn.Label.FontColor = Color.Black;
         drawn.LabelText = LabelResolver.Resolve(node, config.Label);
         MsaglGraphAdapter.ApplyNodeStyle(drawn, config);
-        if (outline != MsaglGraphAdapter.CriticalPathColor) return;
-        drawn.Attr.Color = outline;
-        drawn.Attr.LineWidth = width;
+        if (outline == MsaglGraphAdapter.CriticalPathColor)
+        {
+            drawn.Attr.Color = outline;
+            drawn.Attr.LineWidth = width;
+        }
+
+        return config.Label;
     }
 
     private static Color? ColorOf(string? own, SysNode node, string styleKey) =>
