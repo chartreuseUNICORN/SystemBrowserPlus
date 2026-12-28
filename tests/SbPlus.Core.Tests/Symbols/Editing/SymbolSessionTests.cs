@@ -854,6 +854,27 @@ public sealed class SymbolSessionTests : IDisposable
     }
 
     [Fact]
+    public void RemovingATypesAssignment_LeavesTheFamilysSymbol_UntilItIsPutBack()
+    {
+        SaveLinks(LinkedTo("Acme"), new FamilyLink("Acme", "Pump", "Big"));
+        var removed = SymbolSession.RemoveAssignment(_folder, "Acme", "Big")!;
+        Assert.Equal(("Pump", "Big"), (removed.Symbol, removed.Type));
+        Assert.Equal("Unit", FamilyLinks.Load(_folder).Find("Acme", "Big")!.Symbol);
+
+        // What tells the window that the family's symbol has work that putting the link back would drop.
+        var session = Opened();
+        Assert.Equal((false, false, false), (session.CanUndo, session.CanRedo, session.IsDirty));
+        session.AddLine(new(0, 0), new(5, 0));
+        Assert.True(session.CanUndo);
+        session.Undo();
+        Assert.Equal((false, true), (session.CanUndo, session.CanRedo));
+
+        SymbolSession.RestoreAssignment(_folder, removed);
+        var links = FamilyLinks.Load(_folder);
+        Assert.Equal(("Pump", "Unit"), (links.Find("Acme", "Big")!.Symbol, links.Find("Acme", "Small")!.Symbol));
+    }
+
+    [Fact]
     public void AnAssignment_CanBeRemoved()
     {
         SymbolSession.RemoveAssignment(_folder, "Acme", null);

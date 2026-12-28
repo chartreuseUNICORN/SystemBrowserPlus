@@ -145,7 +145,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo()
     {
-        if (_removed is { } removed)
+        if (Restorable is { } removed)
         {
             UndoAutomatic(removed);
             return;
@@ -158,7 +158,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     /// <summary>Raised after undo (true) and redo, for a line that is being drawn on.</summary>
     public event Action<bool>? Stepped;
 
-    private bool CanUndo() => _removed is not null || !IsEmpty && (_session.CanUndo || _pendingOptions is not null);
+    private bool CanUndo() => Restorable is not null || !IsEmpty && (_session.CanUndo || _pendingOptions is not null);
 
     [RelayCommand(CanExecute = nameof(CanRedo))]
     private void Redo()
@@ -204,6 +204,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         }
 
         Message = null;
+        _removed = null;
         _openName = _session.Name;
         SymbolNames = _settings.Symbols.CustomNames;
         UpdateFamilies();

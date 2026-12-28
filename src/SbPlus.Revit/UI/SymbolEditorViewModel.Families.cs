@@ -413,8 +413,15 @@ public sealed partial class SymbolEditorViewModel
 
     // --- Automatic
 
-    /// <summary>The link that was just taken away, until something else is opened. Undo puts it back.</summary>
+    /// <summary>The link that was just taken away, until something else is opened or saved.</summary>
     private FamilyLink? _removed;
+
+    /// <summary>
+    /// The link that undo puts back now, or null. That opens another symbol, so not while there is work on this one,
+    /// also undone work that redo can bring back.
+    /// </summary>
+    private FamilyLink? Restorable =>
+        _session is { CanUndo: false, CanRedo: false, IsDirty: false } && _pendingOptions is null ? _removed : null;
 
     private void UndoAutomatic(FamilyLink removed)
     {
