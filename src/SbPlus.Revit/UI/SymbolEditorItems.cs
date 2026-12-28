@@ -6,7 +6,25 @@ using SbPlus.Core.Symbols.Editing;
 namespace SbPlus.Revit.UI;
 
 /// <summary>What a click on the symbol does.</summary>
-public enum EditTool { Select, Port, PickColor }
+public enum EditTool { Select, Line, Arc, Circle, Fill, Text, Port, PickColor }
+
+/// <summary>A loaded family and what it is drawn with.</summary>
+public sealed partial class FamilyItemViewModel(string name) : ObservableObject
+{
+    public string Name { get; } = name;
+
+    /// <summary>Its symbol, or "Automatic".</summary>
+    [ObservableProperty] private string _symbol = "";
+
+    /// <summary>What a screen reader and typing in the list go by.</summary>
+    public override string ToString() => $"{Name}, {Symbol}";
+}
+
+/// <summary>A symbol the family can have; without a name, the one it gets by itself.</summary>
+public sealed record SymbolChoice(string? Name, string Label)
+{
+    public override string ToString() => Label;
+}
 
 /// <summary>A system classification in a list; null stands for any.</summary>
 public sealed record PortSystem(string? Value)

@@ -3,10 +3,11 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:SbPlus.Revit.UI"
+        xmlns:editing="clr-namespace:SbPlus.Core.Symbols.Editing;assembly=SbPlus.Core"
         xmlns:controls="clr-namespace:SbPlus.Revit.UI.Controls"
         xmlns:converters="clr-namespace:SbPlus.Revit.UI.Converters"
         Title="{Binding Title, Mode=OneWay}"
-        Width="1160" Height="760" MinWidth="960" MinHeight="560"
+        Width="1320" Height="840" MinWidth="1060" MinHeight="600"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Background="{DynamicResource SbPanelBackground}"
         Foreground="{DynamicResource SbTextForeground}">
@@ -36,6 +37,23 @@
                 <Setter Property="VerticalAlignment" Value="Center" />
                 <Setter Property="Margin" Value="0,0,8,0" />
             </Style>
+            <!-- The second line of a row in a list; on the selected row it has the color of the first. -->
+            <Style x:Key="RowNote" TargetType="TextBlock">
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                <Setter Property="Margin" Value="10,0,0,0" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="False">
+                        <Setter Property="Foreground" Value="{DynamicResource SbSecondaryText}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+            <!-- A drawing on a button, 16 by 16 -->
+            <Style x:Key="Icon" TargetType="Path">
+                <Setter Property="Width" Value="16" />
+                <Setter Property="Height" Value="16" />
+                <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                <Setter Property="StrokeThickness" Value="1.5" />
+            </Style>
         </ResourceDictionary>
     </Window.Resources>
 
@@ -61,67 +79,167 @@
             </DockPanel>
         </Border>
 
+        <!-- Families first: the user looks for a component, not for a symbol. The library is one click away. -->
+        <Border DockPanel.Dock="Left" Width="240" BorderBrush="{DynamicResource SbBorderBrush}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="12">
+                <UniformGrid DockPanel.Dock="Top" Rows="1" Margin="0,0,0,8">
+                    <ToggleButton Content="Families" IsChecked="{Binding ShowsFamilies, Mode=OneWay}" Margin="0,0,2,0"
+                                  Command="{Binding ShowListCommand}" CommandParameter="Families"
+                                  ToolTip="Pick a family of the project to see or change its symbol" />
+                    <ToggleButton Content="Library" IsChecked="{Binding ShowsLibrary, Mode=OneWay}" Margin="2,0,0,0"
+                                  Command="{Binding ShowListCommand}" CommandParameter="Library"
+                                  ToolTip="All symbols in the symbol folder, also those that no family uses" />
+                </UniformGrid>
+                <Grid>
+                    <DockPanel Visibility="{Binding ShowsFamilies, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                        <Grid DockPanel.Dock="Top" Margin="0,0,0,6">
+                            <TextBox Text="{Binding FamilySearch, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Search families" />
+                            <TextBlock Text="Search families" IsHitTestVisible="False" VerticalAlignment="Center" Margin="8,0,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding FamilySearch}" Value="">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <TextBlock DockPanel.Dock="Top" Text="{Binding NoFamiliesText, Mode=OneWay}" Style="{StaticResource Note}" Margin="0,0,0,6"
+                                   Visibility="{Binding NoFamiliesText, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
+                        <ListBox x:Name="FamilyList" ItemsSource="{Binding ShownFamilies}" SelectedItem="{Binding SelectedFamily}"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Families"
+                                 SelectionChanged="OnFamilyChanged">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel ToolTip="{Binding Name, Mode=OneWay}">
+                                        <TextBlock Text="{Binding Name, Mode=OneWay}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Symbol, Mode=OneWay}" Style="{StaticResource RowNote}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+
+                    <DockPanel Visibility="{Binding ShowsLibrary, Converter={StaticResource BoolToVisibility}}">
+                        <Button x:Name="LibraryNewButton" DockPanel.Dock="Bottom" HorizontalAlignment="Left" Margin="0,8,0,0"
+                                Content="New &#x25BE;" AutomationProperties.Name="New symbol for the library" Click="OnNewClick"
+                                ToolTip="A symbol that is for no family yet">
+                            <Button.ContextMenu>
+                                <ContextMenu x:Name="LibraryMenu">
+                                    <MenuItem Header="Blank" CommandParameter="Library" Command="{Binding NewBlankCommand}" />
+                                    <MenuItem Header="From picture..." CommandParameter="Library" Command="{Binding NewFromPictureCommand}" />
+                                    <MenuItem Header="Copy of a built-in..." CommandParameter="Library" Command="{Binding PickBuiltInCommand}" />
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                        <ListBox ItemsSource="{Binding SymbolNames}" SelectedItem="{Binding SelectedSymbol}"
+                                 AutomationProperties.Name="Symbols" />
+                    </DockPanel>
+                </Grid>
+            </DockPanel>
+        </Border>
+
+        <!-- Whose symbol is open -->
+        <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource SbBorderBrush}" BorderThickness="0,0,0,1">
+            <StackPanel Margin="12,8,12,6">
+                <WrapPanel>
+                    <WrapPanel Visibility="{Binding HasPickedFamily, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,2">
+                        <TextBlock Text="Family" Style="{StaticResource Caption}" />
+                        <TextBlock Text="{Binding FamilyName, Mode=OneWay}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   MaxWidth="320" TextTrimming="CharacterEllipsis" ToolTip="{Binding FamilyName, Mode=OneWay}" />
+                        <TextBlock Text="&#x00B7;" VerticalAlignment="Center" Margin="10,0" />
+                        <TextBlock Text="Type" Style="{StaticResource Caption}" />
+                        <ComboBox ItemsSource="{Binding Types, Mode=OneWay}" SelectedItem="{Binding SelectedType}" Width="170"
+                                  AutomationProperties.Name="Type" ToolTip="Pick a type to give it a symbol or links of its own" />
+                        <TextBlock Text="&#x00B7;" VerticalAlignment="Center" Margin="10,0" />
+                    </WrapPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,2">
+                        <TextBlock Text="Symbol" Style="{StaticResource Caption}" />
+                        <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice}" Width="210"
+                                  AutomationProperties.Name="Symbol" ToolTip="The symbol this is drawn with" />
+                        <Button x:Name="NewButton" Content="New &#x25BE;" AutomationProperties.Name="New symbol" Margin="6,0,0,0" Click="OnNewClick"
+                                Visibility="{Binding HasPickedFamily, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                ToolTip="Give this family a new symbol">
+                            <Button.ContextMenu>
+                                <ContextMenu x:Name="NewMenu">
+                                    <MenuItem Header="Blank" Command="{Binding NewBlankCommand}" />
+                                    <MenuItem Header="From picture..." Command="{Binding NewFromPictureCommand}" />
+                                    <MenuItem Header="Copy of a built-in..." Command="{Binding PickBuiltInCommand}" />
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                    </StackPanel>
+                </WrapPanel>
+                <TextBlock Text="{Binding SharedText, Mode=OneWay}" Style="{StaticResource Note}"
+                           Visibility="{Binding SharedText, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
+            </StackPanel>
+        </Border>
+
+        <Grid>
         <TabControl SelectedIndex="{Binding Tab}">
             <TabItem Header="Symbol">
                 <Grid>
+                <Grid Visibility="{Binding HasSymbol, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="210" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="310" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- The user's symbols -->
-                    <Border BorderBrush="{DynamicResource SbBorderBrush}" BorderThickness="0,0,1,0">
-                        <Grid Margin="12">
-                            <DockPanel>
-                                <TextBlock DockPanel.Dock="Top" Text="Symbols" Style="{StaticResource Heading}" />
-                                <Button x:Name="NewButton" DockPanel.Dock="Bottom" HorizontalAlignment="Left" Margin="0,8,0,0"
-                                        Content="New &#x25BE;" AutomationProperties.Name="New symbol" Click="OnNewClick">
-                                    <Button.ContextMenu>
-                                        <ContextMenu x:Name="NewMenu">
-                                            <MenuItem Header="Blank" Command="{Binding NewBlankCommand}" />
-                                            <MenuItem Header="From picture..." Command="{Binding NewFromPictureCommand}" />
-                                            <MenuItem Header="Copy of a built-in..." Command="{Binding PickBuiltInCommand}" />
-                                        </ContextMenu>
-                                    </Button.ContextMenu>
-                                </Button>
-                                <ListBox ItemsSource="{Binding SymbolNames}" SelectedItem="{Binding SelectedSymbol}"
-                                         AutomationProperties.Name="Symbols" />
-                            </DockPanel>
-
-                            <!-- In place of the list while a built-in symbol is picked -->
-                            <DockPanel Background="{DynamicResource SbPanelBackground}"
-                                       Visibility="{Binding IsPickingBuiltIn, Converter={StaticResource BoolToVisibility}}">
-                                <TextBlock DockPanel.Dock="Top" Text="Copy a built-in symbol" Style="{StaticResource Heading}" />
-                                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
-                                    <Button Content="Copy" Command="{Binding CopyBuiltInCommand}" Margin="0,0,8,0" />
-                                    <Button Content="Cancel" Command="{Binding CancelBuiltInCommand}" />
-                                </StackPanel>
-                                <ListBox ItemsSource="{Binding BuiltInNames}" SelectedItem="{Binding SelectedBuiltIn}"
-                                         AutomationProperties.Name="Built-in symbols" MouseDoubleClick="OnBuiltInDoubleClick" />
-                            </DockPanel>
-                        </Grid>
-                    </Border>
-
                     <!-- The drawing -->
-                    <DockPanel Grid.Column="1" Margin="12">
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                            <TextBlock Text="Name" Style="{StaticResource Caption}" />
-                            <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Symbol name" />
-                        </DockPanel>
+                    <DockPanel Margin="12">
                         <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,4">
                             <ToggleButton Content="Select" IsChecked="{Binding IsSelectTool, Mode=OneWay}" Margin="0,0,4,4"
                                           Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.Select}"
-                                          ToolTip="Select and move edge ports" />
+                                          ToolTip="Select, move and reshape (S)" />
+                            <ToggleButton Content="Line" IsChecked="{Binding IsLineTool, Mode=OneWay}" Margin="0,0,4,4"
+                                          Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.Line}"
+                                          ToolTip="Draw lines, one after the other (L)" />
+                            <ToggleButton Content="Arc" IsChecked="{Binding IsArcTool, Mode=OneWay}" Margin="0,0,4,4"
+                                          Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.Arc}"
+                                          ToolTip="Draw an arc by its start, its end and a point between them (A)" />
+                            <ToggleButton Content="Circle" IsChecked="{Binding IsCircleTool, Mode=OneWay}" Margin="0,0,4,4"
+                                          Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.Circle}"
+                                          ToolTip="Draw a circle by its center and radius (C)" />
+                            <ToggleButton Content="Fill" IsChecked="{Binding IsFillTool, Mode=OneWay}" Margin="0,0,4,4"
+                                          Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.Fill}"
+                                          ToolTip="Fill a closed shape, or empty it (F)" />
+                            <ToggleButton Content="Text" IsChecked="{Binding IsTextTool, Mode=OneWay}" Margin="0,0,4,4"
+                                          Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.Text}"
+                                          ToolTip="Add words or a parameter such as the mark (T)" />
                             <ToggleButton Content="Edge port" IsChecked="{Binding IsPortTool, Mode=OneWay}" Margin="0,0,4,4"
                                           Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.Port}"
-                                          ToolTip="Add a point where a pipe or duct connects" />
+                                          ToolTip="Add a point where a pipe or duct connects (P)" />
                             <Button Content="Undo" Command="{Binding UndoCommand}" Margin="0,0,4,4" ToolTip="Undo (Ctrl+Z)" />
                             <Button Content="Redo" Command="{Binding RedoCommand}" Margin="0,0,4,4" ToolTip="Redo (Ctrl+Y)" />
                             <Button Content="Replace with picture..." Command="{Binding ReplacePictureCommand}" Margin="0,0,4,4"
                                     ToolTip="Put a picture in place of this drawing. Edge ports stay." />
                         </WrapPanel>
-                        <TextBlock DockPanel.Dock="Bottom" Text="{Binding Hint, Mode=OneWay}" Style="{StaticResource Note}" Margin="0,6,0,0" />
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6"
+                                    Visibility="{Binding IsFillTool, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="Fill with" Style="{StaticResource Caption}" />
+                            <RadioButton Content="Fill color" GroupName="Fill" IsChecked="{Binding IsBodyFill}" Margin="0,0,12,0" />
+                            <RadioButton Content="Outline color" GroupName="Fill" IsChecked="{Binding IsSolidFill}" Margin="0,0,12,0" />
+                            <RadioButton Content="Nothing" GroupName="Fill" IsChecked="{Binding IsNoFill}" />
+                        </StackPanel>
+                        <TextBlock DockPanel.Dock="Bottom" Text="{Binding Hint, Mode=OneWay}" Style="{StaticResource Note}" Margin="0,4,0,0" />
+                        <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                            <Button DockPanel.Dock="Right" Content="Fit" Click="OnFitClick" Margin="8,0,0,0"
+                                    ToolTip="Show the whole symbol. Double-click the middle mouse button does the same; the wheel zooms." />
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding ViewScaleText, Mode=OneWay}" Style="{StaticResource Note}"
+                                       VerticalAlignment="Center" />
+                            <WrapPanel>
+                                <TextBlock Text="Snap to" Style="{StaticResource Caption}" />
+                                <CheckBox Content="Grid" IsChecked="{Binding SnapsToGrid}" Margin="0,0,10,0"
+                                          ToolTip="Grid points: 1/32 inch, or 1 mm in a metric project" />
+                                <CheckBox Content="Points" IsChecked="{Binding SnapsToPoints}" Margin="0,0,10,0"
+                                          ToolTip="Ends, middles, centers, crossings and the like" />
+                                <CheckBox Content="Angles" IsChecked="{Binding SnapsToAngles}" Margin="0,0,10,0"
+                                          ToolTip="Every 15 degrees" />
+                            </WrapPanel>
+                        </DockPanel>
                         <Border BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1">
                             <controls:SymbolCanvas x:Name="PortCanvas" Editor="{Binding}" Drawing="{Binding Drawing}"
                                                    FocusVisualStyle="{DynamicResource SbFocusVisual}"
@@ -130,7 +248,7 @@
                     </DockPanel>
 
                     <!-- Properties -->
-                    <Border Grid.Column="2" BorderBrush="{DynamicResource SbBorderBrush}" BorderThickness="1,0,0,0">
+                    <Border Grid.Column="1" BorderBrush="{DynamicResource SbBorderBrush}" BorderThickness="1,0,0,0">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel Margin="12">
                                 <StackPanel Visibility="{Binding HasSelectedPort, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,14">
@@ -160,6 +278,67 @@
                                     </Grid>
                                     <Button Content="Delete edge port" Command="{Binding RemovePortCommand}"
                                             HorizontalAlignment="Left" Margin="0,8,0,0" />
+                                </StackPanel>
+
+                                <StackPanel Visibility="{Binding HasSelectedText, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,14">
+                                    <TextBlock Text="Text" Style="{StaticResource Heading}" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="110" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Text="Shows" Style="{StaticResource Caption}" />
+                                        <TextBox x:Name="TextField" Grid.Column="1" Text="{Binding TextFormat}" Margin="0,0,0,4" AutomationProperties.Name="Text" />
+                                        <Button x:Name="ParameterButton" Grid.Row="1" Grid.Column="1" Content="Insert parameter &#x25BE;"
+                                                AutomationProperties.Name="Insert parameter" HorizontalAlignment="Left" Margin="0,0,0,4" Click="OnParameterClick">
+                                            <Button.ContextMenu>
+                                                <ContextMenu x:Name="ParameterMenu" />
+                                            </Button.ContextMenu>
+                                        </Button>
+                                        <TextBlock Grid.Row="2" Text="Height on paper" Style="{StaticResource Caption}" />
+                                        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding TextHeight}" AutomationProperties.Name="Text height on paper" />
+                                    </Grid>
+                                    <TextBlock Style="{StaticResource Note}" Margin="0,6,0,0"
+                                               Text="{}{Mark} shows the mark of each component, such as CH-1. Any parameter works between braces, and other words show as they are." />
+                                </StackPanel>
+
+                                <StackPanel Margin="0,0,0,10">
+                                    <TextBlock Text="Align selected lines" Style="{StaticResource Heading}" />
+                                    <WrapPanel>
+                                    <Button CommandParameter="{x:Static editing:AlignKind.Horizontal}" Command="{Binding AlignCommand}" Margin="0,0,4,4"
+                                            ToolTip="Make horizontal" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="Make horizontal">
+                                        <Path Style="{StaticResource Icon}" Data="M 1 8 L 15 8" />
+                                    </Button>
+                                    <Button CommandParameter="{x:Static editing:AlignKind.Vertical}" Command="{Binding AlignCommand}" Margin="0,0,4,4"
+                                            ToolTip="Make vertical" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="Make vertical">
+                                        <Path Style="{StaticResource Icon}" Data="M 8 1 L 8 15" />
+                                    </Button>
+                                    <Button CommandParameter="{x:Static editing:AlignKind.Parallel}" Command="{Binding AlignCommand}" Margin="0,0,4,4"
+                                            ToolTip="Make parallel to the first" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="Make parallel to the first">
+                                        <Path Style="{StaticResource Icon}" Data="M 2 14 L 8 2 M 8 14 L 14 2" />
+                                    </Button>
+                                    <Button CommandParameter="{x:Static editing:AlignKind.Perpendicular}" Command="{Binding AlignCommand}" Margin="0,0,4,4"
+                                            ToolTip="Make square to the first" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="Make square to the first">
+                                        <Path Style="{StaticResource Icon}" Data="M 1 14 L 15 14 M 8 14 L 8 2" />
+                                    </Button>
+                                    <Button CommandParameter="{x:Static editing:AlignKind.EqualLength}" Command="{Binding AlignCommand}" Margin="0,0,4,4"
+                                            ToolTip="Make as long as the first" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="Make as long as the first">
+                                        <Path Style="{StaticResource Icon}" Data="M 1 5 L 15 5 M 1 11 L 15 11 M 7 3 L 9 7 M 7 9 L 9 13" />
+                                    </Button>
+                                    <Button CommandParameter="{x:Static editing:AlignKind.Tangent}" Command="{Binding AlignCommand}" Margin="0,0,4,4"
+                                            ToolTip="Make a line and a circle or arc touch" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="Make a line and a circle or arc touch">
+                                        <Path Style="{StaticResource Icon}" Data="M 1 3 L 15 3 M 8 3 A 5.5 5.5 0 1 1 7.99 3" />
+                                    </Button>
+                                    <Button CommandParameter="{x:Static editing:AlignKind.Join}" Command="{Binding AlignCommand}" Margin="0,0,4,4"
+                                            ToolTip="Join the nearest ends" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="Join the nearest ends">
+                                        <Path Style="{StaticResource Icon}" Data="M 1 3 L 9 12 L 15 3 M 7 12 A 2 2 0 1 1 7 12.01" />
+                                    </Button>
+                                    </WrapPanel>
                                 </StackPanel>
 
                                 <StackPanel Visibility="{Binding HasPicture, Mode=OneWay, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,14">
@@ -193,6 +372,10 @@
                                 </StackPanel>
 
                                 <TextBlock Text="Symbol" Style="{StaticResource Heading}" />
+                                <DockPanel Margin="0,0,0,4">
+                                    <TextBlock Text="Name" Style="{StaticResource Caption}" Width="102" />
+                                    <TextBox Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Symbol name" />
+                                </DockPanel>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="110" />
@@ -255,6 +438,21 @@
                         </ScrollViewer>
                     </Border>
                 </Grid>
+
+                <!-- In place of the drawing for a family without a symbol of its own -->
+                <StackPanel Visibility="{Binding IsEmpty, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460" Margin="24">
+                    <TextBlock Text="{Binding EmptyText}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,14" />
+                    <StackPanel Visibility="{Binding HasPickedFamily, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                                HorizontalAlignment="Center" MinWidth="240">
+                        <Button Content="Draw a new one" Command="{Binding NewBlankCommand}" Style="{StaticResource SbPrimaryButton}" Margin="0,0,0,6" />
+                        <Button Content="From picture..." Command="{Binding NewFromPictureCommand}" Margin="0,0,0,6" />
+                        <Button Content="Copy a built-in..." Command="{Binding PickBuiltInCommand}" Margin="0,0,0,6" />
+                        <Button Content="Use an existing symbol..." Command="{Binding PickExistingCommand}"
+                                IsEnabled="{Binding HasLibrary, Mode=OneWay}" />
+                    </StackPanel>
+                </StackPanel>
+                </Grid>
             </TabItem>
 
             <TabItem Header="Connectors">
@@ -265,19 +463,6 @@
                     </Grid.ColumnDefinitions>
 
                     <DockPanel Margin="12">
-                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12"
-                                   Visibility="{Binding HasFamilies, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
-                            <TextBlock Text="Family" Style="{StaticResource Caption}" />
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
-                                <TextBlock Text="Type" Style="{StaticResource Caption}" />
-                                <ComboBox ItemsSource="{Binding Types}" SelectedItem="{Binding SelectedType}" Width="180"
-                                          AutomationProperties.Name="Type"
-                                          ToolTip="Pick a type to give it links of its own" />
-                            </StackPanel>
-                            <ComboBox ItemsSource="{Binding Families}" SelectedItem="{Binding SelectedFamily}"
-                                      AutomationProperties.Name="Family" />
-                        </DockPanel>
-
                         <TextBlock DockPanel.Dock="Top" Text="{Binding NoConnectorsText, Mode=OneWay}" Style="{StaticResource Note}"
                                    Visibility="{Binding NoConnectorsText, Mode=OneWay, Converter={StaticResource StringToVisibility}}" />
 
@@ -392,7 +577,8 @@
                                     <Button Content="Clear links" Command="{Binding ClearLinksCommand}" />
                                 </StackPanel>
                             </StackPanel>
-                            <Border BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1">
+                            <Border BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1"
+                                    Visibility="{Binding HasSymbol, Mode=OneWay, Converter={StaticResource BoolToVisibility}}">
                                 <controls:SymbolCanvas x:Name="LinkCanvas" IsLinking="True" Editor="{Binding}" Drawing="{Binding Drawing}"
                                                        FocusVisualStyle="{DynamicResource SbFocusVisual}"
                                                        AutomationProperties.Name="Connectors and edge ports" />
@@ -402,5 +588,26 @@
                 </Grid>
             </TabItem>
         </TabControl>
+
+        <!-- In place of the tabs while a symbol is picked to copy or to use -->
+        <Border Background="{DynamicResource SbPanelBackground}"
+                Visibility="{Binding IsPicking, Converter={StaticResource BoolToVisibility}}">
+            <DockPanel Width="520" Margin="24" HorizontalAlignment="Center">
+                <TextBlock DockPanel.Dock="Top" Text="{Binding PickerTitle, Mode=OneWay}" Style="{StaticResource Heading}" />
+                <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
+                    <Button Content="{Binding PickerButton, Mode=OneWay}" Command="{Binding AcceptPickCommand}"
+                            Style="{StaticResource SbPrimaryButton}" Margin="0,0,8,0" />
+                    <Button Content="Cancel" Command="{Binding CancelPickCommand}" />
+                </StackPanel>
+                <Border DockPanel.Dock="Right" Width="240" Height="200" VerticalAlignment="Top" Margin="12,0,0,0"
+                        BorderBrush="{DynamicResource SbControlBorder}" BorderThickness="1">
+                    <controls:SymbolPreview x:Name="PickerPreview" Drawing="{Binding PickerDrawing}" />
+                </Border>
+                <ListBox x:Name="PickerList" ItemsSource="{Binding PickerNames}" SelectedItem="{Binding SelectedPick}"
+                         AutomationProperties.Name="Symbols to pick from" MouseDoubleClick="OnPickDoubleClick"
+                         IsVisibleChanged="OnPickerShown" />
+            </DockPanel>
+        </Border>
+        </Grid>
     </DockPanel>
 </Window>
