@@ -28,6 +28,13 @@ public sealed class SettingsStore
             DebugLog.Write("SettingsStore", $"Symbol file skipped: {problem}");
     }
 
+    /// <summary>Reads the symbol folder again after its files changed.</summary>
+    public void ReloadSymbols()
+    {
+        LoadSymbols();
+        SettingsChanged?.Invoke();
+    }
+
     /// <summary>Creates the symbol folder if needed, with an example in it when it is empty.</summary>
     public string PrepareSymbolFolder()
     {
