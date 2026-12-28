@@ -19,12 +19,26 @@ public sealed class SymbolSession
         public PixelImage? Source { get; init; }
         public PictureOptions? Options { get; init; }
 
-        /// <summary>Family links that differ from the saved ones.</summary>
-        public IReadOnlyList<LinkEdit> Links { get; init; } = [];
+        /// <summary>
+        /// What was done to the family links, in order. Saving does the same to the links that are on disk by
+        /// then, so that what others changed meanwhile is kept.
+        /// </summary>
+        public IReadOnlyList<LinkChange> Links { get; init; } = [];
+
+        public bool IsLike(State? other) =>
+            other is not null && this with { Links = [] } == other with { Links = [] } && Links.SequenceEqual(other.Links);
     }
 
-    /// <param name="ByUser">False when a link only follows a connection point that was renamed or removed.</param>
-    private sealed record LinkEdit(FamilyLink Link, bool ByUser);
+    private abstract record LinkChange;
+
+    /// <summary>A connection point got another name or, with null, was removed: every family that uses the symbol follows.</summary>
+    private sealed record PortChange(string Port, string? NewName) : LinkChange;
+
+    /// <summary>The user linked one connector, unlinked it (no port), or cleared all links (no connector).</summary>
+    /// <param name="Type">The type the link is for, or null for all types.</param>
+    /// <param name="Seen">The links before it.</param>
+    private sealed record UserLink(
+        FamilyDetails Family, string? Type, int? Connector, string? Port, IReadOnlyList<ConnectorLink> Seen) : LinkChange;
 
     private readonly string _folder;
     private readonly SymbolCatalog _catalog;
@@ -37,7 +51,9 @@ public sealed class SymbolSession
 
     /// <summary>File name, without extension, of the symbol that was opened or last saved; null for a new one.</summary>
     private string? _opened;
+    /// <summary>The links as they were on disk when the symbol was opened or saved.</summary>
     private FamilyLinks _links;
+    private (string? Problem, bool IsKnown) _problem;
 
     /// <summary>Picture files of the saved symbol, which it may overwrite.</summary>
     private IReadOnlyList<string> _ownPictures = [];
@@ -49,7 +65,7 @@ public sealed class SymbolSession
         ArgumentNullException.ThrowIfNull(catalog);
         _folder = folder;
         _catalog = catalog;
-        _links = catalog.Links;
+        _links = LinksOnDisk();
         _state = _unchanged = Blank();
     }
 
@@ -74,7 +90,7 @@ public sealed class SymbolSession
         get
         {
             if (_state.Source is null) return _state.Glyph;
-            var file = _state == _unchanged && _opened is not null ? PathOf(_opened + ".png") : _state.Name + ".png";
+            var file = _state.IsLike(_unchanged) && _opened is not null ? PathOf(_opened + ".png") : _state.Name + ".png";
             return _state.Glyph with { Images = [_state.Glyph.Images[0] with { File = file }] };
         }
     }
@@ -85,7 +101,7 @@ public sealed class SymbolSession
     public PixelImage? OriginalPicture => _state.Source;
     public PictureOptions? PictureOptions => _state.Options;
 
-    public bool IsDirty => !ReferenceEquals(_state, _unchanged);
+    public bool IsDirty => !_state.IsLike(_unchanged);
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
     public void Undo() => Step(_undo, _redo);
@@ -102,16 +118,16 @@ public sealed class SymbolSession
         {
             // From the file, which may be newer than the catalog.
             var glyph = SymbolFile.Parse(File.ReadAllText(PathOf(name + ".json")), _folder);
-            Start(new State(name, WithNamedPorts(glyph)), opened: name, isChange: false);
+            StartNew(new State(name, WithNamedPorts(glyph)), opened: name, isChange: false);
             return;
         }
 
         var builtIn = _catalog.Get(name) ?? throw new FormatException($"There is no drawing named \"{name}\" to start from.");
-        Start(new State(FreeName(name), WithNamedPorts(builtIn with { OneLinePerPort = true })), opened: null, isChange: true);
+        StartNew(new State(FreeName(name), WithNamedPorts(builtIn with { OneLinePerPort = true })), opened: null, isChange: true);
     }
 
     /// <summary>A plain frame of 90 by 60 under a free name.</summary>
-    public void NewBlank() => Start(Blank(), opened: null, isChange: false);
+    public void NewBlank() => StartNew(Blank(), opened: null, isChange: false);
 
     /// <summary>A new symbol from a picture. The longest side becomes 90; suggested options are applied.</summary>
     public void NewFromPicture(string name, PixelImage picture, bool isJpeg)
@@ -120,7 +136,7 @@ public sealed class SymbolSession
         ArgumentNullException.ThrowIfNull(picture);
         // Pictures stay upright; the user can let the symbol turn.
         var empty = new SymbolGlyph { Width = MaxSide, Height = MaxSide, Paths = [], OneLinePerPort = true, CanRotate = false };
-        Start(WithPicture(new State(FreeName(name), empty), picture, isJpeg), opened: null, isChange: true);
+        StartNew(WithPicture(new State(FreeName(name), empty), picture, isJpeg), opened: null, isChange: true);
     }
 
     // --- Symbol
@@ -265,7 +281,7 @@ public sealed class SymbolSession
             throw new FormatException($"Another connection point is named \"{name}\".");
 
         var next = WithPort(port, value with { Name = name, System = string.IsNullOrWhiteSpace(value.System) ? null : value.System!.Trim() });
-        Change(name == old.Name ? next : WithLinkedPort(next, old.Name!, name));
+        Change(name == old.Name ? next : WithLinkChange(next, new PortChange(old.Name!, name)));
     }
 
     /// <summary>Removes the point and the links to it.</summary>
@@ -273,7 +289,7 @@ public sealed class SymbolSession
     {
         var glyph = _state.Glyph;
         var name = glyph.Ports[port].Name!;
-        Change(WithLinkedPort(_state with { Glyph = glyph with { Ports = glyph.Ports.Where((_, i) => i != port).ToList() } }, name, null));
+        Change(WithLinkChange(_state with { Glyph = glyph with { Ports = glyph.Ports.Where((_, i) => i != port).ToList() } }, new PortChange(name, null)));
     }
 
     // --- Family link
@@ -290,11 +306,11 @@ public sealed class SymbolSession
     {
         Family = family;
         ThisTypeOnly = thisTypeOnly && family?.Type is not null;
-        Changed?.Invoke();
+        RaiseChanged();
     }
 
     /// <summary>Port name per connector of the family, null where it has no link; in the order of the connectors.</summary>
-    public IReadOnlyList<string?> LinkedPorts => Matched().Select(l => PortNamed(l?.Port)).ToList();
+    public IReadOnlyList<string?> LinkedPorts => Matched(Family, CurrentLinks()).Select(l => PortNamed(l?.Port)).ToList();
 
     /// <summary>Links a connector, or unlinks it with null. A port takes one line, so another connector on the port loses it.</summary>
     public void Link(int connector, string? port)
@@ -303,7 +319,7 @@ public sealed class SymbolSession
         var name = PortNamed(port);
         if (port is not null && name is null) throw new ArgumentException($"There is no connection point \"{port}\".", nameof(port));
         if (Same(LinkedPorts[connector], name)) return;
-        Change(WithLinks(Linked(CurrentLinks(), connector, name)));
+        Change(WithLinkChange(_state, new UserLink(Family, Scope, connector, name, CurrentLinks())));
     }
 
     /// <summary>Links every connector without a link to the one free port whose system and flow fit it. Doubtful ones stay open.</summary>
@@ -312,7 +328,7 @@ public sealed class SymbolSession
         if (Family is null) return;
         var linked = LinkedPorts.ToArray();
         var links = CurrentLinks();
-        var any = false;
+        var next = _state;
         while (true)
         {
             var choices = Enumerable.Range(0, linked.Length)
@@ -324,43 +340,80 @@ public sealed class SymbolSession
             foreach (var c in clear)
             {
                 linked[c] = choices[c][0];
-                links = Linked(links, c, linked[c]);
+                next = WithLinkChange(next, new UserLink(Family, Scope, c, linked[c], links));
+                links = Linked(Family, links, c, linked[c]);
             }
-
-            any = true;
         }
 
-        if (any) Change(WithLinks(links));
+        Change(next);
     }
 
     public void ClearLinks()
     {
-        if (CurrentLinks().Count > 0) Change(WithLinks([]));
+        if (CurrentLinks() is { Count: > 0 } seen) Change(WithLinkChange(_state, new UserLink(Family!, Scope, null, null, seen)));
     }
 
-    /// <summary>Why this cannot be saved, in words for the user, or null.</summary>
+    /// <summary>
+    /// Forgets the unsaved changes to the links of the picked family, or of its type with
+    /// <see cref="ThisTypeOnly"/>, for good: undo does not bring them back. Links still follow renamed points.
+    /// </summary>
+    public void DropLinkChanges()
+    {
+        if (Family is null || !_state.Links.Any(IsDropped)) return;
+        _state = Without(_state);
+        Forget(_undo);
+        Forget(_redo);
+        _naming = false;
+        RaiseChanged();
+
+        bool IsDropped(LinkChange change) => change is UserLink link
+            && Same(link.Family.Name, Family.Name) && string.Equals(link.Type, Scope, StringComparison.OrdinalIgnoreCase);
+
+        State Without(State state) => state with { Links = state.Links.Where(c => !IsDropped(c)).ToList() };
+
+        // Steps that did nothing else are gone.
+        void Forget(Stack<State> steps)
+        {
+            var kept = new List<State>();
+            foreach (var step in steps.Select(Without))
+                if (!step.IsLike(kept.Count == 0 ? _state : kept[kept.Count - 1])) kept.Add(step);
+            steps.Clear();
+            for (var i = kept.Count - 1; i >= 0; i--) steps.Push(kept[i]);
+        }
+    }
+
+    /// <summary>
+    /// Why this cannot be saved, in words for the user, or null. Looks at the disk once after every change;
+    /// <see cref="Save"/> looks again.
+    /// </summary>
     public string? Problem
     {
         get
         {
-            if (string.IsNullOrWhiteSpace(_folder) || !FolderIsValid) return $"The symbol folder \"{_folder}\" is not a valid path.";
-            if (NameProblem(Name) is { } problem) return problem;
-            if (!Same(Name, _opened) && File.Exists(PathOf(Name + ".json")))
-                return $"There is already a symbol named \"{Name}\". Choose another name, or open that one to change it.";
-            if (_state.Source is not null && _state.Glyph.Outline is null)
-                return "Nothing of the picture is left to see. Lower the tolerance or choose another background colour.";
-            if (NewPictureFile() is { } picture && File.Exists(PathOf(picture)) && !MayOverwrite(picture))
-                return $"The picture {picture} is already in the symbol folder and may belong to something else. Choose another name.";
-            if (LinksToSave().Count == 0) return null;
-            try
-            {
-                ReadLinks();
-                return null;
-            }
-            catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
-            {
-                return ex.Message;
-            }
+            if (!_problem.IsKnown) _problem = (FindProblem(), true);
+            return _problem.Problem;
+        }
+    }
+
+    private string? FindProblem()
+    {
+        if (string.IsNullOrWhiteSpace(_folder) || !FolderIsValid) return $"The symbol folder \"{_folder}\" is not a valid path.";
+        if (NameProblem(Name) is { } problem) return problem;
+        if (!Same(Name, _opened) && File.Exists(PathOf(Name + ".json")))
+            return $"There is already a symbol named \"{Name}\". Choose another name, or open that one to change it.";
+        if (_state.Source is not null && _state.Glyph.Outline is null)
+            return "Nothing of the picture is left to see. Lower the tolerance or choose another background colour.";
+        if (NewPictureFile() is { } picture && File.Exists(PathOf(picture)) && !MayOverwrite(picture))
+            return $"The picture {picture} is already in the symbol folder and may belong to something else. Choose another name.";
+        if (!HasLinksToSave) return null;
+        try
+        {
+            ReadLinks();
+            return null;
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
         }
     }
 
@@ -374,6 +427,7 @@ public sealed class SymbolSession
     public void Save(Action<PixelImage, string> writePng)
     {
         ArgumentNullException.ThrowIfNull(writePng);
+        _problem = default;
         if (Problem is { } problem) throw new FormatException(problem);
         Directory.CreateDirectory(_folder);
 
@@ -393,17 +447,10 @@ public sealed class SymbolSession
             }
 
             files.Add(Name + ".json", path => File.WriteAllText(path, SymbolFile.Write(glyph)));
-            if (LinksToSave() is { Count: > 0 } edits)
+            if (HasLinksToSave)
             {
-                links = ReadLinks();
-                foreach (var edit in edits)
-                {
-                    // Someone else may have given the family another symbol since; then only the user's own change counts.
-                    if (edit.ByUser || links.Families.Any(l => l.IsFor(edit.Link.Family, edit.Link.Type) && Same(l.Symbol, _opened)))
-                        links = links.With(edit.Link with { Symbol = Name });
-                }
-
-                files.Add(FamilyLinks.FileName, path => File.WriteAllText(path, links.Write()));
+                links = LinksAfterChanges(ReadLinks(), out var isChanged);
+                if (isChanged) files.Add(FamilyLinks.FileName, path => File.WriteAllText(path, links.Write()));
             }
 
             files.Commit();
@@ -419,6 +466,13 @@ public sealed class SymbolSession
 
     // ------------------------------------------------------------ changes
 
+    /// <summary>Starts with the links others may have changed since the catalog was loaded.</summary>
+    private void StartNew(State state, string? opened, bool isChange)
+    {
+        _links = LinksOnDisk();
+        Start(state, opened, isChange);
+    }
+
     private void Start(State state, string? opened, bool isChange)
     {
         _undo.Clear();
@@ -428,6 +482,12 @@ public sealed class SymbolSession
         _ownPictures = opened is null ? [] : state.Glyph.Images.Where(i => i.File is not null).Select(i => Path.GetFileName(i.File!)).ToList();
         _state = state;
         _unchanged = isChange ? null : state;
+        RaiseChanged();
+    }
+
+    private void RaiseChanged()
+    {
+        _problem = default;
         Changed?.Invoke();
     }
 
@@ -438,7 +498,7 @@ public sealed class SymbolSession
         _naming = naming;
         _redo.Clear();
         _state = next;
-        Changed?.Invoke();
+        RaiseChanged();
     }
 
     private void Step(Stack<State> from, Stack<State> to)
@@ -447,7 +507,7 @@ public sealed class SymbolSession
         to.Push(_state);
         _state = from.Pop();
         _naming = false;
-        Changed?.Invoke();
+        RaiseChanged();
     }
 
     private State Blank() => new(FreeName("Symbol"), new SymbolGlyph
@@ -537,36 +597,99 @@ public sealed class SymbolSession
 
     // ------------------------------------------------------------ links
 
-    /// <summary>The link for a family type or, with null, for all types, when it is to this symbol.</summary>
-    private FamilyLink? LinkOf(string family, string? type)
+    /// <summary>The type whose link is edited, or null for all types.</summary>
+    private string? Scope => ThisTypeOnly ? Family?.Type : null;
+
+    /// <summary>The links of the picked family to this symbol as they are now.</summary>
+    private IReadOnlyList<ConnectorLink> CurrentLinks() =>
+        Family is null ? [] : LinksOf(Replay(_links, out _), Family.Name, Scope) ?? [];
+
+    /// <summary>Marks a link to the symbol being edited, whatever its name.</summary>
+    private const string ThisSymbol = "";
+
+    /// <summary>The links of a family type, else those for all types, or null when they are not to this symbol.</summary>
+    private static IReadOnlyList<ConnectorLink>? LinksOf(FamilyLinks links, string family, string? type)
     {
-        var edited = _state.Links.FirstOrDefault(e => e.Link.IsFor(family, type));
-        if (edited is not null) return edited.Link;
-        return _links.Families.FirstOrDefault(l => l.IsFor(family, type));
+        var link = links.Families.FirstOrDefault(l => l.IsFor(family, type)) ?? links.Families.FirstOrDefault(l => l.IsFor(family, null));
+        return link?.Symbol == ThisSymbol ? link.Connectors : null;
     }
 
-    private IReadOnlyList<ConnectorLink> CurrentLinks()
+    /// <summary>Does every change to the links on these ones. Links to the edited symbol have the name <see cref="ThisSymbol"/>.</summary>
+    /// <param name="byUser">Family and type of the links the user changed, not counting those that only followed a point.</param>
+    private FamilyLinks Replay(FamilyLinks start, out List<(string Family, string? Type)> byUser)
     {
-        if (Family is null) return [];
-        var link = (ThisTypeOnly ? LinkOf(Family.Name, Family.Type) : null) ?? LinkOf(Family.Name, null);
-        var isEdit = _state.Links.Any(e => ReferenceEquals(e.Link, link));
-        return link is not null && (isEdit || Same(link.Symbol, _opened)) ? link.Connectors : [];
+        byUser = [];
+        var links = new FamilyLinks(start.Families.Select(l => Same(l.Symbol, _opened) ? l with { Symbol = ThisSymbol } : l).ToList());
+        foreach (var change in _state.Links)
+        {
+            if (change is PortChange port)
+            {
+                links = new FamilyLinks(links.Families.Select(l => l.Symbol == ThisSymbol ? Following(l, port) : l).ToList());
+            }
+            else if (change is UserLink user)
+            {
+                // Without links to this symbol, because someone gave the family another one: what the user saw.
+                var old = LinksOf(links, user.Family.Name, user.Type) ?? user.Seen;
+                var connectors = user.Connector is { } connector
+                    ? Linked(user.Family, old, connector, user.Port)
+                    : old.Where(l => !user.Seen.Any(s => Same(s.Port, l.Port) && IsSameConnector(s, l))).ToList();
+                links = links.With(new FamilyLink(user.Family.Name, ThisSymbol, user.Type) { Connectors = connectors });
+                if (!byUser.Any(b => links.Families[links.Families.Count - 1].IsFor(b.Family, b.Type)))
+                    byUser.Add((user.Family.Name, user.Type));
+            }
+        }
+
+        return links;
     }
 
-    private ConnectorLink?[] Matched() => Matched(CurrentLinks());
+    private static FamilyLink Following(FamilyLink link, PortChange change)
+    {
+        if (!link.Connectors.Any(c => Same(c.Port, change.Port))) return link;
+        return link with
+        {
+            Connectors = change.NewName is { } name
+                ? link.Connectors.Select(c => Same(c.Port, change.Port) ? c with { Port = name } : c).ToList()
+                : link.Connectors.Where(c => !Same(c.Port, change.Port)).ToList(),
+        };
+    }
+
+    private static bool IsSameConnector(ConnectorLink a, ConnectorLink b) =>
+        a.Id != FamilyConnector.UnknownId && b.Id != FamilyConnector.UnknownId
+            ? a.Id == b.Id
+            : (a.Origin, a.Direction) == (b.Origin, b.Direction);
+
+    /// <summary>What to write, given the links on disk.</summary>
+    private FamilyLinks LinksAfterChanges(FamilyLinks onDisk, out bool isChanged)
+    {
+        var links = Replay(onDisk, out var byUser);
+        FamilyLinks result;
+        if (Same(Name, _opened))
+        {
+            result = new FamilyLinks(links.Families.Select(l => l.Symbol == ThisSymbol ? l with { Symbol = Name } : l).ToList());
+            isChanged = byUser.Count > 0 || !result.Families.Select(l => l.Connectors).SequenceEqual(onDisk.Families.Select(l => l.Connectors));
+            return result;
+        }
+
+        // Under a new name, links that only followed a point stay with the symbol they belong to.
+        result = onDisk;
+        foreach (var (family, type) in byUser)
+            result = result.With(links.Families.First(l => l.IsFor(family, type)) with { Symbol = Name });
+        isChanged = byUser.Count > 0;
+        return result;
+    }
 
     /// <summary>The link of each connector, found as the drawing finds it, each link for one connector.</summary>
-    private ConnectorLink?[] Matched(IReadOnlyList<ConnectorLink> links)
+    private static ConnectorLink?[] Matched(FamilyDetails? family, IReadOnlyList<ConnectorLink> links)
     {
-        if (Family is null) return [];
-        var all = new FamilyLink(Family.Name, "") { Connectors = links };
-        var result = new ConnectorLink?[Family.Connectors.Count];
+        if (family is null) return [];
+        var all = new FamilyLink(family.Name, "") { Connectors = links };
+        var result = new ConnectorLink?[family.Connectors.Count];
         // By id and place first, so that a mere match by system never takes the link of another connector.
         foreach (var bySystem in new[] { false, true })
         {
             for (var i = 0; i < result.Length; i++)
             {
-                var c = Family.Connectors[i];
+                var c = family.Connectors[i];
                 if (result[i] is not null) continue;
                 var end = new EdgeEndpoint { ConnectorId = c.Id, LocalOrigin = c.Origin, LocalNormal = c.Direction };
                 if (all.Match(end, bySystem ? c.System : null) is { } link && !result.Any(r => ReferenceEquals(r, link)))
@@ -578,10 +701,11 @@ public sealed class SymbolSession
     }
 
     /// <summary>The links with one connector on another port, or on none.</summary>
-    private IReadOnlyList<ConnectorLink> Linked(IReadOnlyList<ConnectorLink> links, int connector, string? port)
+    private static IReadOnlyList<ConnectorLink> Linked(
+        FamilyDetails family, IReadOnlyList<ConnectorLink> links, int connector, string? port)
     {
-        var c = Family!.Connectors[connector];
-        var old = Matched(links)[connector];
+        var c = family.Connectors[connector];
+        var old = Matched(family, links)[connector];
         var result = links.Where(l => !ReferenceEquals(l, old) && !Same(l.Port, port)
             && (c.Id == FamilyConnector.UnknownId || l.Id != c.Id)).ToList();
         if (port is null) return result;
@@ -592,30 +716,7 @@ public sealed class SymbolSession
         return result;
     }
 
-    private State WithLinks(IReadOnlyList<ConnectorLink> links) => WithEdit(_state,
-        new LinkEdit(new FamilyLink(Family!.Name, Name, ThisTypeOnly ? Family.Type : null) { Connectors = links }, ByUser: true));
-
-    private static State WithEdit(State state, LinkEdit edit) => state with
-    {
-        Links = [.. state.Links.Where(e => !e.Link.IsFor(edit.Link.Family, edit.Link.Type)), edit],
-    };
-
-    /// <summary>Renames or, with null, removes a port in the links of every family that uses this symbol.</summary>
-    private State WithLinkedPort(State state, string port, string? name)
-    {
-        var all = state.Links.Concat(_links.Families
-            .Where(l => Same(l.Symbol, _opened) && !state.Links.Any(e => e.Link.IsFor(l.Family, l.Type)))
-            .Select(l => new LinkEdit(l, ByUser: false))).ToList();
-        foreach (var edit in all.Where(e => e.Link.Connectors.Any(c => Same(c.Port, port))))
-        {
-            var connectors = name is null
-                ? edit.Link.Connectors.Where(c => !Same(c.Port, port))
-                : edit.Link.Connectors.Select(c => Same(c.Port, port) ? c with { Port = name } : c);
-            state = WithEdit(state, edit with { Link = edit.Link with { Connectors = connectors.ToList() } });
-        }
-
-        return state;
-    }
+    private static State WithLinkChange(State state, LinkChange change) => state with { Links = [.. state.Links, change] };
 
     /// <summary>
     /// The free ports that suit a connector best: with its system and flow named, else with one of them
@@ -632,8 +733,21 @@ public sealed class SymbolSession
         return fitting.Where(p => p.Score == fitting.Max(f => f.Score)).Select(p => p.Name).ToList();
     }
 
-    /// <summary>Under a new name, links that only followed a port stay with the symbol they belong to.</summary>
-    private IReadOnlyList<LinkEdit> LinksToSave() => _state.Links.Where(e => e.ByUser || Same(Name, _opened)).ToList();
+    /// <summary>A renamed point can have links nobody here has seen yet, but only when the symbol was there before.</summary>
+    private bool HasLinksToSave => _state.Links.Any(c => c is UserLink || Same(Name, _opened));
+
+    /// <summary>A file with a mistake must not keep a symbol from opening; <see cref="Problem"/> reports it when it matters.</summary>
+    private FamilyLinks LinksOnDisk()
+    {
+        try
+        {
+            return FamilyLinks.Load(_folder);
+        }
+        catch (Exception)
+        {
+            return _catalog.Links;
+        }
+    }
 
     /// <summary>The links as they are on disk now, so that what others changed is kept.</summary>
     private FamilyLinks ReadLinks()
@@ -704,82 +818,4 @@ public sealed class SymbolSession
         Same(Name, _opened) && _ownPictures.Any(p => Same(p, picture))
         && !_catalog.CustomNames.Where(n => !Same(n, _opened)).SelectMany(n => _catalog.Get(n)!.Images)
             .Any(i => i.File is not null && Same(Path.GetFileName(i.File), picture));
-
-    /// <summary>Writes several files beside their final place, then puts all of them there or none.</summary>
-    private sealed class FileSet(string folder)
-    {
-        private readonly List<(string Temporary, string Target, string Backup)> _files = [];
-        private bool _keepBackups;
-
-        public void Add(string name, Action<string> write)
-        {
-            var unique = Path.Combine(folder, "~" + Guid.NewGuid().ToString("N"));
-            // Keeps the extension of a picture for the one who writes it; other names must not look like a symbol.
-            var extension = Path.GetExtension(name);
-            var temporary = unique + (Same(extension, ".json") ? ".tmp" : extension);
-            _files.Add((temporary, Path.Combine(folder, name), unique + ".bak"));
-            write(temporary);
-        }
-
-        public void Commit()
-        {
-            var done = 0;
-            try
-            {
-                foreach (var (temporary, target, backup) in _files)
-                {
-                    if (File.Exists(target)) File.Replace(temporary, target, backup, ignoreMetadataErrors: true);
-                    else File.Move(temporary, target);
-                    done++;
-                }
-            }
-            catch
-            {
-                for (var i = done; i >= 0; i--) PutBack(_files[i], wasDone: i < done);
-                throw;
-            }
-        }
-
-        private void PutBack((string Temporary, string Target, string Backup) file, bool wasDone)
-        {
-            try
-            {
-                // Also for the one that failed: Windows can have moved the old file away by then.
-                if (File.Exists(file.Backup))
-                {
-                    if (File.Exists(file.Target)) File.Delete(file.Target);
-                    File.Move(file.Backup, file.Target);
-                }
-                else if (wasDone)
-                {
-                    File.Delete(file.Target);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                _keepBackups = true; // The others are still put back, and what went wrong first is what the user gets to see.
-            }
-        }
-
-        public void CleanUp()
-        {
-            foreach (var (temporary, _, backup) in _files)
-            {
-                TryDelete(temporary);
-                if (!_keepBackups) TryDelete(backup);
-            }
-        }
-
-        private static void TryDelete(string file)
-        {
-            try
-            {
-                File.Delete(file);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                // A leftover is harmless; the symbol itself is saved.
-            }
-        }
-    }
 }

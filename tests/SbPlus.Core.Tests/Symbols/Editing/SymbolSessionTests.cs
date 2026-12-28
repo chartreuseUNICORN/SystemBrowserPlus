@@ -526,4 +526,179 @@ public sealed class SymbolSessionTests : IDisposable
         session.Save(WritePng);
         Assert.Equal([(unknown, "r"), (7, "s")], FamilyLinks.Load(_folder).Find("Acme", null)!.Connectors.Select(c => (c.Id, c.Port)));
     }
+
+    // ------------------------------------------------------------ others who change the same folder
+
+    private FamilyLink OnDisk(string family, string? type = null) => FamilyLinks.Load(_folder).Families.Single(l => l.IsFor(family, type));
+
+    private void SaveLinks(params FamilyLink[] links) => new FamilyLinks(links).Save(_folder);
+
+    private static FamilyLink LinkedTo(string family, params (int Id, string Port)[] connectors) =>
+        new(family, "Unit") { Connectors = connectors.Select(c => new ConnectorLink(c.Id, c.Port)).ToList() };
+
+    private static List<(int, string)> Pairs(FamilyLink link) => link.Connectors.Select(c => (c.Id, c.Port)).ToList();
+
+    [Fact]
+    public void Links_AreReadWhenASymbolIsOpened_NotFromTheCatalog()
+    {
+        var session = Opened(LinkedTo("Acme", (1, "s")));
+        session.SetFamily(TwoPipes(), false);
+        SaveLinks(LinkedTo("Acme", (1, "s"), (2, "r")));
+        session.Open("Unit");
+        Assert.Equal(["s", "r"], session.LinkedPorts);
+
+        File.WriteAllText(PathOf(FamilyLinks.FileName), "{ broken");
+        session.Open("Unit");
+        Assert.Null(session.Problem);
+        session.Link(0, "r");
+        Assert.StartsWith(FamilyLinks.FileName, session.Problem);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ARenamedOrRemovedPoint_ChangesTheLinksThatAreOnDiskByThen(bool remove)
+    {
+        var session = Opened(LinkedTo("G", (1, "s")));
+        SaveLinks(LinkedTo("G", (1, "s"), (2, "r")), LinkedTo("New", (5, "S")), new FamilyLink("Moved", "Else") { Connectors = [new(1, "s")] });
+        if (remove) session.RemovePort(0);
+        else session.EditPort(0, session.Glyph.Ports[0] with { Name = "c" });
+        session.Save(WritePng);
+        Assert.Equal(remove ? [(2, "r")] : [(1, "c"), (2, "r")], Pairs(OnDisk("G")));
+        Assert.Equal(remove ? [] : [(5, "c")], Pairs(OnDisk("New")));
+        Assert.Equal([(1, "s")], Pairs(OnDisk("Moved")));
+    }
+
+    [Fact]
+    public void ALink_TouchesOnlyItsConnector()
+    {
+        var session = Opened();
+        session.SetFamily(TwoPipes(), false);
+        session.Link(1, "r");
+        session.EditPort(1, session.Glyph.Ports[1] with { Name = "return" });
+        SaveLinks(LinkedTo("Acme", (1, "s"), (2, "port 1")));
+        session.Save(WritePng);
+        Assert.Equal([(1, "s"), (2, "return")], Pairs(OnDisk("Acme")));
+        Assert.Equal(["s", "return"], session.LinkedPorts);
+    }
+
+    [Fact]
+    public void ClearedLinks_AreThoseTheUserSaw()
+    {
+        var session = Opened(LinkedTo("Acme", (1, "s")));
+        session.SetFamily(TwoPipes(), false);
+        session.ClearLinks();
+        SaveLinks(LinkedTo("Acme", (1, "s"), (2, "r")));
+        session.Save(WritePng);
+        Assert.Equal([(2, "r")], Pairs(OnDisk("Acme")));
+    }
+
+    [Fact]
+    public void AFamilySomeoneGaveAnotherSymbol_ComesBackWithWhatTheUserSaw()
+    {
+        var session = Opened(LinkedTo("Acme", (1, "s")));
+        session.SetFamily(TwoPipes(), false);
+        session.Link(1, "r");
+        SaveLinks(new FamilyLink("Acme", "Else") { Connectors = [new(1, "x")] });
+        session.Save(WritePng);
+        Assert.Equal("Unit", OnDisk("Acme").Symbol);
+        Assert.Equal([(1, "s"), (2, "r")], Pairs(OnDisk("Acme")));
+    }
+
+    [Fact]
+    public void ARenameThatConcernsNoLink_WritesNoLinkFile()
+    {
+        var session = Opened();
+        session.EditPort(0, session.Glyph.Ports[0] with { Name = "c" });
+        session.Save(WritePng);
+        Assert.Equal(["Unit.json"], Files());
+    }
+
+    [Fact]
+    public void DroppedLinkChanges_AreForgotten_ButRenamesStillFollow()
+    {
+        var session = Opened(LinkedTo("Acme", (1, "s")));
+        session.SetFamily(TwoPipes(), false);
+        session.Link(1, "r");
+        session.DropLinkChanges();
+        Assert.Equal(["s", null], session.LinkedPorts);
+        Assert.Equal((false, false, false), (session.IsDirty, session.CanUndo, session.CanRedo));
+
+        session.Link(1, "r");
+        session.EditPort(0, session.Glyph.Ports[0] with { Name = "c" });
+        session.Link(0, null);
+        session.SetFamily(TwoPipes(), true);
+        session.Link(1, "port 1"); // Another scope, which stays.
+        session.SetFamily(TwoPipes(), false);
+        session.Undo();
+        session.DropLinkChanges();
+        Assert.Equal(["c", null], session.LinkedPorts);
+        session.Redo();
+        Assert.Equal(["c", null], session.LinkedPorts);
+        session.Save(WritePng);
+        Assert.Equal([(1, "c")], Pairs(OnDisk("Acme")));
+        Assert.Contains((2, "port 1"), Pairs(OnDisk("Acme", "Big")));
+
+        session.SetFamily(null, false);
+        session.DropLinkChanges();
+    }
+
+    [Fact]
+    public void Problem_LooksAtTheDiskOncePerChange_AndSaveLooksAgain()
+    {
+        var session = Session();
+        session.Name = "Mine";
+        Assert.Null(session.Problem);
+        File.WriteAllText(PathOf("Mine.json"), "theirs");
+        Assert.Null(session.Problem);
+        Assert.Throws<FormatException>(() => session.Save(WritePng));
+        Assert.Equal("theirs", File.ReadAllText(PathOf("Mine.json")));
+        Assert.Contains("already a symbol", session.Problem);
+        session.Name = "Mine 2";
+        Assert.Null(session.Problem);
+    }
+
+    // ------------------------------------------------------------ folders that cannot replace files
+
+    [Theory]
+    [InlineData(typeof(IOException), false)]
+    [InlineData(typeof(UnauthorizedAccessException), false)]
+    [InlineData(typeof(PlatformNotSupportedException), false)]
+    [InlineData(typeof(IOException), true)] // Failed halfway, after the old file was moved away.
+    public void WhereReplacingFails_FilesAreMoved_AndStillPutBack(Type error, bool halfway)
+    {
+        void Fail(string temporary, string target, string backup)
+        {
+            if (halfway) File.Move(target, backup);
+            throw (Exception)Activator.CreateInstance(error)!;
+        }
+
+        File.WriteAllText(PathOf("a.json"), "old");
+        var files = new FileSet(_folder, Fail);
+        files.Add("a.json", path => File.WriteAllText(path, "new"));
+        files.Commit();
+        files.CleanUp();
+        Assert.Equal((1, "new"), (Files().Length, File.ReadAllText(PathOf("a.json"))));
+
+        files = new FileSet(_folder, Fail);
+        files.Add("a.json", path => File.WriteAllText(path, "newer"));
+        files.Add("b.json", path => File.WriteAllText(path, "b"));
+        Directory.CreateDirectory(PathOf("b.json")); // In the way of the second file.
+        Assert.ThrowsAny<Exception>(files.Commit);
+        files.CleanUp();
+        Assert.Equal((1, "new"), (Files().Length, File.ReadAllText(PathOf("a.json"))));
+    }
+
+    [Fact]
+    public void AProtectedFile_IsNotReplacedByMovingIt()
+    {
+        File.WriteAllText(PathOf("a.json"), "old");
+        File.SetAttributes(PathOf("a.json"), FileAttributes.ReadOnly);
+        var files = new FileSet(_folder, (_, _, _) => throw new UnauthorizedAccessException());
+        files.Add("a.json", path => File.WriteAllText(path, "new"));
+        Assert.Throws<UnauthorizedAccessException>(files.Commit);
+        files.CleanUp();
+        File.SetAttributes(PathOf("a.json"), FileAttributes.Normal);
+        Assert.Equal((1, "old"), (Files().Length, File.ReadAllText(PathOf("a.json"))));
+    }
 }
