@@ -1,0 +1,42 @@
+using SbPlus.Core.Model;
+
+namespace SbPlus.Core.Symbols.Editing;
+
+/// <summary>One connector of a family, as the symbol window lists it.</summary>
+/// <param name="Id">Revit <c>Connector.Id</c>, or <see cref="UnknownId"/> when only the family itself could be read.</param>
+/// <param name="Description">The connector's description in the family; may be empty.</param>
+/// <param name="System">Its system classification, such as "SupplyHydronic".</param>
+/// <param name="Flow">Which way it flows, seen from the component.</param>
+/// <param name="Origin">Its position in the family, in feet.</param>
+/// <param name="Direction">The way it faces in the family.</param>
+public sealed record FamilyConnector(
+    int Id, string? Description, string? System, PortFlow Flow, Vector3? Origin, Vector3? Direction)
+{
+    /// <summary>Links with this id find their connector by position, then by system.</summary>
+    public const int UnknownId = -1;
+}
+
+/// <summary>A family as the symbol window needs it.</summary>
+/// <param name="Type">The type the connectors were read from, or null when the family has none.</param>
+/// <param name="PlacedCount">How many components of the family the project has.</param>
+/// <param name="OutlineColor">Line colour of its category in Object Styles, "#RRGGBB".</param>
+/// <param name="FillColor">Material colour of its category, "#RRGGBB".</param>
+public sealed record FamilyDetails(
+    string Name, string? Type, IReadOnlyList<string> Types, IReadOnlyList<FamilyConnector> Connectors,
+    int PlacedCount, string? OutlineColor = null, string? FillColor = null);
+
+/// <summary>
+/// Where the symbol window gets families from. Revit implements it; the window only opens from a
+/// command and blocks Revit, so these calls are always made where the Revit API may be used.
+/// </summary>
+public interface IFamilySource
+{
+    /// <summary>Names of the loaded families that have connectors, sorted.</summary>
+    IReadOnlyList<string> Families { get; }
+
+    /// <summary>Family and type of the selected component, or null.</summary>
+    (string Family, string Type)? Selected { get; }
+
+    /// <summary>Reads a family, placed or not. Null when it cannot be read; never throws.</summary>
+    FamilyDetails? Read(string family, string? type = null);
+}

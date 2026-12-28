@@ -35,7 +35,8 @@ public readonly record struct GlyphText(string Format, double X = 0, double Y = 
 
 /// <summary>A picture inside a symbol, centred on (X, Y).</summary>
 /// <param name="File">Full path of the picture, or null to use the component's Revit type image.</param>
-public readonly record struct GlyphImage(string? File, double Width, double Height, double X = 0, double Y = 0);
+/// <param name="Recolor">Whether the picture is a stencil: what is not transparent is drawn in the stroke colour.</param>
+public readonly record struct GlyphImage(string? File, double Width, double Height, double X = 0, double Y = 0, bool Recolor = false);
 
 /// <summary>A connection point, in the symbol's unrotated coordinates.</summary>
 /// <param name="Wide">
