@@ -15,12 +15,16 @@ public class SystemBrowserPlusApp : IExternalApplication
         new(new Guid("7358E844-AE81-48AA-87F8-99B0DF908AE1"));
 
     private static SystemBrowserViewModel? _viewModel;
-    private SettingsStore? _settingsStore;
-    private ThemeService? _themeService;
+    private static SettingsStore? _settingsStore;
+    private static ThemeService? _themeService;
     private Autodesk.Revit.DB.Document? _activeDocument;
 
     /// <summary>What the pane shows. Null when the add-in did not start, or in a hot-reloaded copy of a command.</summary>
     internal static SystemBrowserViewModel? ViewModel => _viewModel;
+
+    /// <summary>Settings and symbols of this session. Null when <see cref="ViewModel"/> is.</summary>
+    internal static SettingsStore? Settings => _settingsStore;
+    internal static ThemeService? Theme => _themeService;
 
     public Result OnStartup(UIControlledApplication application)
     {
@@ -55,14 +59,17 @@ public class SystemBrowserPlusApp : IExternalApplication
     private void OnDocumentOpened(object? sender, DocumentOpenedEventArgs e)
     {
         DebugLog.Write("App", $"DocumentOpened: {e.Document?.Title ?? "(null)"}");
+        // The symbol editor reads families in the background. One the user opens also activates its view.
+        if (e.Document?.IsFamilyDocument == true) return;
         _viewModel?.OnDocumentAvailable();
     }
 
     private void OnDocumentClosing(object? sender, DocumentClosingEventArgs e)
     {
         DebugLog.Write("App", $"DocumentClosing: {e.Document?.Title ?? "(null)"}");
-        if (_activeDocument is not null && _activeDocument.Equals(e.Document))
-            _activeDocument = null;
+        // A document closed in the background, such as a family that was only read, is not the one shown.
+        if (_activeDocument is { IsValidObject: true } active && !active.Equals(e.Document)) return;
+        _activeDocument = null;
         _viewModel?.OnDocumentClosing();
     }
 
@@ -172,6 +179,20 @@ public class SystemBrowserPlusApp : IExternalApplication
         extractData.LargeImage = icon;
         extractData.Image = icon;
         panel.AddItem(extractData);
+
+        var symbolIcon = new System.Windows.Media.Imaging.BitmapImage(
+            new Uri("pack://application:,,,/SbPlus.Revit;component/Resources/icon-symboleditor.png"));
+        panel.AddItem(new PushButtonData(
+            "SymbolEditor",
+            "Symbol\nEditor",
+            Assembly.GetExecutingAssembly().Location,
+            typeof(SymbolEditorCommand).FullName!)
+        {
+            LargeImage = symbolIcon,
+            Image = symbolIcon,
+            ToolTip = "Make schematic symbols and tie the connectors of a family to them.",
+            AvailabilityClassName = typeof(AlwaysAvailable).FullName,
+        });
         DebugLog.Write("App", "Ribbon panel created");
     }
 }
