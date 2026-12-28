@@ -51,8 +51,7 @@ public static class MsaglGraphAdapter
                 EqualLengthTolerance = ds.RiserEqualLengthPercent / 100,
             };
         else if (effective == LayoutDirection.PlumbingRiser)
-            // Everything but the risers themselves runs along its floor.
-            graph.UserData = new ConstructivePlan { Graph = systemGraph, Placer = new PlumbingRiserLayout(), Horizontal = true };
+            graph.UserData = new ConstructivePlan { Graph = systemGraph, Placer = new PlumbingRiserLayout(), Horizontal = true, RunsTurn = true };
         else if (effective == LayoutDirection.ElectricalOneLine)
             graph.UserData = new ConstructivePlan
             {
@@ -142,7 +141,7 @@ public static class MsaglGraphAdapter
                 : LayoutDirection.SugiyamaLeftToRight,
         };
 
-    private static void ApplyNodeStyle(Node msaglNode, NodeSymbolConfig config)
+    internal static void ApplyNodeStyle(Node msaglNode, NodeSymbolConfig config)
     {
         msaglNode.Attr.Shape = MapShape(config.Shape);
         msaglNode.Attr.FillColor = ToMsaglColor(config.FillColor);

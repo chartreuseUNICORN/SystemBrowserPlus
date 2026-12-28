@@ -30,10 +30,29 @@ public class SymbolResolverTests
             Node(NodeKind.InlineComponent, "Pipe Fittings", "Anything", partType)));
 
     [Theory]
+    [InlineData("Coupling - Generic", "Union", SymbolKind.Coupling)]
+    [InlineData("Union Coupling", "Union", SymbolKind.Union)]
+    [InlineData("P-Trap - PVC", "Elbow", SymbolKind.Trap)]
+    [InlineData("Cleanout - PVC", "Cap", SymbolKind.Cleanout)]
+    public void WhatRevitHasNoPartTypeFor_IsKnownByName(string family, string partType, SymbolKind expected) =>
+        Assert.Equal(expected, SymbolResolver.BuiltIn(Node(NodeKind.InlineComponent, "Pipe Fittings", family, partType)));
+
+    [Theory]
     [InlineData("Tee - Generic", SymbolKind.Tee)]
     [InlineData("M_Elbow", SymbolKind.Elbow)]
     [InlineData("SteelTee", SymbolKind.Tee)]
-    [InlineData("Steelwork", SymbolKind.Union)]
+    [InlineData("Steelwork", SymbolKind.Plain)]
+    [InlineData("P-Trap - PVC", SymbolKind.Trap)]
+    [InlineData("PTrap", SymbolKind.Trap)]
+    [InlineData("S_TRAP DWV", SymbolKind.Trap)]
+    [InlineData("Pipe Strap", SymbolKind.Plain)]
+    [InlineData("STRAP", SymbolKind.Plain)]
+    [InlineData("Trap Adapter", SymbolKind.Plain)]
+    [InlineData("Two-Way Cleanout", SymbolKind.Cleanout)]
+    [InlineData("Clean-Out Plug", SymbolKind.Cleanout)]
+    [InlineData("FCO_4in", SymbolKind.Cleanout)]
+    [InlineData("Dielectric Union", SymbolKind.Union)]
+    [InlineData("Flanged Joint", SymbolKind.Coupling)]
     public void Fittings_WithoutPartType_FollowTheName(string family, SymbolKind expected) =>
         Assert.Equal(expected, SymbolResolver.BuiltIn(Node(NodeKind.InlineComponent, "Pipe Fittings", family)));
 
@@ -90,6 +109,31 @@ public class SymbolResolverTests
     [InlineData("Smoke Detector - Duct", SymbolKind.Accessory)]
     public void DuctAccessories_FollowTheFamilyName(string family, SymbolKind expected) =>
         Assert.Equal(expected, SymbolResolver.BuiltIn(Node(NodeKind.Apparatus, "Duct Accessories", family)));
+
+    [Theory]
+    [InlineData(NodeKind.Junction, "Pipe Fittings", "Manifold", "MultiPort")]
+    [InlineData(NodeKind.InlineComponent, "Duct Fittings", "Special Piece", null)]
+    [InlineData(NodeKind.Equipment, "Plumbing Fixtures", "Water Closet - Flush Tank", null)]
+    [InlineData(NodeKind.Equipment, "Plumbing Fixtures", "Toilet-Domestic-Tank", null)]
+    [InlineData(NodeKind.Equipment, "Plumbing Fixtures", "Lavatory - Wall", null)]
+    public void AComponentNothingIsKnownAbout_IsNotDrawnAsAnother(NodeKind kind, string category, string family, string? partType) =>
+        Assert.Equal(SymbolKind.Plain, SymbolResolver.BuiltIn(Node(kind, category, family, partType)));
+
+    [Fact]
+    public void AJunctionWithoutASymbol_IsALabelledBox()
+    {
+        var node = Node(NodeKind.Junction, "Pipe Fittings", "Manifold", "MultiPort");
+        var system = new SystemGraph { SystemTypeName = "DCW", Discipline = Discipline.Piping, Nodes = [node], Edges = [] };
+        var graph = MsaglGraphAdapter.ToDrawingGraph(system, new DisciplineSettings());
+
+        SymbolComposer.Attach(graph, system, new DisciplineSettings());
+
+        var drawn = graph.FindNode("n");
+        Assert.Equal(Microsoft.Msagl.Drawing.Shape.Box, drawn.Attr.Shape);
+        Assert.Equal("(1)", drawn.LabelText);
+        Assert.True(drawn.Label.FontSize > 5);
+        Assert.NotEqual(drawn.Attr.FillColor, drawn.Label.FontColor);
+    }
 
     [Fact]
     public void TapJunction_IsADot_EvenThoughItsCategoryIsPipes()
@@ -199,5 +243,30 @@ public class SymbolResolverTests
             .GetDiscipline(Discipline.Piping);
         Assert.True(old.UseComponentSymbols);
         Assert.Empty(old.ComponentRules);
+    }
+
+    [Fact]
+    public void WhatRevitKnowsTheKindOf_KeepsItsSymbol()
+    {
+        Assert.Equal(SymbolKind.Coupling, SymbolResolver.BuiltIn(Node(NodeKind.InlineComponent, "Pipe Fittings", "Grooved Joint", "PipeMechanicalCoupling")));
+        Assert.Equal(SymbolKind.SupplyDiffuser, SymbolResolver.BuiltIn(Node(NodeKind.Terminal, "Air Terminals", "Displacement Unit")));
+        Assert.Equal(SymbolKind.Tank, SymbolResolver.BuiltIn(Node(NodeKind.Equipment, "Mechanical Equipment", "Self-flushing Tank")));
+        Assert.Equal(SymbolKind.Tank, SymbolResolver.BuiltIn(Node(NodeKind.Equipment, "Plumbing Fixtures", "Flush Tank - Concealed")));
+    }
+
+    [Fact]
+    public void TheBoxOfAnUnknownJunction_KnowsItsLabel()
+    {
+        var node = Node(NodeKind.Junction, "Pipe Fittings", "Thingamajig");
+        var system = new SystemGraph { SystemTypeName = "Test", Discipline = Discipline.Piping, SystemIds = [], RootNodeId = node.Id, Nodes = [node], Edges = [] };
+        var settings = new DisciplineSettings
+        {
+            CategoryOverrides = new() { ["Pipe Fittings"] = new CategorySymbolConfig { LabelFormat = "{Mark}" } },
+        };
+        var drawing = MsaglGraphAdapter.ToDrawingGraph(system, settings);
+        SymbolComposer.Attach(drawing, system, settings);
+
+        // The pane fills in the mark later, with this label and not the hidden one of a junction.
+        Assert.Equal("{Mark}", SymbolPlacement.Of(drawing.FindNode(node.Id))!.OwnLabel!.Format);
     }
 }

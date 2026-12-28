@@ -14,7 +14,11 @@ public enum SymbolKind
     Cross,
     Reducer,
     Union,
+    /// <summary>A joint that only makes the pipe longer: a coupling, a pair of flanges, an offset.</summary>
+    Coupling,
     Cap,
+    Trap,
+    Cleanout,
 
     // Valves and pipe accessories
     GateValve,

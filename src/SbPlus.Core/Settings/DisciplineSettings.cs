@@ -56,5 +56,12 @@ public sealed record DisciplineSettings
     /// <summary>Per-component symbol, snap and run-in rules; earlier rules win.</summary>
     public List<ComponentRule> ComponentRules { get; init; } = [];
 
+    /// <summary>
+    /// Fittings that stay visible where fittings are folded into lines, even without a symbol from the user:
+    /// Revit part types, parts of a family or type name, or "Trap", "Cleanout" and "Union". Null means the
+    /// default list (see <see cref="SbPlus.Core.Layout.ShownFittings"/>); an empty list folds them all.
+    /// </summary>
+    public List<string>? ShownFittings { get; init; }
+
     public OneLineSettings OneLine { get; init; } = new();
 }

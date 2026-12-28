@@ -4,11 +4,11 @@ using SbPlus.Core.Riser;
 namespace SbPlus.Core.Layout.Constructive;
 
 /// <summary>
-/// Riser diagram for plumbing: domestic water, sanitary, vent and fire protection. The vertical
-/// axis is the building itself: a node sits on the row of the level its element belongs to,
-/// risers are vertical columns of nodes stacked through those rows, and everything else hangs off
-/// a riser as a horizontal branch on its own level, fixtures ending up furthest from the stack
-/// because they are furthest along the run.
+/// Riser diagram for plumbing: domestic water, sanitary, vent and fire protection. The vertical axis
+/// is the building itself: every component stands above the floor line of its level. On a floor the
+/// pipe that goes straight on runs to the right and its branches turn off square, as in the duct
+/// drawing (<see cref="RunTree"/>); a branch is itself a straight pipe with branches. A pipe between
+/// two floors is a vertical line.
 /// <para>
 /// Hydronic systems have a drawing of their own, <see cref="RiserDiagram"/>, with other rules.
 /// </para>
@@ -17,13 +17,12 @@ namespace SbPlus.Core.Layout.Constructive;
 /// deterministic and independent of node/edge insertion order. The complete rule set is written
 /// down in <c>docs/design/plumbing-riser-layout.md</c>; keep the two in step.
 /// </para>
-/// <para>
-/// Y points up: the lowest level in <see cref="SystemGraph.Levels"/> has its row at y = 0 and each
-/// level above it is one uniform row step higher.
-/// </para>
 /// </summary>
 public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : INodePlacer
 {
+    /// <summary>Half the room kept for a vertical pipe that passes other components.</summary>
+    private const double LineHalf = 4;
+
     private readonly PlumbingRiserOptions _options = options ?? new PlumbingRiserOptions();
 
     /// <summary>A placed node with its size.</summary>
@@ -46,21 +45,37 @@ public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : 
             .ThenBy(l => l.ElementId)
             .ToList();
 
-        var adjacency = BuildAdjacency(graph);
-        var levelOf = ResolveLevels(graph, levels, adjacency);
+        var levelOf = ResolveLevels(graph, levels, BuildAdjacency(graph));
+        var piece = PlaceParts(graph, levelOf, sizes);
 
-        double tallest = sizes.Values.Max(s => s.Height);
-        double rowStep = Math.Max(_options.LevelGap, tallest + _options.MinClearance);
+        // A floor is as high as what stands on it needs, and the line runs below all of that, so it
+        // is never mistaken for a pipe.
+        var floors = new double[levels.Count];
+        var rows = new double[levels.Count];
+        var onLevel = piece.Nodes.GroupBy(n => n.Level).ToDictionary(g => g.Key, g => (
+            Bottom: g.Min(n => n.Y - sizes[n.Id].Height / 2), Top: g.Max(n => n.Y + sizes[n.Id].Height / 2)));
+        double y = 0;
+        for (var level = 0; level < levels.Count; level++)
+        {
+            var (bottom, top) = onLevel.GetValueOrDefault(level);
+            floors[level] = y;
+            rows[level] = y + _options.MinClearance / 2 - bottom;
+            y += Math.Max(_options.LevelGap, top - bottom + _options.MinClearance);
+        }
 
-        var boxes = PlaceOnLevels(graph, levelOf, adjacency, sizes, rowStep);
+        var boxes = piece.Nodes
+            .Select(n => new Box(n.Id, n.X, rows[n.Level] + n.Y, sizes[n.Id].Width, sizes[n.Id].Height))
+            .OrderBy(b => b.NodeId, StringComparer.Ordinal)
+            .ToList();
         boxes.AddRange(StackUnplaced(graph, sizes, boxes));
 
-        // Components stand above their floor line, so it is never mistaken for a pipe along the row.
-        double floorDrop = (tallest + _options.MinClearance) / 2;
         double left = boxes.Min(b => b.Left), right = boxes.Max(b => b.Right);
         return new Placement(
             [.. boxes.Select(b => new PlacedNode(b.NodeId, b.X, b.Y))],
-            [.. levels.Select((l, i) => new FloorLine(l.Name, left, right, i * rowStep - floorDrop))]);
+            [.. levels.Select((l, i) => new FloorLine(l.Name, left, right, floors[i]))])
+        {
+            Leaving = piece.Leaving.GroupBy(l => (l.From, l.To)).ToDictionary(g => g.Key, g => (g.Last().X, g.Last().Y)),
+        };
     }
 
     // ---------------------------------------------------------------- levels
@@ -153,317 +168,318 @@ public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : 
 
     // ---------------------------------------------------------------- placement
 
-    /// <summary>One node that is not a column anchor, and where its rules want it drawn.</summary>
-    private readonly record struct Occupant(
-        string NodeId,
-        int LevelIndex,
-        int GapIndex,
-        int Tier,
-        double Rank,
-        double Offset,
-        double Fraction,
-        long ElementId)
+    /// <summary>
+    /// Part of the drawing, relative to the point it hangs on. On its own floor it is a box. On every
+    /// other floor it reaches, through the vertical pipes in it, it takes the width of a column.
+    /// </summary>
+    private sealed class Piece
     {
-        /// <summary>True for a node placed proportionally between two riser columns.</summary>
-        public bool IsBetween => Tier == 2;
+        /// <summary>Y is on the node's own floor. The nodes of another pipe along a floor stay on it when this piece moves or turns.</summary>
+        public List<(string Id, double X, double Y, int Level, bool Settled)> Nodes { get; } = [];
+
+        /// <summary>The direction, Y up, in which a pipe leaves a node, where that is not towards the node it goes to.</summary>
+        public List<(string From, string To, double X, double Y, bool Settled)> Leaving { get; } = [];
+
+        public double Left = double.PositiveInfinity, Right = double.NegativeInfinity;
+        public double Bottom = double.PositiveInfinity, Top = double.NegativeInfinity;
+
+        /// <summary>What is taken from top to bottom of a floor, which can be this piece's own floor again.</summary>
+        public Dictionary<int, (double Left, double Right)> Columns { get; } = [];
+
+        public void Cover(double left, double right, double bottom, double top)
+        {
+            Left = Math.Min(Left, left);
+            Right = Math.Max(Right, right);
+            Bottom = Math.Min(Bottom, bottom);
+            Top = Math.Max(Top, top);
+        }
+
+        public void CoverColumn(int level, double left, double right)
+        {
+            if (Columns.TryGetValue(level, out var had)) (left, right) = (Math.Min(left, had.Left), Math.Max(right, had.Right));
+            Columns[level] = (left, right);
+        }
+
+        /// <summary>Adds another piece, moved, and turned over when a scale is -1.</summary>
+        public void Add(Piece other, double x, double y, int scaleX = 1, int scaleY = 1)
+        {
+            foreach (var n in other.Nodes)
+                Nodes.Add(n with { X = x + scaleX * n.X, Y = n.Settled ? n.Y : y + scaleY * n.Y });
+            foreach (var l in other.Leaving)
+                Leaving.Add(l with { X = scaleX * l.X, Y = l.Settled ? l.Y : scaleY * l.Y });
+            if (other.Right >= other.Left)
+            {
+                double a = x + scaleX * other.Left, b = x + scaleX * other.Right, c = y + scaleY * other.Bottom, d = y + scaleY * other.Top;
+                Cover(Math.Min(a, b), Math.Max(a, b), Math.Min(c, d), Math.Max(c, d));
+            }
+
+            foreach (var (level, column) in other.Columns)
+            {
+                double a = x + scaleX * column.Left, b = x + scaleX * column.Right;
+                CoverColumn(level, Math.Min(a, b), Math.Max(a, b));
+            }
+        }
     }
 
-    /// <summary>
-    /// Turns the level rows and the riser columns into coordinates. See the design note for the
-    /// rules; the mechanics are: every node lands either on a column (a riser stack's x, or the
-    /// seed of a level island that touches no riser) or in the <b>gap</b> between two adjacent
-    /// columns; gaps are then made wide enough for the busiest level's occupants; and each
-    /// gap's occupants are finally swept left to right at no less than one step apart. Because
-    /// a gap is sized for its own occupant count and every desired position is clamped inside
-    /// it, a node can never be pushed onto the next column: no two boxes on a level overlap.
-    /// </summary>
-    private List<Box> PlaceOnLevels(
-        SystemGraph graph, Dictionary<string, int> levelOf,
-        Dictionary<string, List<string>> adjacency,
-        IReadOnlyDictionary<string, (double Width, double Height)> sizes, double rowStep)
+    /// <summary>Everything that has a level, the separate parts of the system beside each other.</summary>
+    private Piece PlaceParts(
+        SystemGraph graph, Dictionary<string, int> levelOf, IReadOnlyDictionary<string, (double Width, double Height)> sizes)
     {
-        var placements = new List<Box>(graph.Nodes.Count);
-        if (levelOf.Count == 0) return placements;
-
-        var nodesById = new Dictionary<string, SysNode>(StringComparer.Ordinal);
-        foreach (var node in graph.Nodes) nodesById.TryAdd(node.Id, node);
-
-        double maxWidth = sizes.Values.Select(s => s.Width).DefaultIfEmpty(0).Max();
-        double step = Math.Max(_options.BranchSpacing, maxWidth + _options.MinClearance);
-
-        var discovery = DiscoveryOrder(graph, adjacency, levelOf, nodesById);
-        var stackOf = BuildStacks(graph, levelOf, discovery, out int columnCount);
-
-        // columnOf: every node that owns a column x outright — a riser stack member, or the
-        // seed of a level island with no riser in it.
-        var columnOf = new Dictionary<string, int>(StringComparer.Ordinal);
-        var occupants = new List<Occupant>();
-
-        // Which stack nodes a riser edge reaches from above and from below, so a stack that has
-        // several nodes on one level still draws a straight vertical line through them.
-        var (up, down) = RiserDegrees(graph, levelOf);
-
-        var byLevel = levelOf
-            .GroupBy(kv => kv.Value)
-            .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList());
-
-        // One anchor per (level, stack), decided before any component is walked: a stack can
-        // reach a level through two branch runs that never meet on it, and both halves must
-        // still share the one column x rather than each claiming it.
-        var extrasSpan = new Dictionary<(int Level, int Stack), double>();
-        foreach (var levelIndex in byLevel.Keys.OrderBy(k => k))
+        var tree = new RunTree(graph with
         {
-            foreach (var group in byLevel[levelIndex]
-                .Where(stackOf.ContainsKey)
-                .GroupBy(id => stackOf[id])
-                .OrderBy(g => g.Key))
+            RootNodeId = graph.RootNodeId ?? SystemStart.Find(graph),
+            Nodes = [.. graph.Nodes.Where(n => levelOf.ContainsKey(n.Id))],
+        }, levelOf);
+
+        var all = new Piece();
+        foreach (var root in tree.Roots)
+        {
+            var part = Column(root, -1);
+            var x = all.Columns.Count == 0 ? 0 : Push(all, part, -1, double.NegativeInfinity, 1, 3 * _options.BranchGap);
+            all.Add(part, x, 0);
+        }
+
+        return all;
+
+        bool IsOn(string? id, int level) => id is not null && levelOf[id] == level;
+
+        // What hangs on a vertical pipe at x = 0, with the floor it arrives on given the full width of
+        // what stands there. The pipe itself passes the floors in between.
+        Piece Column(string first, int from)
+        {
+            var level = levelOf[first];
+            var floor = Along(first, level, -sizes[first].Width / 2, arrives: true);
+            var column = new Piece();
+            foreach (var n in floor.Nodes) column.Nodes.Add(n with { Settled = true });
+            foreach (var l in floor.Leaving) column.Leaving.Add(l with { Settled = true });
+            foreach (var (other, taken) in floor.Columns) column.CoverColumn(other, taken.Left, taken.Right);
+            column.CoverColumn(level, floor.Left, floor.Right);
+            for (var between = Math.Min(from, level) + 1; from >= 0 && between < Math.Max(from, level); between++)
+                column.CoverColumn(between, -LineHalf, LineHalf);
+            return column;
+        }
+
+        // How far to go in a direction until a piece is clear of what is placed. Boxes on the floor
+        // itself are kept apart by the caller, who knows which of them are above and below each other.
+        double Push(Piece placed, Piece piece, int level, double x, int direction, double gap)
+        {
+            foreach (var (other, column) in piece.Columns)
             {
-                var ordered = group
-                    .OrderBy(id => nodesById[id].ElementId)
-                    .ThenBy(id => id, StringComparer.Ordinal)
-                    .ToList();
+                if (placed.Columns.TryGetValue(other, out var taken)) Clear(taken, column);
+                if (other == level && placed.Right >= placed.Left) Clear((placed.Left, placed.Right), column);
+            }
 
-                // The continuity node — riser above AND below — holds the column, so the stack
-                // is a straight line and the tees beside it stand off to the right.
-                var anchor = ordered.FirstOrDefault(id => up.Contains(id) && down.Contains(id))
-                    ?? ordered[0];
+            if (piece.Right >= piece.Left && placed.Columns.TryGetValue(level, out var here)) Clear(here, (piece.Left, piece.Right));
+            return double.IsInfinity(x) ? 0 : x;
 
-                columnOf[anchor] = group.Key;
-
-                int i = 0;
-                foreach (var id in ordered)
+            void Clear((double Left, double Right) taken, (double Left, double Right) column)
+            {
+                if (x + column.Left >= taken.Right + gap - 1e-9 || x + column.Right <= taken.Left - gap + 1e-9)
                 {
-                    if (string.Equals(id, anchor, StringComparison.Ordinal)) continue;
-
-                    i++;
-                    occupants.Add(new Occupant(
-                        id, levelIndex, group.Key, Tier: 0, Rank: i,
-                        Offset: i * _options.InlineSpacing, Fraction: 0,
-                        nodesById[id].ElementId));
+                    // Clear on the near side is not enough: the pieces in between may be in the way.
+                    if (direction > 0 ? x + column.Left >= taken.Right : x + column.Right <= taken.Left) return;
                 }
 
-                extrasSpan[(levelIndex, group.Key)] = i * _options.InlineSpacing;
+                x = direction > 0 ? Math.Max(x, taken.Right + gap - column.Left) : Math.Min(x, taken.Left - gap - column.Right);
             }
         }
 
-        foreach (var levelIndex in byLevel.Keys.OrderBy(k => k))
+        // A straight pipe to the right along a floor, with everything on it. Its row is y = 0 and
+        // nothing on this floor comes left of start, except what turns off to the left where it arrives.
+        Piece Along(string first, int level, double start, bool arrives)
         {
-            var members = new HashSet<string>(byLevel[levelIndex], StringComparer.Ordinal);
-            List<string> SameLevel(string id) => [.. adjacency[id].Where(members.Contains)];
+            var run = new List<string> { first };
+            for (var next = Next(first, arrives); next is not null; next = Next(next, false)) run.Add(next);
 
-            foreach (var component in Components(byLevel[levelIndex], SameLevel, discovery))
+            // A riser goes on up or down; the pipe along the floor is then its largest branch. So it is
+            // where the model does not say, because pipes turn up and down at tees more than at elbows.
+            string? Next(string id, bool isRiser) => IsOn(tree.Straight(id), level) ? tree.Straight(id)
+                : isRiser || tree.IsGuess(id) ? tree.Children(id).Where(c => IsOn(c, level)).OrderByDescending(tree.Size).FirstOrDefault()
+                : null;
+
+            var result = new Piece();
+            var clear = run.Max(id => sizes[id].Height) / 2 + _options.BranchGap;
+            double above = start - _options.BranchGap, below = above, end = 0;
+            for (var i = 0; i < run.Count; i++)
             {
-                var stacks = component
-                    .Where(stackOf.ContainsKey)
-                    .GroupBy(id => stackOf[id])
-                    .OrderBy(g => g.Key)
-                    .ToList();
+                var id = run[i];
+                var (width, height) = sizes[id];
+                var isEntry = i == 0 && arrives;
+                var x = i == 0 ? start + width / 2 : end + _options.RunGap + width / 2;
+                if (i > 0 && result.Columns.TryGetValue(level, out var full)) x = Math.Max(x, full.Right + _options.BranchGap + width / 2);
 
-                if (stacks.Count == 0)
+                var up = new List<Piece>();
+                var down = new List<Piece>();
+                var later = new List<(Piece Piece, bool Up)>();
+                Piece? toLeft = null;
+                foreach (var child in tree.Children(id).OrderBy(c => IsOn(c, level)).ThenByDescending(tree.Size))
                 {
-                    // A level island with no riser in it: it still gets a column of its own, to
-                    // the right of every riser, so it is drawn and reads as separate.
-                    int column = columnCount++;
-                    var seed = component
-                        .OrderByDescending(id => adjacency[id].Count)
-                        .ThenBy(id => nodesById[id].ElementId)
-                        .ThenBy(id => id, StringComparer.Ordinal)
-                        .First();
+                    if (i + 1 < run.Count && child == run[i + 1]) continue;
 
-                    columnOf[seed] = column;
-                    AddChain(
-                        component.Where(id => !string.Equals(id, seed, StringComparison.Ordinal)),
-                        Hops([seed], SameLevel), column, levelIndex, baseOffset: 0);
-                    continue;
-                }
-
-                var loose = component.Where(id => !stackOf.ContainsKey(id)).ToList();
-                if (loose.Count == 0) continue;
-
-                if (stacks.Count == 1)
-                {
-                    int column = stacks[0].Key;
-                    AddChain(loose, Hops(stacks[0], SameLevel), column, levelIndex,
-                        baseOffset: extrasSpan[(levelIndex, column)]);
-                    continue;
-                }
-
-                // Two or more risers joined on this level. A node is drawn BETWEEN two of them
-                // only when it is actually on the run from one to the other — d(A,n) + d(n,B)
-                // is the whole distance d(A,B) — and hangs off its nearest riser otherwise, so
-                // a fixture on a branch past the second riser is not dragged back between them.
-                var hops = stacks.ToDictionary(g => g.Key, g => Hops(g, SameLevel));
-                var reach = new Dictionary<(int A, int B), int>();
-                foreach (var a in stacks)
-                {
-                    foreach (var b in stacks)
+                    if (!IsOn(child, level))
                     {
-                        if (a.Key == b.Key) continue;
-
-                        var distance = b
-                            .Where(id => hops[a.Key].ContainsKey(id))
-                            .Select(id => hops[a.Key][id])
-                            .DefaultIfEmpty(int.MaxValue)
-                            .Min();
-
-                        reach[(a.Key, b.Key)] = distance;
-                    }
-                }
-
-                // (Id, Left, Right, T, DLeft); Left == Right means "an ordinary branch off that
-                // riser", and T is then unused.
-                var between = new List<(string Id, int Left, int Right, double T, int DLeft)>();
-
-                foreach (var id in loose)
-                {
-                    var reachable = hops
-                        .Where(kv => kv.Value.ContainsKey(id))
-                        .Select(kv => (Column: kv.Key, Hop: kv.Value[id]))
-                        .OrderBy(t => t.Hop)
-                        .ThenBy(t => t.Column)
-                        .ToList();
-
-                    if (reachable.Count == 0) continue;
-
-                    var first = reachable[0];
-                    var second = reachable
-                        .Skip(1)
-                        .Where(t => reach.TryGetValue((first.Column, t.Column), out var d)
-                            && d != int.MaxValue
-                            && first.Hop + t.Hop == d)
-                        .Select(t => (int?)t.Column)
-                        .FirstOrDefault();
-
-                    if (second is null)
-                    {
-                        between.Add((id, first.Column, first.Column, 0, first.Hop));
+                        var isUp = levelOf[child] > level;
+                        var riser = Riser(id, child, level);
+                        // The pipe itself turns up or down here: it does so past the component.
+                        if (!isEntry && child == tree.Straight(id) && !tree.IsGuess(id))
+                        {
+                            riser.Leaving.Add((id, child, 1, 0, false));
+                            later.Add((riser, isUp));
+                        }
+                        else TakeOr(isUp ? up : down, riser, isUp);
                         continue;
                     }
 
-                    int other = hops[second.Value][id];
-                    int left = Math.Min(first.Column, second.Value);
-                    int right = Math.Max(first.Column, second.Value);
-                    int dLeft = left == first.Column ? first.Hop : other;
-                    int dRight = right == first.Column ? first.Hop : other;
-
-                    between.Add((id, left, right, (double)dLeft / (dLeft + dRight), dLeft));
-                }
-
-                foreach (var group in between
-                    .Where(b => b.Left == b.Right)
-                    .GroupBy(b => b.Left)
-                    .OrderBy(g => g.Key))
-                {
-                    AddChain(
-                        group.Select(b => b.Id),
-                        group.ToDictionary(b => b.Id, b => b.DLeft, StringComparer.Ordinal),
-                        group.Key, levelIndex, baseOffset: extrasSpan[(levelIndex, group.Key)]);
-                }
-
-                foreach (var group in between
-                    .Where(b => b.Left != b.Right)
-                    .GroupBy(b => (b.Left, b.Right))
-                    .OrderBy(g => g.Key.Left).ThenBy(g => g.Key.Right))
-                {
-                    var ordered = group
-                        .OrderBy(b => b.T)
-                        .ThenBy(b => b.DLeft)
-                        .ThenBy(b => nodesById[b.Id].ElementId)
-                        .ThenBy(b => b.Id, StringComparer.Ordinal)
-                        .ToList();
-
-                    int span = group.Key.Right - group.Key.Left;
-                    for (int j = 0; j < ordered.Count; j++)
+                    if (isEntry && i + 1 < run.Count && toLeft is null && tree.Arrives(id))
                     {
-                        // Evenly spaced across the whole span, then expressed as "which gap, and
-                        // how far into it", so a gap can be sized before any x is known.
-                        double scaled = (j + 1.0) / (ordered.Count + 1) * span;
-                        int gap = group.Key.Left + Math.Min((int)Math.Floor(scaled), span - 1);
-
-                        occupants.Add(new Occupant(
-                            ordered[j].Id, levelIndex, gap, Tier: 2, Rank: scaled, Offset: 0,
-                            Fraction: scaled - (gap - group.Key.Left),
-                            nodesById[ordered[j].Id].ElementId));
+                        toLeft = Along(child, level, width / 2 + _options.RunGap, arrives: false);
+                        continue;
                     }
+
+                    var isAbove = up.Count == 0 || down.Count > 0;
+                    TakeOr(isAbove ? up : down, Across(child, level, clear, isAbove ? 1 : -1), isAbove);
+                }
+
+                void TakeOr(List<Piece> side, Piece piece, bool isUp)
+                {
+                    var opposite = side == up ? down : up;
+                    var together = new Piece();
+                    foreach (var other in opposite) together.Add(other, 0, 0);
+                    if (side.Count == 0 && !piece.Columns.ContainsKey(level) && !SharesColumn(together, piece)) side.Add(piece);
+                    else later.Add((piece, isUp));
+                }
+
+                // What hangs on the component moves it along until there is room above and below.
+                for (var moved = true; moved;)
+                {
+                    var was = x;
+                    foreach (var piece in up) x = Math.Max(Push(result, piece, level, x, 1, _options.BranchGap), above + _options.BranchGap - piece.Left);
+                    foreach (var piece in down) x = Math.Max(Push(result, piece, level, x, 1, _options.BranchGap), below + _options.BranchGap - piece.Left);
+                    moved = i > 0 && x > was + 1e-9;
+                    if (i == 0 && arrives) x = 0;
+                }
+
+                result.Nodes.Add((id, x, 0, level, false));
+                foreach (var piece in up) (above, _) = (x + piece.Right, Put(piece, x, true));
+                foreach (var piece in down) (below, _) = (x + piece.Right, Put(piece, x, false));
+                result.Cover(x - width / 2, x + width / 2, -height / 2, height / 2);
+                end = x + width / 2;
+
+                if (toLeft is not null)
+                {
+                    var mirrored = new Piece();
+                    mirrored.Add(toLeft, 0, 0, -1);
+                    // Beside everything that hangs on this component, which can reach over the pipe to the left.
+                    var free = up.Concat(down).Select(p => x + p.Left - _options.BranchGap).Append(x - width / 2 - _options.RunGap).Min();
+                    result.Add(mirrored, Push(result, mirrored, level, Math.Min(x, free - mirrored.Right), -1, _options.BranchGap), 0);
+                }
+
+                // No connection point is left for these, so their lines bend.
+                foreach (var (piece, isUp) in later)
+                {
+                    var at = Math.Max(end + _options.RunGap / 2 + LineHalf, (isUp ? above : below) + _options.BranchGap - piece.Left);
+                    at = Push(result, piece, level, at, 1, _options.BranchGap);
+                    Put(piece, at, isUp);
+                    if (isUp) above = at + piece.Right;
+                    else below = at + piece.Right;
                 }
             }
-        }
 
-        // Gap widths: wide enough for the busiest level's occupants, plus one step of clearance
-        // before the next column.
-        var counts = new int[Math.Max(columnCount, 1)];
-        foreach (var group in occupants.GroupBy(o => (o.GapIndex, o.LevelIndex)))
-            counts[group.Key.GapIndex] = Math.Max(counts[group.Key.GapIndex], group.Count());
+            return result;
 
-        var x = new double[Math.Max(columnCount, 1)];
-        for (int c = 1; c < columnCount; c++)
-            x[c] = x[c - 1] + Math.Max(_options.RiserSpacing, (counts[c - 1] + 1) * step);
-
-        foreach (var (nodeId, column) in columnOf)
-            placements.Add(BoxAt(nodeId, x[column], levelOf[nodeId] * rowStep));
-
-        foreach (var group in occupants
-            .GroupBy(o => (o.GapIndex, o.LevelIndex))
-            .OrderBy(g => g.Key.GapIndex).ThenBy(g => g.Key.LevelIndex))
-        {
-            int gap = group.Key.GapIndex;
-            double left = x[gap];
-            bool last = gap >= columnCount - 1;
-            double width = last ? 0 : x[gap + 1] - left;
-
-            // Left to right by where the rules want each node, with the tier breaking a tie:
-            // a branch node's wish is its hop distance out from the riser, a between node's is
-            // how far along the run from one riser to the next it sits.
-            var ordered = group
-                .Select(o => (Occupant: o, Desired: left + (o.IsBetween ? o.Fraction * width : o.Offset)))
-                .OrderBy(t => t.Desired)
-                .ThenBy(t => t.Occupant.Tier)
-                .ThenBy(t => t.Occupant.Rank)
-                .ThenBy(t => t.Occupant.ElementId)
-                .ThenBy(t => t.Occupant.NodeId, StringComparer.Ordinal)
-                .ToList();
-
-            double cursor = left;
-            for (int i = 0; i < ordered.Count; i++)
+            bool Put(Piece piece, double x, bool isUp)
             {
-                // Each slot may reach at most far enough that the slots still to come, one step
-                // apart each, all fit before the next column: with the gap sized for the busiest
-                // level nothing can ever be pushed onto that column.
-                double ceiling = last
-                    ? double.MaxValue
-                    : left + (counts[gap] - ordered.Count + 1 + i) * step;
-
-                cursor = Math.Min(Math.Max(cursor + step, ordered[i].Desired), ceiling);
-                placements.Add(BoxAt(ordered[i].Occupant.NodeId, cursor, ordered[i].Occupant.LevelIndex * rowStep));
+                result.Add(piece, x, 0, 1, isUp ? 1 : -1);
+                return isUp;
             }
         }
 
-        return [.. placements.OrderBy(p => p.NodeId, StringComparer.Ordinal)];
-
-        Box BoxAt(string id, double atX, double atY) => new(id, atX, atY, sizes[id].Width, sizes[id].Height);
-
-        // A level branch: ordered by hops from the riser it hangs off, then by element id, and
-        // stepped out to the right one slot at a time. Ordering by hop first is what puts the
-        // fixtures — always the far end of a run — furthest from the stack.
-        void AddChain(
-            IEnumerable<string> ids, Dictionary<string, int> hops, int column, int levelIndex,
-            double baseOffset)
+        // A straight pipe up from a floor's own pipe, away from it (down when direction is -1; the
+        // caller turns it over). Branches go to the left and right.
+        Piece Across(string first, int level, double start, int direction)
         {
-            var ordered = ids
-                .Where(hops.ContainsKey)
-                .OrderBy(id => hops[id])
-                .ThenBy(id => nodesById[id].ElementId)
-                .ThenBy(id => id, StringComparer.Ordinal)
-                .ToList();
+            var run = new List<string>();
+            for (var next = first; IsOn(next, level); next = tree.Straight(next)!) run.Add(next);
 
-            foreach (var id in ordered)
+            var result = new Piece();
+            // A pipe that goes on to another floor stays in line, so everything beside it makes room there.
+            var onward = tree.Straight(run[^1]) is { } last && Math.Sign(levelOf[last] - level) == direction ? last : null;
+            if (onward is not null)
             {
-                occupants.Add(new Occupant(
-                    id, levelIndex, column, Tier: 1, Rank: hops[id],
-                    Offset: baseOffset + hops[id] * _options.BranchSpacing, Fraction: 0,
-                    nodesById[id].ElementId));
+                var riser = Riser(run[^1], onward, level);
+                // What comes back down to this floor cannot stand in line with the pipe.
+                if (riser.Columns.ContainsKey(level)) onward = null;
+                else result.Add(riser, 0, 0);
             }
+
+            var clear = run.Max(id => sizes[id].Width) / 2 + _options.BranchGap;
+            double toLeft = start - _options.BranchGap, toRight = toLeft, end = 0;
+            for (var i = 0; i < run.Count; i++)
+            {
+                var id = run[i];
+                var (width, height) = sizes[id];
+                var y = i == 0 ? start + height / 2 : end + _options.RunGap + height / 2;
+
+                var sides = new List<(Piece Piece, bool Left, bool First)>();
+                foreach (var child in tree.Children(id).OrderByDescending(tree.Size))
+                {
+                    if (child == onward || i + 1 < run.Count && child == run[i + 1]) continue;
+                    Piece piece;
+                    if (IsOn(child, level))
+                    {
+                        piece = Along(child, level, clear, arrives: false);
+                    }
+                    else
+                    {
+                        // Beside the pipe, and up or down from there.
+                        var turned = new Piece();
+                        turned.Leaving.Add((id, child, 1, 0, false));
+                        piece = Riser(id, child, level);
+                        turned.Add(piece, clear - Math.Min(piece.Left, piece.Columns.Values.Min(c => c.Left)), 0);
+                        piece = turned;
+                    }
+
+                    bool usedLeft = sides.Any(s => s.Left), usedRight = sides.Any(s => !s.Left);
+                    var isLeft = usedRight && !usedLeft || usedLeft == usedRight && toLeft < toRight;
+                    var isFirst = isLeft ? !usedLeft : !usedRight;
+                    sides.Add((piece, isLeft, isFirst));
+                    if (isFirst) y = Math.Max(y, (isLeft ? toLeft : toRight) + _options.BranchGap - Low(piece));
+                }
+
+                result.Nodes.Add((id, 0, y, level, false));
+                result.Cover(-width / 2, width / 2, y - height / 2, y + height / 2);
+                end = y + height / 2;
+
+                foreach (var (piece, isLeft, isFirst) in sides)
+                {
+                    var at = isFirst ? y : Math.Max(y, (isLeft ? toLeft : toRight) + _options.BranchGap - Low(piece));
+                    var placed = new Piece();
+                    placed.Add(piece, 0, 0, isLeft ? -1 : 1, direction);
+                    result.Add(placed, Push(result, placed, level, 0, isLeft ? -1 : 1, _options.BranchGap), at);
+                    var high = at + (double.IsInfinity(placed.Top) ? LineHalf : placed.Top);
+                    if (isLeft) toLeft = high;
+                    else toRight = high;
+                }
+
+                // Turned over with the rest when the pipe runs down, so that its own branches do not.
+                double Low(Piece piece) => double.IsInfinity(piece.Bottom) ? -LineHalf : direction > 0 ? piece.Bottom : -piece.Top;
+            }
+
+            return result;
         }
+
+        // A pipe to another floor, with everything on it. On this floor it is only a line.
+        Piece Riser(string parent, string child, int level)
+        {
+            var riser = Column(child, level);
+            // Straight into the component there, also when the pipe turns before it gets under it.
+            riser.Leaving.Add((child, parent, 0, Math.Sign(level - levelOf[child]), true));
+            riser.Cover(-LineHalf, LineHalf, 0, 0);
+            return riser;
+        }
+
+        static bool SharesColumn(Piece a, Piece b) => b.Columns.Any(c =>
+            a.Columns.TryGetValue(c.Key, out var had) && c.Value.Left < had.Right && c.Value.Right > had.Left);
     }
 
     // ---------------------------------------------------------------- graph helpers
@@ -486,202 +502,6 @@ public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : 
         return sets.ToDictionary(kv => kv.Key, kv => kv.Value.ToList(), StringComparer.Ordinal);
     }
 
-    /// <summary>
-    /// Breadth-first discovery index per node, started at the root — <see cref="SystemGraph.RootNodeId"/>
-    /// when it names a real node, otherwise the busiest node on the lowest occupied level (the
-    /// building drain of a sanitary graph, the service entry of a supply one). Everything the
-    /// root cannot reach is discovered afterwards in element-id order. This is the order riser
-    /// columns are laid out left to right in.
-    /// </summary>
-    private static Dictionary<string, int> DiscoveryOrder(
-        SystemGraph graph, Dictionary<string, List<string>> adjacency,
-        Dictionary<string, int> levelOf, Dictionary<string, SysNode> nodesById)
-    {
-        var order = new Dictionary<string, int>(StringComparer.Ordinal);
-
-        var seeds = new List<string>();
-        if (graph.RootNodeId is not null && nodesById.ContainsKey(graph.RootNodeId))
-        {
-            seeds.Add(graph.RootNodeId);
-        }
-        else if (levelOf.Count > 0)
-        {
-            int lowest = levelOf.Values.Min();
-            var candidate = levelOf
-                .Where(kv => kv.Value == lowest)
-                .Select(kv => kv.Key)
-                .OrderByDescending(id => adjacency[id].Count)
-                .ThenBy(id => nodesById[id].ElementId)
-                .ThenBy(id => id, StringComparer.Ordinal)
-                .FirstOrDefault();
-
-            if (candidate is not null) seeds.Add(candidate);
-        }
-
-        seeds.AddRange(graph.Nodes
-            .OrderBy(n => n.ElementId)
-            .ThenBy(n => n.Id, StringComparer.Ordinal)
-            .Select(n => n.Id));
-
-        foreach (var seed in seeds)
-        {
-            if (order.ContainsKey(seed)) continue;
-
-            var queue = new Queue<string>();
-            order[seed] = order.Count;
-            queue.Enqueue(seed);
-
-            while (queue.Count > 0)
-            {
-                foreach (var neighbour in adjacency[queue.Dequeue()])
-                {
-                    if (order.ContainsKey(neighbour)) continue;
-                    order[neighbour] = order.Count;
-                    queue.Enqueue(neighbour);
-                }
-            }
-        }
-
-        return order;
-    }
-
-    /// <summary>
-    /// Riser stacks: connected components of the sub-graph of edges whose two ends sit on
-    /// different levels, numbered left to right in discovery order. A node in no such edge is
-    /// absent from the result and is drawn as a branch instead.
-    /// </summary>
-    private static Dictionary<string, int> BuildStacks(
-        SystemGraph graph, Dictionary<string, int> levelOf, Dictionary<string, int> discovery,
-        out int columnCount)
-    {
-        var riser = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
-        foreach (var edge in graph.Edges)
-        {
-            if (!levelOf.TryGetValue(edge.SourceId, out var a)) continue;
-            if (!levelOf.TryGetValue(edge.TargetId, out var b)) continue;
-            if (a == b) continue;
-
-            Add(edge.SourceId, edge.TargetId);
-            Add(edge.TargetId, edge.SourceId);
-        }
-
-        var stackOf = new Dictionary<string, int>(StringComparer.Ordinal);
-        columnCount = 0;
-
-        foreach (var id in riser.Keys.OrderBy(id => discovery[id]))
-        {
-            if (stackOf.ContainsKey(id)) continue;
-
-            int stack = columnCount++;
-            var queue = new Queue<string>();
-            stackOf[id] = stack;
-            queue.Enqueue(id);
-
-            while (queue.Count > 0)
-            {
-                foreach (var neighbour in riser[queue.Dequeue()])
-                {
-                    if (stackOf.ContainsKey(neighbour)) continue;
-                    stackOf[neighbour] = stack;
-                    queue.Enqueue(neighbour);
-                }
-            }
-        }
-
-        return stackOf;
-
-        void Add(string from, string to)
-        {
-            if (!riser.TryGetValue(from, out var set))
-                riser[from] = set = new SortedSet<string>(StringComparer.Ordinal);
-
-            set.Add(to);
-        }
-    }
-
-    /// <summary>Which nodes a riser edge reaches from below (Up) and from above (Down).</summary>
-    private static (HashSet<string> Up, HashSet<string> Down) RiserDegrees(
-        SystemGraph graph, Dictionary<string, int> levelOf)
-    {
-        var up = new HashSet<string>(StringComparer.Ordinal);
-        var down = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var edge in graph.Edges)
-        {
-            if (!levelOf.TryGetValue(edge.SourceId, out var a)) continue;
-            if (!levelOf.TryGetValue(edge.TargetId, out var b)) continue;
-            if (a == b) continue;
-
-            var (lower, higher) = a < b
-                ? (edge.SourceId, edge.TargetId)
-                : (edge.TargetId, edge.SourceId);
-
-            up.Add(lower);
-            down.Add(higher);
-        }
-
-        return (up, down);
-    }
-
-    /// <summary>
-    /// Connected components of a node set under a neighbour relation. Both the components and
-    /// the nodes inside each one come out in discovery order.
-    /// </summary>
-    private static List<List<string>> Components(
-        List<string> nodes, Func<string, List<string>> neighbours, Dictionary<string, int> discovery)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var components = new List<List<string>>();
-
-        foreach (var start in nodes.OrderBy(id => discovery[id]))
-        {
-            if (!seen.Add(start)) continue;
-
-            var component = new List<string> { start };
-            var queue = new Queue<string>();
-            queue.Enqueue(start);
-
-            while (queue.Count > 0)
-            {
-                foreach (var neighbour in neighbours(queue.Dequeue()))
-                {
-                    if (!seen.Add(neighbour)) continue;
-                    component.Add(neighbour);
-                    queue.Enqueue(neighbour);
-                }
-            }
-
-            components.Add([.. component.OrderBy(id => discovery[id])]);
-        }
-
-        return components;
-    }
-
-    /// <summary>Hop distance from a set of sources, over the supplied neighbour relation.</summary>
-    private static Dictionary<string, int> Hops(
-        IEnumerable<string> sources, Func<string, List<string>> neighbours)
-    {
-        var hops = new Dictionary<string, int>(StringComparer.Ordinal);
-        var queue = new Queue<string>();
-
-        foreach (var source in sources)
-        {
-            if (hops.TryAdd(source, 0)) queue.Enqueue(source);
-        }
-
-        while (queue.Count > 0)
-        {
-            var current = queue.Dequeue();
-            foreach (var neighbour in neighbours(current))
-            {
-                if (!hops.TryAdd(neighbour, hops[current] + 1)) continue;
-                queue.Enqueue(neighbour);
-            }
-        }
-
-        return hops;
-    }
-
     // ---------------------------------------------------------------- the rest
 
     /// <summary>
@@ -698,7 +518,7 @@ public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : 
             .ToList();
         if (unplaced.Count == 0) return [];
 
-        double left = drawing.Count == 0 ? 0 : drawing.Max(b => b.Right) + _options.RiserSpacing;
+        double left = drawing.Count == 0 ? 0 : drawing.Max(b => b.Right) + 3 * _options.RunGap;
         double middle = drawing.Count == 0 ? 0 : (drawing.Min(b => b.Bottom) + drawing.Max(b => b.Top)) / 2;
         double height = unplaced.Sum(n => sizes[n.Id].Height) + (unplaced.Count - 1) * _options.MinClearance;
 

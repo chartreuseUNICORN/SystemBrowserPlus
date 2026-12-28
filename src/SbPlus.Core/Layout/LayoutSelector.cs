@@ -1,6 +1,7 @@
 using SbPlus.Core.Model;
 using SbPlus.Core.Riser;
 using SbPlus.Core.Settings;
+using SbPlus.Core.Symbols;
 
 namespace SbPlus.Core.Layout;
 
@@ -60,6 +61,31 @@ public static class LayoutSelector
         }
 
         return settings.RiserLayout && canDrawRiser ? LayoutDirection.Riser : LayoutDirection.ProcessLoop;
+    }
+
+    /// <summary>
+    /// Whether a drawing is arranged by building level. Such a drawing shows equipment, branches and
+    /// valves: plain pipe and most fittings (see <see cref="ShownFittings"/>) are always folded into its lines, or they fill the floors. It
+    /// also shows levels, so it is out of date when only those change.
+    /// </summary>
+    public static bool IsByFloor(LayoutDirection direction) =>
+        direction is LayoutDirection.Riser or LayoutDirection.PlumbingRiser;
+
+    /// <summary>
+    /// The graph as its drawing sees it, before folding: with the root the drawing starts from, which is the
+    /// outlet or the source for a plumbing riser, and with the fittings marked that stay visible.
+    /// Neither is ever folded away, so whatever looks up a drawn line in the unfolded graph needs this one.
+    /// </summary>
+    public static SystemGraph Prepare(SystemGraph graph, DisciplineSettings settings, SymbolCatalog? catalog = null) =>
+        ShownFittings.Mark(
+            Resolve(graph, settings) == LayoutDirection.PlumbingRiser ? SystemStart.Apply(graph) : graph, settings, catalog);
+
+    /// <summary>The graph a drawing is made from: <see cref="Prepare">prepared</see>, and folded when the drawing or the user asks for it.</summary>
+    public static SystemGraph Fold(SystemGraph graph, DisciplineSettings settings, SymbolCatalog? catalog = null)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        graph = Prepare(graph, settings, catalog);
+        return settings.CompactLayout || IsByFloor(Resolve(graph, settings)) ? GraphCompactor.Compact(graph) : graph;
     }
 
     /// <summary>

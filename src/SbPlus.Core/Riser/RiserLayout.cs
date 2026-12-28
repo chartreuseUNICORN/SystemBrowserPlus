@@ -1146,7 +1146,7 @@ internal sealed class RiserLayout
             {
                 var at = new Pt(a.X + (b.X - a.X) * i / count, a.Y);
                 // A bypass drops straight down when its other end is already placed above this run.
-                foreach (var partner in Partners(path.Nodes[i - 1]))
+                foreach (var partner in Partners(path.Nodes[i - 1], path))
                 {
                     if (partner > Math.Min(a.X, b.X) + 4 && partner < Math.Max(a.X, b.X) - 4
                         && stops.All(s => Math.Abs(s.X - partner) > 6))
@@ -1168,8 +1168,9 @@ internal sealed class RiserLayout
             }
         }
 
-        private IEnumerable<double> Partners(string id) =>
-            _skeleton.At(id).Where(c => !_own.Contains(c) || !_routes.ContainsKey(c)).Select(c => c.Other(id))
+        /// <summary>Where the lines of a branch point lead that are not on the run itself.</summary>
+        private IEnumerable<double> Partners(string id, Run path) =>
+            _skeleton.At(id).Except(path.Conductors).Where(c => !_own.Contains(c) || !_routes.ContainsKey(c)).Select(c => c.Other(id))
                 .Where(other => !IsEnd(other) && _layout.Positions.ContainsKey(other))
                 .Select(other => _layout.Positions[other].X);
 

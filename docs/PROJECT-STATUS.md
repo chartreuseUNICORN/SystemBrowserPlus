@@ -324,6 +324,22 @@ its pipes connected (refused); remove a pump on a circuit (refused) and slide it
 under 1 in. of pipe beside it (stays put); move a valve between risers that flow opposite ways; a tag on the shorter half.
 Done when: each case behaves as the design says.
 
+### 35. Large systems and components without a symbol: live check (human, ~5 min)
+Built and unit-tested without Revit. Open Sanitary, Building Sanitary: the drawing opens at a readable size around its root,
+with pipes and elbows folded into the lines; "Fit" shows all of it; selecting an element in Revit that is out of view brings
+it into view, but To Sheet, a refresh or a settings change does not move the view; Edit on a line of a plumbing drawing
+changes the pipe that was pointed at, also where two pipes run in parallel; resizing the pane before moving the drawing keeps it readable. A large duct and electrical system open readable as
+well (`StartView`, Core). An air terminal or fixture that nothing is known about is a labelled box; flex pipe folds
+like pipe. Done when: each bullet observed; failures become new items here.
+
+### 36. Fittings that stay visible: live check (human, ~5 min)
+- [ ] A sanitary system shows its P-traps, cleanouts and unions; elbows, couplings and reducers are part of the lines.
+- [ ] A click on a trap selects that trap in Revit, and a click on the line beside it only the pipe up to the trap.
+- [ ] Settings, "Fittings that stay visible": add `Transition`, Apply: reducers appear. Clear the list, Apply: all fold.
+- [ ] A component rule that gives an elbow family a symbol makes its elbows appear; removing the rule folds them again.
+- [ ] With something selected in Revit, open a system: the view stays at the start. Select something out of view: it moves there.
+Rules: `docs/design/plumbing-riser-layout.md` rule 7; code: `ShownFittings` (Core).
+
 ### 24. Building levels live check (human, ~10 min)
 Extraction records the document's levels on the graph and a level on every piping and duct node; it compiles, but
 nobody has run it in Revit. Run `rvtharness query --file tools\rvtharness-snippets\level-probe.cs` and fill in the
@@ -336,7 +352,8 @@ here.
 ### 25. Plumbing riser live checklist (human, ~15 min)
 Domestic water, sanitary, vent and fire protection systems on two or more levels are drawn by floor. Built, compiled
 and unit-tested without Revit; not yet seen in the pane. On a domestic water and a sanitary system: components on the
-right floors, risers vertical, floor lines and names behind the pipes and clear of the components; dragging a component
+right floors, risers vertical, pipe along a floor straight with its branches square off it, the drawing starting at the
+drain outlet or the water service, floor lines and names behind the pipes and clear of the components; dragging a component
 leaves it where it is dropped, its lines snap back on and the floor lines reach past it; PNG, SVG and To Sheet include
 the floor lines; settings "Riser layout" off gives the chosen layout direction, also with "Auto process layout" off;
 the layout direction list does not offer it. Try it with and without compact layout, and watch the width of a

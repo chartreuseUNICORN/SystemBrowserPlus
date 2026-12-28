@@ -24,6 +24,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     private GraphViewer? _viewer;
     private SystemBrowserViewModel? _viewModel;
     private bool _initialLoadDone;
+    private bool _isAtStart;
     private readonly Dictionary<string, SymbolVisual> _symbolVisuals = [];
     private RiserOverlay? _riserOverlay;
     private FlowArrowOverlay? _flowArrows;
@@ -66,6 +67,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             }
         };
 
+        viewModel.RevitSelectionChanged += Reveal;
         viewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(SystemBrowserViewModel.MarkedSelection) or nameof(SystemBrowserViewModel.SelectionColor))
@@ -75,6 +77,12 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             else if (e.PropertyName == nameof(SystemBrowserViewModel.CurrentInspectData))
                 OnInspectDataChanged(viewModel.CurrentInspectData);
         };
+
+        GraphPanel.PreviewMouseWheel += (_, _) => _isAtStart = false;
+        GraphPanel.PreviewMouseDown += (_, _) => _isAtStart = false;
+        // The viewer scales the drawing with the pane, so a readable start is set again after it has done so.
+        GraphPanel.SizeChanged += (_, _) => Dispatcher.BeginInvoke(
+            () => { if (_isAtStart) OpenAtStart(); }, System.Windows.Threading.DispatcherPriority.Loaded);
 
         GraphPanel.PreviewMouseLeftButtonUp += OnGraphClick;
         // Preview runs before the viewer finishes a drag, so look at the result afterwards.
@@ -158,6 +166,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                 }
                 if (keepTransform is not null)
                     _viewer.Transform = keepTransform;
+                else
+                    OpenAtStart();
 
                 // Indexer, not ToDictionary: parallel edges share an endpoint pair, and the
                 // highlight restore only needs one representative style per pair.
@@ -344,11 +354,55 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         // Highlight colours sit on the graph itself; left on, they would be taken for its own.
         ShowSelection(null);
 
-        var transform = _viewer!.Transform;
+        var (transform, atStart) = (_viewer!.Transform, _isAtStart);
         ShowGraph(graph, keepLayout);
         _viewer!.Transform = transform;
+        _isAtStart = atStart;
 
         ShowSelection(_viewModel?.MarkedSelection);
+    }
+
+    /// <summary>Shows a new drawing at a size that can be read, and until the user moves it again after a resize.</summary>
+    private void OpenAtStart()
+    {
+        _isAtStart = true;
+        if (_viewer?.Graph is { } graph)
+            Show(StartView.Of(graph, _viewModel?.DisplayedGraph, GraphPanel.ActualWidth, GraphPanel.ActualHeight));
+    }
+
+    private void OnFitClick(object sender, RoutedEventArgs e)
+    {
+        _isAtStart = false;
+        if (_viewer?.Graph is { } graph)
+            Show(StartView.Whole(graph, GraphPanel.ActualWidth, GraphPanel.ActualHeight));
+    }
+
+    /// <summary>Brings the selection into the pane when none of it is there; the drawing may be larger than the pane.</summary>
+    private void Reveal(SelectionMarks? marks)
+    {
+        if (marks is null || _viewer?.Graph is not { } graph || GraphPanel.ActualWidth <= 0 || GraphPanel.ActualHeight <= 0) return;
+
+        var boxes = graph.Nodes
+            .Where(n => marks.Components.Contains(n.Id) || marks.RunPoints.Contains(n.Id))
+            .Select(n => n.GeometryNode.BoundingBox)
+            .Concat(graph.Edges
+                .Where(e => marks.HasLine(e.Source, e.Target) && e.GeometryEdge?.Curve is not null)
+                .Select(e => e.GeometryEdge.Curve.BoundingBox))
+            .ToList();
+        var shown = _viewer.ClientViewportMappedToGraph;
+        if (boxes.Count == 0 || boxes.Any(shown.Intersects)) return;
+
+        _isAtStart = false;
+        Show(StartView.Around(graph, boxes[0].Center, Math.Abs(_viewer.Transform[0, 0]), GraphPanel.ActualWidth, GraphPanel.ActualHeight));
+    }
+
+    private void Show(StartView? view)
+    {
+        if (view is not { } v || _viewer is null) return;
+        // The drawing's Y axis points up, the pane's down.
+        _viewer.Transform = new Microsoft.Msagl.Core.Geometry.Curves.PlaneTransformation(
+            v.Scale, 0, GraphPanel.ActualWidth / 2 - v.Scale * v.Center.X,
+            0, -v.Scale, GraphPanel.ActualHeight / 2 + v.Scale * v.Center.Y);
     }
 
     private Canvas? GraphCanvas() => GraphPanel.Children.OfType<Canvas>().FirstOrDefault();
