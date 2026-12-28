@@ -338,6 +338,9 @@ public sealed class SymbolSession
         if (CurrentLinks().Count > 0) Change(WithLinks([]));
     }
 
+    /// <summary>Forgets the unsaved link edits of the current family.</summary>
+    public void DropLinkChanges() => throw new NotImplementedException();
+
     /// <summary>Why this cannot be saved, in words for the user, or null.</summary>
     public string? Problem
     {
