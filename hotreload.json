@@ -20,9 +20,9 @@
       "project": "src/SbPlus.Revit/SbPlus.Revit.csproj",
       "configuration": "Debug.R{rv}"
     },
-    "probe-family-storage": {
+    "probe-family-parameters": {
       "assemblyPath": "src/SbPlus.Revit/bin/Debug.R{rv}/SbPlus.Revit.dll",
-      "fullClassName": "SbPlus.Revit.App.FamilyStorageProbeCommand",
+      "fullClassName": "SbPlus.Revit.App.FamilyParameterProbeCommand",
       "project": "src/SbPlus.Revit/SbPlus.Revit.csproj",
       "configuration": "Debug.R{rv}"
     },
