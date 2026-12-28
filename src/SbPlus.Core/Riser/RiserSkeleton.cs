@@ -97,13 +97,43 @@ internal sealed class RiserSkeleton
         !IsPump(id) && (_nodes[id].Role != NodeRole.None || _nodes[id].Kind is NodeKind.Equipment or NodeKind.Terminal);
 
     /// <summary>
-    /// Whether water runs from A to B on a line of a plant unit: supply leaves the unit, return enters
-    /// it. Null for any other line.
+    /// Whether water runs from A to B on a line, from what it connects: supply runs away from the
+    /// sources of its loop, return towards them. Null when both ends lead to the same places.
     /// </summary>
-    public bool? RunsForward(Conductor c)
+    public bool? RunsForward(Conductor line)
     {
-        bool IsSource(string id) => Circuits.Any(o => o.Link is null && o.Sources.Contains(id));
-        return IsSource(c.A) == IsSource(c.B) ? null : IsSource(c.A) != c.IsReturn;
+        if (Circuits.FirstOrDefault(c => c.Nets.Any(n => n.Conductors.Contains(line))) is not { } circuit) return null;
+        var own = circuit.Nets.Where(n => n.IsReturn == line.IsReturn).SelectMany(n => n.Conductors).ToHashSet();
+        own.Remove(line);
+        // Pumps in parallel are a way round each other, so the second time no pump is passed.
+        return (Leads(true) ?? Leads(false)) is { } fromSource ? fromSource != line.IsReturn : null;
+
+        // Whether the sources are at end A.
+        bool? Leads(bool passPumps)
+        {
+            var (a, b) = (Reach(line.A, passPumps), Reach(line.B, passPumps));
+            if (a.HasSource != b.HasSource) return a.HasSource;
+            return a.HasSource && a.HasLoad != b.HasLoad ? b.HasLoad : null;
+        }
+
+        (bool HasSource, bool HasLoad) Reach(string start, bool passPumps)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal) { start };
+            var queue = new Queue<string>([start]);
+            var (hasSource, hasLoad) = (false, false);
+            while (queue.TryDequeue(out var id))
+            {
+                var isSource = circuit.Sources.Contains(id);
+                hasSource |= isSource;
+                // Equipment with one line only is where the water goes; a tank in between has two.
+                hasLoad |= !isSource && IsEquipment(id) && At(id).Count(c => c == line || own.Contains(c)) == 1;
+                if (IsPump(id) && !passPumps && id != start) continue;
+                foreach (var next in At(id).Where(own.Contains))
+                    if (seen.Add(next.Other(id))) queue.Enqueue(next.Other(id));
+            }
+
+            return (hasSource, hasLoad);
+        }
     }
 
     public IReadOnlyList<Conductor> At(string id) => _incident.GetValueOrDefault(id) ?? [];

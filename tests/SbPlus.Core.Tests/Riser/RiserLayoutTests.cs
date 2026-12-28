@@ -430,4 +430,69 @@ public class RiserLayoutTests
 
         Assert.All(new[] { "HWP-1r", "HWP-2r" }, id => Assert.Equal(2, SymbolPlacement.Of(graph.FindNode(id))!.QuarterTurns));
     }
+
+    /// <summary>A bypass can lie on the very line of a pump, where moving the pump along gains nothing.</summary>
+    [Theory]
+    [InlineData(true, "s1 r1")]
+    [InlineData(false, "s1 rp")]
+    public void ABypassOnThePumpLine_LeavesThePumpClearOfTheBoiler(bool onReturn, string bypass)
+    {
+        var graph = Plant.BoilerPumps(3, onReturn, otherSide: true).Supply(bypass).Draw();
+
+        Rectangle pump = graph.FindNode("P-1").GeometryNode.BoundingBox, boiler = graph.FindNode("B-1").GeometryNode.BoundingBox;
+        var gap = onReturn ? boiler.Left - pump.Right : pump.Left - boiler.Right;
+        Assert.True(gap > 10, $"{gap} apart");
+    }
+
+    /// <summary>
+    /// With the flow unknown, a pump on the return points towards the boilers it serves, and one on the
+    /// supply away from them, also when it serves two of three or has a tank in between.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, true)]
+    public void PumpWithUnknownFlow_PointsAwayFromTheSupplySide(bool isReturn, bool shared, bool otherSide)
+    {
+        var p = new Plant().Chiller("B-1").Chiller("B-2").Chiller("B-3").Pump("P-1").Load("AHU-1", 1).Load("AHU-2", 2).Tee("t", "u", "l");
+        Plant Line(string path) => isReturn ? p.Return(string.Join(" ", Enumerable.Reverse(path.Split(' ')))) : p.Supply(path);
+        if (shared)
+        {
+            Line("B-1 t");
+            Line("B-2 t P-1 u");
+        }
+        else
+        {
+            p.Load("TANK", 1, NodeRole.None);
+            Line("B-1 TANK P-1 u");
+            Line("B-2 u");
+        }
+
+        Line("B-3 u l AHU-1");
+        Line("l AHU-2");
+        if (otherSide)
+        {
+            p.Tee("x", "y", "z");
+            foreach (var path in new[] { "B-1 x y z AHU-1", "B-2 x", "B-3 y", "z AHU-2" })
+                _ = isReturn ? p.Supply(path) : p.Return(string.Join(" ", Enumerable.Reverse(path.Split(' '))));
+        }
+
+        var graph = p.Draw();
+        var pump = graph.FindNode("P-1");
+        var towards = shared ? "t" : "TANK";
+        var line = graph.Edges.Single(e => (e.Source, e.Target) == ("P-1", towards) || (e.Source, e.Target) == (towards, "P-1"));
+        var (a, b) = (line.GeometryEdge.Curve.Start, line.GeometryEdge.Curve.End);
+        var end = (a - pump.GeometryNode.Center).Length < (b - pump.GeometryNode.Center).Length ? a : b;
+        var (outX, outY) = SymbolPlacement.Of(pump)!.Rotated(1, 0);
+        var side = (end.X - pump.GeometryNode.Center.X) * outX - (end.Y - pump.GeometryNode.Center.Y) * outY;
+        Assert.True(isReturn ? side > 1 : side < -1, $"the outlet is {side} from the side of the boilers");
+    }
+
+    /// <summary>A strainer shows a direction, so it may not be turned round to make room.</summary>
+    [Fact]
+    public void AStrainer_HasAnInletAndAnOutlet() =>
+        Assert.Equal([PortFlow.In, PortFlow.Out], SymbolLibrary.Get(SymbolKind.Strainer).Ports.Select(p => p.Flow));
 }

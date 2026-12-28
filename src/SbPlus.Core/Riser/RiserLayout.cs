@@ -694,7 +694,8 @@ internal sealed class RiserLayout
                 if (Math.Abs(Along(points[p - 1]) - Along(points[p])) < 0.01 && from < line + thickness / 2 && to > line - thickness / 2)
                     blocked.Add((Along(points[p]), Along(points[p])));
                 // A line alongside may pass the actuator, which can face the other way, but not the body.
-                else if (to - from < 0.01 && Math.Abs(from - line) < body + 1)
+                // Moving along does not help against one that lies on this very line.
+                else if (to - from < 0.01 && Math.Abs(from - line) > 0.01 && Math.Abs(from - line) < body + 1)
                     blocked.Add((Math.Min(Along(points[p - 1]), Along(points[p])), Math.Max(Along(points[p - 1]), Along(points[p]))));
             }
         }

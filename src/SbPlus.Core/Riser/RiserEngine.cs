@@ -159,6 +159,7 @@ internal static class RiserEngine
         var from = conductor.A;
         var index = 0;
         var start = route[0];
+        var expected = conductor.Inner.Count > 0 ? skeleton.RunsForward(conductor) : null;
         for (var i = 0; i < conductor.Edges.Count; i++)
         {
             var to = i < conductor.Inner.Count ? conductor.Inner[i] : conductor.B;
@@ -169,7 +170,7 @@ internal static class RiserEngine
                 while (index < route.Count - 1 && !Lies(at, route[index], route[index + 1])) piece.Add(route[++index]);
                 piece.Add(at);
                 start = at;
-                Turn(graph.FindNode(to), route[index], route[index + 1], conductor.IsReturn, conductor.Edges[i], from, skeleton.RunsForward(conductor));
+                Turn(graph.FindNode(to), route[index], route[index + 1], conductor.IsReturn, conductor.Edges[i], from, expected);
             }
             else piece.AddRange(route.Skip(index + 1));
             // A tee on a bend ends one piece and starts the next at the same point.
@@ -196,6 +197,8 @@ internal static class RiserEngine
         if (glyph == SymbolLibrary.Get(SymbolKind.Elbow)) placement.Glyph = SymbolLibrary.StraightElbow;
 
         var flow = EdgeFlow.Get(line);
+        // On a symbol without a direction it only decides which side an actuator is on: up, or down on return.
+        if (glyph.Ports.All(p => p.Flow == PortFlow.Any)) expected = null;
         var forward = flow == FlowSense.Unknown
             ? expected ?? !isReturn == (b.X > a.X || (b.X == a.X && b.Y < a.Y))
             : (flow == FlowSense.Forward) == (line.SourceId == from);
@@ -216,7 +219,10 @@ internal static class RiserEngine
             var (a, b) = edge.Target == id ? (route[^2], route[^1]) : (route[0], route[1]);
             var line = (SysEdge)edge.UserData;
             var side = placement.LabelSide;
-            Turn(node, a, b, PipeData.Text(line.Metadata, PipeData.Side) == PipeData.Return, line, edge.Source);
+            var own = skeleton.At(id).First(c => c.Edges.Contains(line));
+            // The line and the edge can run opposite ways: compare whether each enters the pump.
+            var expected = skeleton.RunsForward(own) is { } forward ? forward == ((own.B == id) == (edge.Target == id)) : (bool?)null;
+            Turn(node, a, b, own.IsReturn, line, edge.Source, expected);
             placement.LabelSide = side;
         }
     }
@@ -293,21 +299,24 @@ internal static class RiserEngine
         foreach (var node in symbols)
         {
             var placement = SymbolPlacement.Of(node)!;
-            if (placement.Glyph is not { Rotates: true, Ports.Count: 2 } glyph || glyph.Ports.Any(p => p.Flow != PortFlow.Any)
+            if (placement.Glyph is not { Rotates: true, Ports.Count: 2 } glyph || glyph.Ports.Any(p => p.Flow != PortFlow.Any || p.Wide is not null)
                 || skeleton.IsEquipment(node.Id) || skeleton.IsPump(node.Id)) continue;
 
             var now = InTheWay();
-            if (now == 0) continue;
+            if (now == (0, 0)) continue;
             var before = drawn[node];
             placement.QuarterTurns = (placement.QuarterTurns + 2) % 4;
             drawn[node] = DrawnAt(node);
-            if (InTheWay() >= now)
+            if (InTheWay().CompareTo(now) >= 0)
             {
                 placement.QuarterTurns = (placement.QuarterTurns + 2) % 4;
                 drawn[node] = before;
             }
 
-            int InTheWay()
+            // What it lies on counts first, what it only touches after that.
+            (int, int) InTheWay() => (Met(-0.5), Met(1));
+
+            int Met(double margin)
             {
                 var own = drawn[node];
                 return drawn.Count(o => o.Key != node && Meets(o.Value.Left, o.Value.Top, o.Value.Right, o.Value.Bottom))
@@ -316,7 +325,7 @@ internal static class RiserEngine
                             Meets(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y)) ? 1 : 0).Sum());
 
                 bool Meets(double left, double top, double right, double bottom) =>
-                    left < own.Right && right > own.Left && top < own.Bottom && bottom > own.Top;
+                    left < own.Right + margin && right > own.Left - margin && top < own.Bottom + margin && bottom > own.Top - margin;
             }
         }
 
