@@ -448,6 +448,30 @@ First step of the symbol editor: symbol files only, no window yet. Format: `docs
       appearance is read; others use the shading colour.
 - [ ] Reload the family with a moved connector: its pipe still goes to the same point.
 
+### 35. Symbol window: live check (human, ~20 min, in 2024 and 2025)
+
+Second step of the symbol editor. The window has never run: it was built and unit-tested without Revit or Windows.
+
+- [ ] The ribbon button opens the window. With a chiller selected, Connectors shows that family and type.
+- [ ] Import a JPEG and a BMP of line art. The background goes away, the slider updates the previews, and Recolor
+      follows the line colour in the pane, in dark mode, on the critical path, and in PNG and SVG.
+- [ ] Place ports on the edge and inside, drag one, give one a system. Save: the open drawing redraws.
+- [ ] Link every connector and save. Each pipe ends at its port.
+- [ ] Pick a family that is loaded but not placed: its connectors are listed, and the model has no new undo entry.
+      Do the same with a family that needs a host.
+- [ ] After a family document was read in the background, the pane still shows its drawing.
+- [ ] Type a wrong size, then Ctrl+S: the message stays and nothing is saved. Cancel on the unsaved changes question
+      keeps the symbol selected in the list.
+- [ ] Electrical families without pipe or duct connectors show no connectors: a circuit is not tied to one, so a link
+      would do nothing.
+
+### 36. Symbol editor, step 3: drawing tools
+
+Line, arc, circle, fill, text and parameter labels (`{Mark}`, already in the file format), snaps and align commands.
+Symbols are drawn 1:1 at the size they print: 96 units are 1 inch, shown in the project's length units, with rulers and
+dimensions. `_captureToSheetEvent` in `SystemBrowserViewModel` sets no size, so To Sheet has to place the drawing at
+true size, and say so when it is larger than the sheet.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/
