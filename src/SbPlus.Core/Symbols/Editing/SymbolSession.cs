@@ -18,6 +18,8 @@ public sealed partial class SymbolSession
         /// <summary>The picture as imported. It is then the first image of the glyph.</summary>
         public PixelImage? Source { get; init; }
         public PictureOptions? Options { get; init; }
+        /// <summary>The lines and texts of <see cref="Glyph"/> as the user edits them.</summary>
+        public SketchDrawing Drawing { get; init; } = SketchDrawing.Read(Glyph);
 
         /// <summary>
         /// What was done to the family links, in order. Saving does the same to the links that are on disk by
@@ -34,11 +36,14 @@ public sealed partial class SymbolSession
     /// <summary>A connection point got another name or, with null, was removed: every family that uses the symbol follows.</summary>
     private sealed record PortChange(string Port, string? NewName) : LinkChange;
 
-    /// <summary>The user linked one connector, unlinked it (no port), or cleared all links (no connector).</summary>
+    /// <summary>The user gave a family this symbol, and changed nothing about its connectors.</summary>
     /// <param name="Type">The type the link is for, or null for all types.</param>
     /// <param name="Seen">The links before it.</param>
+    private record Assignment(FamilyDetails Family, string? Type, IReadOnlyList<ConnectorLink> Seen) : LinkChange;
+
+    /// <summary>The user linked one connector, unlinked it (no port), or cleared all links (no connector).</summary>
     private sealed record UserLink(
-        FamilyDetails Family, string? Type, int? Connector, string? Port, IReadOnlyList<ConnectorLink> Seen) : LinkChange;
+        FamilyDetails Family, string? Type, int? Connector, string? Port, IReadOnlyList<ConnectorLink> Seen) : Assignment(Family, Type, Seen);
 
     private readonly string _folder;
     private readonly SymbolCatalog _catalog;
@@ -183,7 +188,7 @@ public sealed partial class SymbolSession
             sx = sy = filled * Math.Min(width / image.Width, height / image.Height);
         }
 
-        Change(_state with { Glyph = Scaled(glyph, width, height, sx, sy) });
+        Change(Stretched(_state, width, height, sx, sy));
     }
 
     /// <summary>"#RRGGBB", or null for the Object Styles colour.</summary>
@@ -269,7 +274,7 @@ public sealed partial class SymbolSession
     /// <summary>Moves a point. Its side follows to the nearest one, unless the user had chosen another.</summary>
     public void MovePort(int port, double x, double y)
     {
-        var old = _state.Glyph.Ports[port];
+        var old = Base.Glyph.Ports[port];
         var side = old.Side == Snap(old.X, old.Y, 0).Side ? Snap(x, y, 0).Side : old.Side;
         Change(WithPort(port, old with { X = x, Y = y, Side = side }));
     }
@@ -369,7 +374,7 @@ public sealed partial class SymbolSession
         _naming = false;
         RaiseChanged();
 
-        bool IsDropped(LinkChange change) => change is UserLink link
+        bool IsDropped(LinkChange change) => change is Assignment link
             && Same(link.Family.Name, Family.Name) && string.Equals(link.Type, Scope, StringComparison.OrdinalIgnoreCase);
 
         State Without(State state) => state with { Links = state.Links.Where(c => !IsDropped(c)).ToList() };
@@ -394,9 +399,11 @@ public sealed partial class SymbolSession
         get
         {
             if (!_problem.IsKnown) _problem = (FindProblem(), true);
-            return _problem.Problem;
+            return _problem.Problem ?? (IsEmpty ? "Nothing is drawn yet. Draw a line or add a text." : null);
         }
     }
+
+    private bool IsEmpty => _state.Drawing.Shapes.Count == 0 && _state.Glyph.Images.Count == 0;
 
     private string? FindProblem()
     {
@@ -412,7 +419,7 @@ public sealed partial class SymbolSession
         if (!HasLinksToSave) return null;
         try
         {
-            ReadLinks();
+            ReadLinks(_folder);
             return null;
         }
         catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
@@ -429,7 +436,7 @@ public sealed partial class SymbolSession
             var notices = new List<string>();
             if (!Same(Name, _opened) && SymbolCatalog.BuiltIn.Contains(Name))
                 notices.Add($"This will replace the built-in symbol {Name} in every drawing.");
-            foreach (var (family, type) in _state.Links.OfType<UserLink>().Select(l => (l.Family.Name, l.Type)).Distinct())
+            foreach (var (family, type) in _state.Links.OfType<Assignment>().Select(l => (l.Family.Name, l.Type)).Distinct())
                 if (_links.Find(family, type) is { } link && !Same(link.Symbol, Name))
                     notices.Add($"This will give {family}{(type is null ? "" : $", type {type}")} this symbol in place of {link.Symbol}.");
             if (_fileText is not null && Same(Name, _opened) && HasComments(_fileText))
@@ -461,7 +468,7 @@ public sealed partial class SymbolSession
 
     /// <summary>
     /// Writes the picture, the symbol file and the family links; nothing is half written when one fails.
-    /// The family is assigned to this symbol whenever one is picked and the user changed its links.
+    /// The family is assigned to this symbol with <see cref="AssignFamily"/> or when the user changed its links.
     /// Undo starts again from here, because older states may need a picture that is now replaced.
     /// </summary>
     /// <param name="writePng">Writes the picture as a PNG to a full path.</param>
@@ -469,6 +476,7 @@ public sealed partial class SymbolSession
     public void Save(Action<PixelImage, string> writePng)
     {
         ArgumentNullException.ThrowIfNull(writePng);
+        EndDrag(keep: true);
         _problem = default;
         if (Problem is { } problem) throw new FormatException(problem);
         Directory.CreateDirectory(_folder);
@@ -493,7 +501,7 @@ public sealed partial class SymbolSession
             files.Add(Name + ".json", path => File.WriteAllText(path, text));
             if (HasLinksToSave)
             {
-                links = LinksAfterChanges(ReadLinks(), out var isChanged);
+                links = LinksAfterChanges(ReadLinks(_folder), out var isChanged);
                 if (isChanged) files.Add(FamilyLinks.FileName, path => File.WriteAllText(path, links.Write()));
             }
 
@@ -525,6 +533,7 @@ public sealed partial class SymbolSession
         _undo.Clear();
         _redo.Clear();
         _naming = false;
+        _beforeDrag = null;
         _opened = opened;
         _ownPictures = opened is null ? [] : state.Glyph.Images.Where(i => i.File is not null).Select(i => Path.GetFileName(i.File!)).ToList();
         _state = state;
@@ -541,6 +550,14 @@ public sealed partial class SymbolSession
     private void Change(State next, bool naming = false)
     {
         if (next == _state) return;
+        if (_beforeDrag is not null)
+        {
+            // Nothing on disk matters to where a line is, so a moving mouse makes nobody look there.
+            _state = next;
+            Changed?.Invoke();
+            return;
+        }
+
         if (!naming || !_naming) _undo.Push(_state);
         _naming = naming;
         _redo.Clear();
@@ -550,6 +567,12 @@ public sealed partial class SymbolSession
 
     private void Step(Stack<State> from, Stack<State> to)
     {
+        if (_beforeDrag is not null)
+        {
+            EndDrag(keep: false);
+            return;
+        }
+
         if (from.Count == 0) return;
         to.Push(_state);
         _state = from.Pop();
@@ -568,9 +591,14 @@ public sealed partial class SymbolSession
         var old = state.Glyph;
         var scale = Math.Max(old.Width, old.Height) / Math.Max(picture.Width, picture.Height);
         double width = Math.Max(1, Math.Round(picture.Width * scale, 4)), height = Math.Max(1, Math.Round(picture.Height * scale, 4));
-        var glyph = Scaled(old with { Paths = [], Images = [], Outline = null }, width, height, width / old.Width, height / old.Height);
-        glyph = glyph with { Images = [new GlyphImage("", width, height)] };
-        return WithOptions(state with { Glyph = glyph, Source = picture }, PictureImport.Suggest(picture, isJpeg));
+        var empty = state with
+        {
+            Glyph = old with { Paths = [], Images = [], Outline = null },
+            Drawing = state.Drawing.Remove(state.Drawing.Curves.Select(c => c.Id).ToList()),
+        };
+        var next = Stretched(empty, width, height, width / old.Width, height / old.Height);
+        next = next with { Glyph = next.Glyph with { Images = [new GlyphImage("", width, height)] }, Source = picture };
+        return WithOptions(next, PictureImport.Suggest(picture, isJpeg));
     }
 
     private static State WithOptions(State state, PictureOptions options)
@@ -582,7 +610,10 @@ public sealed partial class SymbolSession
             Glyph = state.Glyph with
             {
                 Images = [image],
-                Outline = PictureImport.Outline(PictureImport.Apply(state.Source!, options), image.Width, image.Height),
+                // The picture is off the centre when something is drawn beside it.
+                Outline = PictureImport.Outline(PictureImport.Apply(state.Source!, options), image.Width, image.Height) is { } outline
+                    ? image.X == 0 && image.Y == 0 ? outline : PathScale.Apply(outline, 1, 1, image.X, image.Y)
+                    : null,
             },
         };
     }
@@ -594,20 +625,23 @@ public sealed partial class SymbolSession
         return last.Applied;
     }
 
-    /// <summary>The glyph in a box of another size, with everything in it scaled around the centre. Text keeps its size.</summary>
-    private static SymbolGlyph Scaled(SymbolGlyph glyph, double width, double height, double sx, double sy)
+    /// <summary>The symbol in a box of another size, with everything in it scaled around the centre. Text keeps its size.</summary>
+    private static State Stretched(State state, double width, double height, double sx, double sy)
     {
+        var glyph = state.Glyph;
+        var drawing = state.Drawing.Stretch(sx, sy);
         var scaled = glyph with
         {
             Width = width,
             Height = height,
-            Paths = glyph.Paths.Select(p => new GlyphPath(PathScale.Apply(p.Data, sx, sy, p.X * sx, p.Y * sy), p.Fill)).ToList(),
+            Paths = drawing.Paths(),
             Images = glyph.Images.Select(i => i with { X = i.X * sx, Y = i.Y * sy, Width = i.Width * sx, Height = i.Height * sy }).ToList(),
-            Texts = glyph.Texts.Select(t => t with { X = t.X * sx, Y = t.Y * sy }).ToList(),
+            Texts = TextsOf(drawing),
             Anchors = glyph.Anchors.ToDictionary(a => a.Key, a => (a.Value.X * sx, a.Value.Y * sy)),
             Outline = glyph.Outline is null ? null : PathScale.Apply(glyph.Outline, sx, sy),
         };
-        return scaled with { Ports = glyph.Ports.Select(p => Inside(p with { X = p.X * sx, Y = p.Y * sy }, scaled)).ToList() };
+        scaled = scaled with { Ports = glyph.Ports.Select(p => Inside(p with { X = p.X * sx, Y = p.Y * sy }, scaled)).ToList() };
+        return state with { Glyph = scaled, Drawing = drawing };
     }
 
     // ------------------------------------------------------------ connection points
@@ -673,12 +707,12 @@ public sealed partial class SymbolSession
             {
                 links = new FamilyLinks(links.Families.Select(l => l.Symbol == ThisSymbol ? Following(l, port) : l).ToList());
             }
-            else if (change is UserLink user)
+            else if (change is Assignment user)
             {
                 // Without links to this symbol, because someone gave the family another one: what the user saw.
                 var old = LinksOf(links, user.Family.Name, user.Type) ?? user.Seen;
-                var connectors = user.Connector is { } connector
-                    ? Linked(user.Family, old, connector, user.Port)
+                var connectors = change is not UserLink link ? old
+                    : link.Connector is { } connector ? Linked(user.Family, old, connector, link.Port)
                     : old.Where(l => !user.Seen.Any(s => Same(s.Port, l.Port) && IsSameConnector(s, l))).ToList();
                 links = links.With(new FamilyLink(user.Family.Name, ThisSymbol, user.Type) { Connectors = connectors });
                 if (!byUser.Any(b => links.Families[links.Families.Count - 1].IsFor(b.Family, b.Type)))
@@ -781,7 +815,7 @@ public sealed partial class SymbolSession
     }
 
     /// <summary>A renamed point can have links nobody here has seen yet, but only when the symbol was there before.</summary>
-    private bool HasLinksToSave => _state.Links.Any(c => c is UserLink || Same(Name, _opened));
+    private bool HasLinksToSave => _state.Links.Any(c => c is Assignment || Same(Name, _opened));
 
     /// <summary>A file with a mistake must not keep a symbol from opening; <see cref="Problem"/> reports it when it matters.</summary>
     private FamilyLinks LinksOnDisk()
@@ -809,15 +843,15 @@ public sealed partial class SymbolSession
     }
 
     /// <summary>The links as they are on disk now, so that what others changed is kept.</summary>
-    private FamilyLinks ReadLinks()
+    private static FamilyLinks ReadLinks(string folder)
     {
         try
         {
-            return FamilyLinks.Load(_folder);
+            return FamilyLinks.Load(folder);
         }
         catch (Exception ex) when (ex is JsonException or FormatException)
         {
-            throw new FormatException($"{FamilyLinks.FileName} has a mistake, so links cannot be added to it: {ex.Message}", ex);
+            throw new FormatException($"{FamilyLinks.FileName} has a mistake, so it cannot be changed: {ex.Message}", ex);
         }
     }
 

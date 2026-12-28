@@ -52,7 +52,7 @@ public static class SymbolComposer
             }
 
             var typeImage = node.Metadata.GetValueOrDefault(SymbolResolver.TypeImageKey) as string;
-            if (typeImage is null && glyph.Paths.Count == 0 && glyph.Images.All(i => i.File is null))
+            if (typeImage is null && glyph is { Paths.Count: 0, Images.Count: > 0 } && glyph.Images.All(i => i.File is null))
                 glyph = glyph with { Paths = [Frame(glyph)] };
 
             var onCriticalPath = system.CriticalPath?.ElementIds.Contains(node.ElementId) == true;

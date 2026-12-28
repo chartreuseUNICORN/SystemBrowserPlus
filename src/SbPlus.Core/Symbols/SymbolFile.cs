@@ -67,7 +67,8 @@ public static class SymbolFile
         var dto = JsonSerializer.Deserialize<FileDto>(json, Options) ?? throw new FormatException("the file is empty");
         Require(dto.Width is > 0 and <= MaxSize && dto.Height is > 0 and <= MaxSize,
             $"width and height must be between 0 and {MaxSize}");
-        Require(dto.Paths is { Count: > 0 } || dto.Images is { Count: > 0 }, "the symbol needs at least one path or image");
+        Require(dto.Paths is { Count: > 0 } || dto.Images is { Count: > 0 } || dto.Texts is { Count: > 0 },
+            "the symbol needs at least one path, image or text");
         RequireEntries(dto.Paths, "paths");
         RequireEntries(dto.Images, "images");
         RequireEntries(dto.Ports, "ports");

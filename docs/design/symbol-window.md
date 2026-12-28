@@ -15,3 +15,15 @@ Step 2 of the symbol editor: ribbon button, picture import, connection points an
   component's line colour in the pane, PNG and SVG. It needs no white sheet in the dark theme.
 - The window draws symbols with `GlyphDrawing`, as the pane does. While an option of a big picture changes it shows a small
   copy, worked out on another thread; the session gets the options once, 300 ms after the last change with the mouse released.
+
+## Drawing tools (Core)
+
+- `SymbolSession.Drawing.cs` is what the window calls. `SketchDrawing` holds the shapes and never changes; undo keeps old ones.
+  `SketchEdit` moves shapes and the ends that meet them, `SketchSnap`, `SketchDimensions`, `SketchAlign` and `SketchLoops` (fills)
+  each do one job, and `Curve` is the geometry under all of them.
+- Drawing coordinates stay put; the symbol file is centred on its box. `Origin` is the difference. Paths are written anew from
+  the drawing each time, so rounding does not add up. A path nobody touched keeps its text.
+- All lines look alike, so only fills have an order that matters. A drawing is a list of parts, one per path: a fill, then lines.
+- A fill refers to the lines around it. In the file it has to repeat them; reading finds the repeated ones again when the other
+  line is the same or longer and drawn earlier. A longer one that is drawn later is a thing of its own (the bar of a check valve).
+- Taking the fill out of part of a filled area adds a loop that runs the other way, because SVG fills by direction and WPF by parity.

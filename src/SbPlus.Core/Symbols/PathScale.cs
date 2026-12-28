@@ -49,7 +49,7 @@ internal static class PathScale
     public static string Text(double value) => NumberText.Invariant($"{Math.Round(value, 4) + 0.0}");
 
     /// <summary>An ellipse stays one when it is stretched, but a slanted one gets another slant.</summary>
-    private static (double Rx, double Ry, double Degrees) Ellipse(double rx, double ry, double degrees, double sx, double sy)
+    internal static (double Rx, double Ry, double Degrees) Ellipse(double rx, double ry, double degrees, double sx, double sy)
     {
         if (sx == sy) return (rx * sx, ry * sx, degrees);
 

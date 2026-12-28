@@ -72,7 +72,7 @@ public sealed class SymbolFileTests : IDisposable
 
     [Theory]
     [InlineData("""{ "width": 0, "height": 5, "paths": [ { "data": "M 0 0" } ] }""", "width and height")]
-    [InlineData("""{ "width": 5, "height": 5 }""", "at least one path or image")]
+    [InlineData("""{ "width": 5, "height": 5 }""", "at least one path, image or text")]
     [InlineData("""{ "width": 5, "height": 5, "paths": [ { "data": "M 0 0 C 1 2 3 4 5 6" } ] }""", "commands M, L, A and Z")]
     [InlineData("""{ "width": 5, "height": 5, "paths": [ { "data": "M 0 0 L 1" } ] }""", "L needs 2 numbers")]
     [InlineData("""{ "width": 5, "height": 5, "paths": [ { "data": "M 0 0 1 1" } ] }""", "repeat the command")]

@@ -759,6 +759,109 @@ public sealed class SymbolSessionTests : IDisposable
         Assert.Null(session.Problem);
     }
 
+    // ------------------------------------------------------------ the symbol of a family
+
+    [Fact]
+    public void AFamily_CanGetTheSymbolWithoutLinks()
+    {
+        var session = Opened();
+        session.AssignFamily(); // No family is picked.
+        Assert.False(session.IsAssigned);
+        session.SetFamily(TwoPipes(), false);
+        Assert.False(session.IsAssigned);
+        session.AssignFamily();
+        Assert.Equal((true, true, null), (session.IsAssigned, session.IsDirty, session.Notice));
+        session.AssignFamily();
+        session.Undo();
+        Assert.Equal((false, false), (session.IsAssigned, session.CanUndo));
+        session.Redo();
+        session.EditPort(0, session.Glyph.Ports[0] with { Name = "supply" });
+        session.Save(WritePng);
+        Assert.Equal(("Unit", 0), (OnDisk("Acme").Symbol, OnDisk("Acme").Connectors.Count));
+        Assert.True(session.IsAssigned);
+        session.AssignFamily();
+        Assert.False(session.IsDirty);
+    }
+
+    [Fact]
+    public void Assigning_KeepsLinks_FollowsTheName_AndTellsWhomItTakesTheFamilyFrom()
+    {
+        var session = Opened(LinkedTo("Acme", (1, "s")), new FamilyLink("Second", "Pump") { Connectors = [new(1, "in")] });
+        session.SetFamily(TwoPipes(), false);
+        Assert.True(session.IsAssigned);
+        session.Name = "Variant";
+        Assert.False(session.IsAssigned); // It has the old symbol.
+        session.AssignFamily();
+        Assert.True(session.IsAssigned);
+        Assert.Contains("Acme this symbol in place of Unit", session.Notice);
+        session.Name = "Variant 2";
+        Assert.True(session.IsAssigned);
+        session.SetFamily(TwoPipes() with { Name = "Second" }, true);
+        Assert.False(session.IsAssigned);
+        session.AssignFamily();
+        Assert.Contains("Second, type Big this symbol in place of Pump", session.Notice);
+        session.Save(WritePng);
+        Assert.Equal(("Variant 2", "Pump", "Variant 2"), (OnDisk("Acme").Symbol, OnDisk("Second").Symbol, OnDisk("Second", "Big").Symbol));
+        Assert.Equal([(1, "s")], Pairs(OnDisk("Acme")));
+        Assert.Empty(OnDisk("Second", "Big").Connectors);
+    }
+
+    [Fact]
+    public void ATypeWhoseFamilyHasTheSymbol_HasItToo()
+    {
+        var session = Opened(LinkedTo("Acme", (1, "s")));
+        session.SetFamily(TwoPipes(), true);
+        Assert.True(session.IsAssigned);
+        session.AssignFamily();
+        Assert.False(session.IsDirty);
+    }
+
+    [Fact]
+    public void DroppedLinkChanges_TakeTheAssignmentAlong()
+    {
+        var session = Opened(new FamilyLink("Acme", "Pump"));
+        session.SetFamily(TwoPipes(), false);
+        session.AssignFamily();
+        session.DropLinkChanges();
+        Assert.Equal((false, false, false, null), (session.IsAssigned, session.IsDirty, session.CanUndo, session.Notice));
+    }
+
+    [Fact]
+    public void AnAssignment_CanBeRemoved()
+    {
+        SymbolSession.RemoveAssignment(_folder, "Acme", null);
+        Assert.Empty(Files());
+        SaveLinks(LinkedTo("Acme", (1, "s")), new FamilyLink("Acme", "Pump", "Big"), LinkedTo("Second"));
+        SymbolSession.RemoveAssignment(_folder, "acme", null);
+        Assert.Equal([("Acme", "Big"), ("Second", null)], FamilyLinks.Load(_folder).Families.Select(l => (l.Family, l.Type)));
+        SymbolSession.RemoveAssignment(_folder, "Acme", "Big");
+        var left = File.ReadAllText(PathOf(FamilyLinks.FileName));
+        SymbolSession.RemoveAssignment(_folder, "Acme", "Small");
+        Assert.Equal(left, File.ReadAllText(PathOf(FamilyLinks.FileName)));
+        Assert.Equal([FamilyLinks.FileName], Files());
+
+        foreach (var broken in new[] { "{ broken", """{ "families": [ { "family": "Acme", "symbol": "Unit" }, { "family": "B" } ] }""" })
+        {
+            File.WriteAllText(PathOf(FamilyLinks.FileName), broken);
+            Assert.Contains(FamilyLinks.FileName, Assert.Throws<FormatException>(() => SymbolSession.RemoveAssignment(_folder, "Acme", null)).Message);
+            Assert.Equal(broken, File.ReadAllText(PathOf(FamilyLinks.FileName)));
+        }
+    }
+
+    [Theory]
+    [InlineData("""{ "family": "A", "symbol": "Unit", "\ud800": 1 }""")]
+    [InlineData("""{ "family": "\ud800", "symbol": "Unit" }""")]
+    [InlineData("""{ "family": "A", "symbol": "Unit", "connectors": [ { "id": 1, "port": "s", "\udc00x": 1 } ] }""")]
+    [InlineData("""{ "family": "A", "symbol": "Unit", "connectors": [ { "id": 1, "port": "\ud800" } ] }""")]
+    public void HalfACharacterInTheLinks_IsAMistakeOfThatEntryOnly(string entry)
+    {
+        File.WriteAllText(PathOf(FamilyLinks.FileName), $$"""{ "families": [ {{entry}}, { "family": "Good", "symbol": "Pump" } ] }""");
+        var links = FamilyLinks.Load(_folder, out var skipped);
+        Assert.Single(skipped);
+        Assert.Equal("Pump", links.Find("Good", null)!.Symbol);
+        Assert.Single(SymbolCatalog.Load(_folder).Problems, p => !p.Contains("does not exist"));
+    }
+
     // ------------------------------------------------------------ folders that cannot replace files
 
     [Theory]

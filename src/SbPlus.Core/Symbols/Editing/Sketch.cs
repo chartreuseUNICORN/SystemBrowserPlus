@@ -15,19 +15,19 @@ public abstract record SketchShape(int Id)
 
 public sealed record SketchLine(int Id, SketchPoint Start, SketchPoint End) : SketchShape(Id)
 {
-    public override string Data => throw new NotImplementedException();
+    public override string Data => SketchDrawing.DataOf(this);
 }
 
 /// <summary>A part of a circle, or of an ellipse when a symbol was stretched. The numbers are those of an SVG arc.</summary>
 public sealed record SketchArc(
     int Id, SketchPoint Start, SketchPoint End, double RadiusX, double RadiusY, double Rotation, bool IsLarge, bool IsClockwise) : SketchShape(Id)
 {
-    public override string Data => throw new NotImplementedException();
+    public override string Data => SketchDrawing.DataOf(this);
 }
 
 public sealed record SketchCircle(int Id, SketchPoint Center, double Radius) : SketchShape(Id)
 {
-    public override string Data => throw new NotImplementedException();
+    public override string Data => SketchDrawing.DataOf(this);
 }
 
 /// <summary>Upright text centred on a point. {Mark} in it stands for a parameter of the component, of its instance or else its type.</summary>

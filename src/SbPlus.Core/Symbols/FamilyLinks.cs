@@ -161,7 +161,17 @@ public sealed class FamilyLinks
 
         // Checked here because the messages of the serializer name .NET types.
         var known = typeof(T).GetProperties().Select(p => p.Name).ToList();
-        var fields = element.EnumerateObject().Select(p => p.Name).ToList();
+        List<string> fields;
+        try
+        {
+            fields = element.EnumerateObject().Select(p => p.Name).ToList();
+        }
+        catch (InvalidOperationException) // Half of a character, such as \ud800.
+        {
+            skipped.Add($"{name} has a field name that cannot be read");
+            return null;
+        }
+
         if (fields.FirstOrDefault(f => !known.Contains(f, StringComparer.OrdinalIgnoreCase)) is { } unknown)
         {
             skipped.Add($"{name} has an unknown field \"{unknown}\"");

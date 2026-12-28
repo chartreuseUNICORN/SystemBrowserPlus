@@ -39,7 +39,7 @@ Positions are measured from the centre of the symbol: x to the right, y **down**
 | Field | Meaning |
 |---|---|
 | `width`, `height` | Required. Size of the symbol; a built-in valve is about 24 wide. |
-| `paths` | Line art. Give at least one path or image. |
+| `paths` | Line art. Give at least one path, image or text. |
 | `images` | Pictures, drawn behind the paths. |
 | `ports` | Connection points, one line each. Lines without a point of their own stop at the outline of the drawing. |
 | `texts` | Upright text at fixed places. |
