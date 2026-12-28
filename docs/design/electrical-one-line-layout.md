@@ -85,9 +85,11 @@ Y is up. Sources are at `y = 0` and rows go down.
   The other feeds are only lines.
 - A feed that **closes a cycle** is ignored for placement. The walk starts at the real sources. When
   boards only feed each other, it starts at `RootNodeId`, then at the lowest `ElementId`.
-- All rows are the same distance apart: `RowSpacing`, or the tallest box plus `MinClearance` if that
-  is more. When several second feeds cross over, each adds `TrackSpacing` to the clearance, up to
-  `MaxTracks` of them, so that their lines do not lie on each other.
+- Rows are `RowSpacing` apart, or the tallest box plus `MinClearance` if that is more. Where the lines
+  of several second feeds pass over the same spot between two rows, those two rows move further apart:
+  the room below the boards and their spares is then `MinClearance` plus `TrackSpacing` for each of
+  these lines, up to `MaxTracks`. `LineSeparator` then gives each line a height of its own. Drawings
+  with more lines than `ObstacleRoutingLimit` get no extra room, because their lines are not separated.
 
 ### Order below a board
 
@@ -119,7 +121,7 @@ board takes the first of them.
 - With `Connections`, the lines of a full panel share the narrow space below the board, so many of them lie on
   top of each other and read as one bus.
 - The second feed of a node may cross other lines. Placement does not try to avoid that. With many
-  more than `MaxTracks` of them, some can lie on each other.
+  of them, short stretches of two lines can still lie on each other, mostly when breakers are not drawn.
 - A graph merged from several systems keeps one edge per pair of nodes (`GraphMerger`), so a load on
   two circuits is ordered by whichever circuit was kept, and the other breaker is missing.
 - A panel prefix that ends in a digit, with no separator, is read as part of the number: `"LP110"` is 110.

@@ -41,6 +41,9 @@ public sealed class ConstructivePlan
     /// for drawings that have none.</summary>
     public IReadOnlyList<FloorLine> Floors { get; private set; } = [];
 
+    /// <summary>The most lines that were given room beside each other between two rows.</summary>
+    internal int Tracks { get; private set; }
+
     /// <summary>
     /// The whole drawing, floor names included. Kept here because MSAGL's SVG writer resets the
     /// graph's own box to its nodes and lines.
@@ -60,6 +63,7 @@ public sealed class ConstructivePlan
         foreach (var (id, ways) in placement.Ways)
             SymbolPlacement.Of(graph.FindNode(id))!.ArrangeBoard(ways);
 
+        Tracks = placement.Tracks;
         _placedFloors = placement.Floors;
         _nameWidth = _placedFloors.Select(f => measure(f.Name, RiserDiagram.FloorTextHeight).Width).DefaultIfEmpty(0).Max();
     }

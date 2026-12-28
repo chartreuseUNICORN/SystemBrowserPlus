@@ -14,23 +14,31 @@ internal static class LineSeparator
     private const double Touching = Spacing - 0.5;
     private const double MinimumLeg = 4;
 
-    private static readonly double[] Shifts =
-        [Spacing, -Spacing, 2 * Spacing, -2 * Spacing, 3 * Spacing, -3 * Spacing, 4 * Spacing, -4 * Spacing];
+    /// <summary>How many spacings a line may move to either side, unless there is room made for more.</summary>
+    private const int Reach = 4;
 
     /// <param name="runIns">For each route, the length its first and last leg must keep.</param>
+    /// <param name="tracks">How many lines were given room beside each other. Moves reach that far.</param>
     public static void Separate(
-        List<List<Point>> routes, IReadOnlyList<(double First, double Last)> runIns, IReadOnlyList<Rectangle> obstacles)
+        List<List<Point>> routes, IReadOnlyList<(double First, double Last)> runIns, IReadOnlyList<Rectangle> obstacles,
+        int tracks = 0)
     {
-        // Moving one line can free the space an earlier one needed, hence the second pass.
-        for (var pass = 0; pass < 2; pass++)
+        // The nearest free place first.
+        var shifts = Enumerable.Range(1, Math.Max(Reach, tracks))
+            .SelectMany(i => new[] { i * Spacing, -i * Spacing }).ToArray();
+        // Moving one line can free the space an earlier one needed, hence the second pass. Where
+        // many lines cross over it can take more of them.
+        var passes = tracks > 0 ? 6 : 2;
+        for (var pass = 0; pass < passes; pass++)
         {
             for (var r = 0; r < routes.Count; r++)
-                SeparateRoute(routes, r, runIns[r], obstacles);
+                SeparateRoute(routes, r, runIns[r], obstacles, shifts);
         }
     }
 
     private static void SeparateRoute(
-        List<List<Point>> routes, int r, (double First, double Last) runIns, IReadOnlyList<Rectangle> obstacles)
+        List<List<Point>> routes, int r, (double First, double Last) runIns, IReadOnlyList<Rectangle> obstacles,
+        double[] shifts)
     {
         var shared = SharedLength(routes, r);
         // The first and last legs end on connection points and cannot move, but moving the leg
@@ -39,7 +47,7 @@ internal static class LineSeparator
         {
             var route = routes[r];
             Point a = route[leg], b = route[leg + 1], bestMove = new();
-            foreach (var shift in Shifts)
+            foreach (var shift in shifts)
             {
                 if (!CanShift(route, leg, shift, runIns, obstacles)) continue;
                 var move = IsVertical(route, leg) ? new Point(shift, 0) : new Point(0, shift);

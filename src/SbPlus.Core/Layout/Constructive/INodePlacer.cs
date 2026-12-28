@@ -12,6 +12,9 @@ public sealed record Placement(IReadOnlyList<PlacedNode> Nodes, IReadOnlyList<Fl
     /// <summary>For boards drawn with their circuits: how far each way is from the centre, by board and way.</summary>
     public IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> Ways { get; init; } =
         new Dictionary<string, IReadOnlyDictionary<string, double>>();
+
+    /// <summary>The most lines that were given room beside each other between two rows.</summary>
+    public int Tracks { get; init; }
 }
 
 /// <summary>Computes positions from drafting rules. Lines are routed afterwards by the schematic engine.</summary>

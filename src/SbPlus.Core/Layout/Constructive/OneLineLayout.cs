@@ -50,29 +50,109 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
         var (roots, columns) = BuildForest(graph);
         var unused = graph.Edges.Where(OneLineView.IsUnusedWay).Select(e => e.TargetId).ToHashSet();
 
-        var tallest = columns.Keys.Select(id => sizes[id].Height).DefaultIfEmpty(0).Max();
-        // Lines that cross over to a second feed need heights of their own between the rows.
-        var feeds = graph.Edges.Count(e => e.SourceId != e.TargetId && columns.ContainsKey(e.SourceId) && columns.ContainsKey(e.TargetId));
-        var crossing = feeds - columns.Values.Sum(c => c.Sum(column => column.Nodes.Count));
-        var clearance = _options.MinClearance
-            + (crossing > 1 ? Math.Min(crossing, _options.MaxTracks) * _options.TrackSpacing : 0);
-        var rowStep = Math.Max(_options.RowSpacing, tallest + clearance);
-
         var bands = new Dictionary<string, Band>();
         var offsets = new Dictionary<string, double>();
         var ways = new Dictionary<string, IReadOnlyDictionary<string, double>>();
-        var placed = new List<PlacedNode>(graph.Nodes.Count);
+        var spots = new List<(string Id, string? Parent, double X, int Row)>(graph.Nodes.Count);
         double right = 0;
         foreach (var root in roots)
         {
             var band = Measure(root);
-            if (placed.Count > 0) right += _options.RootGap;
-            Assign(root, right + band.Left, 0);
+            if (spots.Count > 0) right += _options.RootGap;
+            Assign(root, null, right + band.Left, 0);
             right += band.Left + band.Right;
         }
 
+        var (rowY, tracks) = PlaceRows();
+        var placed = new List<PlacedNode>(graph.Nodes.Count);
+        foreach (var (id, parent, x, row) in spots)
+        {
+            placed.Add(new PlacedNode(id, x, IsHanging(id, parent)
+                ? rowY[row - 1] - (sizes[parent!].Height + sizes[id].Height) / 2 - _options.SpareGap
+                : rowY[row]));
+        }
+
         StackUnconnected();
-        return new Placement(placed, []) { Ways = ways };
+        return new Placement(placed, []) { Ways = ways, Tracks = tracks };
+
+        // A spare or space hangs right under its board instead of standing in the next row.
+        bool IsHanging(string id, string? parent) => parent is not null && Boards.ContainsKey(parent) && unused.Contains(id);
+
+        // The height of every row, and the most lines that run beside each other between two of them.
+        (double[] RowY, int Tracks) PlaceRows()
+        {
+            var y = new double[spots.Select(s => s.Row + 1).DefaultIfEmpty(0).Max()];
+            if (y.Length == 0) return (y, 0);
+
+            var above = new double[y.Length];
+            var below = new double[y.Length];
+            foreach (var (id, parent, _, row) in spots)
+            {
+                var half = sizes[id].Height / 2;
+                if (IsHanging(id, parent))
+                {
+                    below[row - 1] = Math.Max(below[row - 1], sizes[parent!].Height / 2 + _options.SpareGap + 2 * half);
+                    continue;
+                }
+
+                above[row] = Math.Max(above[row], half);
+                below[row] = Math.Max(below[row], half);
+            }
+
+            var step = Math.Max(_options.RowSpacing, spots.Max(s => sizes[s.Id].Height) + _options.MinClearance);
+            var crossings = CrossingsPerGap(y.Length - 1);
+            for (var row = 1; row < y.Length; row++)
+            {
+                var room = crossings[row - 1] < 2 ? 0
+                    : below[row - 1] + above[row] + _options.MinClearance + crossings[row - 1] * _options.TrackSpacing;
+                y[row] = y[row - 1] - Math.Max(step, room);
+            }
+
+            return (y, crossings.DefaultIfEmpty(0).Max());
+        }
+
+        // Lines to a second feed cross over between the rows. Where they pass over the same spot
+        // they need heights of their own, so this counts the most that do, for every gap.
+        int[] CrossingsPerGap(int gaps)
+        {
+            var spans = Enumerable.Range(0, gaps).Select(_ => new List<(double Left, double Right)>()).ToList();
+            // A drawing this large is routed without regard to other lines, so room would not help.
+            if (graph.Edges.Count > SchematicLayoutEngine.ObstacleRoutingLimit) return new int[gaps];
+
+            var spotOf = spots.ToDictionary(s => s.Id);
+            var drawn = new HashSet<string>();
+            foreach (var edge in graph.Edges.Where(e => e.SourceId != e.TargetId))
+            {
+                if (!spotOf.TryGetValue(edge.SourceId, out var from) || !spotOf.TryGetValue(edge.TargetId, out var to)) continue;
+
+                var way = 0d;
+                var hasWay = ways.TryGetValue(from.Id, out var waysOfBoard) && waysOfBoard.TryGetValue(Switchboard.KeyOf(edge), out way);
+                var start = from.X + way;
+                // The line a node was placed by goes straight down to it.
+                var isBelow = to.Parent == from.Id && (!hasWay
+                    || columns[from.Id].Any(c => c.Way == Switchboard.KeyOf(edge) && c.Nodes.Contains(to.Id)));
+                if (isBelow && drawn.Add(to.Id)) continue;
+
+                var span = (Math.Min(start, to.X), Math.Max(start, to.X));
+                if (to.Row > from.Row)
+                {
+                    // It may cross over in any gap it passes.
+                    for (var gap = from.Row; gap < to.Row; gap++)
+                        spans[gap].Add(span);
+                }
+                else
+                {
+                    // Down out of its board, up beside the rows and down into the other.
+                    if (from.Row < gaps) spans[from.Row].Add(span);
+                    if (to.Row > 0 && to.Row - 1 != from.Row) spans[to.Row - 1].Add(span);
+                }
+            }
+
+            return spans.Select(gap => Math.Min(
+                    _options.MaxTracks,
+                    gap.Select(s => gap.Count(o => o.Left <= s.Left && s.Left <= o.Right)).DefaultIfEmpty(0).Max()))
+                .ToArray();
+        }
 
         // Columns are laid out from zero, then expressed relative to the parent, which goes
         // midway between the first and the last of them.
@@ -149,17 +229,11 @@ public sealed class OneLineLayout(OneLineLayoutOptions? options = null) : INodeP
             return new Band(line, edge - line, fansOut);
         }
 
-        void Assign(string id, double x, double y)
+        void Assign(string id, string? parent, double x, int row)
         {
-            placed.Add(new PlacedNode(id, x, y));
-            var hasWays = Boards.ContainsKey(id);
+            spots.Add((id, parent, x, row));
             foreach (var child in columns[id].SelectMany(c => c.Nodes))
-            {
-                var drop = hasWays && unused.Contains(child)
-                    ? (sizes[id].Height + sizes[child].Height) / 2 + _options.SpareGap
-                    : rowStep;
-                Assign(child, x + offsets[child], y - drop);
-            }
+                Assign(child, id, x + offsets[child], row + 1);
         }
 
         // Nodes on no circuit at all: one column to the right, centred on the height of the rest.

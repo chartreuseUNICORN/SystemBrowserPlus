@@ -13,9 +13,9 @@ public class SharedFeedLinesTests
 {
     /// <summary>
     /// Main board 1 feeds the sources. The first source feeds every fed board, and each other source
-    /// is the second feed of one of them.
+    /// is the second feed of one of them, in the same order or the other way round.
     /// </summary>
-    private static SystemGraph CrossFed(int seconds, bool withMain)
+    private static SystemGraph CrossFed(int seconds, bool withMain, bool reversed = false, int spares = 0)
     {
         long id = 1000;
         CircuitRecord Way(int number, long to) => new()
@@ -27,8 +27,18 @@ public class SharedFeedLinesTests
         var circuits = new Dictionary<long, List<CircuitRecord>> { [2] = fed.Select((f, i) => Way(i + 1, f)).ToList() };
         for (var i = 0; i < seconds; i++)
         {
-            circuits[10 + i] = [Way(1, fed[i])];
+            circuits[10 + i] = [Way(1, fed[reversed ? seconds - 1 - i : i])];
             circuits[fed[i]] = [];
+        }
+
+        for (var i = 0; i < spares; i++)
+        {
+            var number = circuits[2].Count + 1;
+            circuits[2].Add(new CircuitRecord
+            {
+                Id = ++id, Kind = CircuitKind.Spare, Label = "Spare, 50 A",
+                Metadata = new() { [OneLineView.CircuitIdKey] = id, ["CircuitNumber"] = $"{number}", ["Rating"] = "50 A" },
+            });
         }
 
         var sources = new long[] { 2 }.Concat(Enumerable.Range(0, seconds).Select(i => 10L + i)).ToArray();
@@ -44,13 +54,19 @@ public class SharedFeedLinesTests
     }
 
     [Theory]
-    [InlineData(2, true)]
-    [InlineData(2, false)]
-    [InlineData(4, true)]
-    [InlineData(6, false)]
-    public void LinesToDifferentBoards_DoNotLieOnEachOther(int seconds, bool withMain)
+    [InlineData(2, true, false, 0)]
+    [InlineData(2, false, false, 0)]
+    [InlineData(2, true, true, 1)]
+    [InlineData(2, false, true, 1)]
+    [InlineData(4, true, false, 3)]
+    [InlineData(6, false, false, 0)]
+    [InlineData(6, false, true, 0)]
+    [InlineData(7, true, false, 0)]
+    [InlineData(7, true, true, 2)]
+    [InlineData(14, false, true, 0)]
+    public void LinesToDifferentBoards_DoNotLieOnEachOther(int seconds, bool withMain, bool reversed, int spares)
     {
-        var graph = PlumbingArchetypes.Draw(CrossFed(seconds, withMain), new DisciplineSettings());
+        var graph = PlumbingArchetypes.Draw(CrossFed(seconds, withMain, reversed, spares), new DisciplineSettings());
 
         var edges = graph.Edges.ToList();
         for (var i = 0; i < edges.Count; i++)
@@ -62,6 +78,37 @@ public class SharedFeedLinesTests
                 Assert.True(shared <= 0.01,
                     $"{edges[i].Source} to {edges[i].Target} and {other.Source} to {other.Target}: {shared:0.0} on top of each other");
             }
+        }
+    }
+
+    [Fact]
+    public void Rows_MoveApartOnlyWhereLinesCrossOver()
+    {
+        var graph = PlumbingArchetypes.Draw(CrossFed(4, withMain: true), new DisciplineSettings());
+
+        double Y(long board) => graph.FindNode($"elem_{board}").GeometryNode.Center.Y;
+        Assert.True(Y(2) - Y(100) > Y(1) - Y(2) + 20);
+    }
+
+    [Fact]
+    public void LoadsOnTwoCircuitsOfTheSameBoard_DoNotMakeTheDrawingTaller()
+    {
+        Assert.Equal(Height(circuitsEach: 1), Height(circuitsEach: 2), 3);
+
+        double Height(int circuitsEach)
+        {
+            long id = 1000;
+            var ways = Enumerable.Range(0, 3 * circuitsEach).Select(i => new CircuitRecord
+            {
+                Id = ++id, ElementIds = [100 + i / circuitsEach],
+                Metadata = new() { [OneLineView.CircuitIdKey] = id, ["CircuitNumber"] = $"{i + 1}", ["Rating"] = "50 A" },
+            }).ToList();
+            var builder = new SystemGraphBuilder().SetSystemType("PowerCircuit", Discipline.Electrical);
+            ElectricalGraphAssembler.Assemble(
+                builder, 1, new Dictionary<long, List<CircuitRecord>> { [1] = ways, [100] = [], [101] = [], [102] = [] },
+                n => new(NodeKind.Equipment, $"S{n}", "Electrical Equipment", new() { ["MainsType"] = "MCB" }));
+            var graph = PlumbingArchetypes.Draw(builder.Build(), new DisciplineSettings());
+            return graph.FindNode("elem_1").GeometryNode.Center.Y - graph.FindNode("elem_100").GeometryNode.Center.Y;
         }
     }
 

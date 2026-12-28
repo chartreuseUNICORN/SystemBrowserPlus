@@ -439,7 +439,8 @@ public static class SchematicLayoutEngine
         if (middles is not null)
         {
             var runIns = edges.Select(e => (RunInOf(e, true), RunInOf(e, false))).ToList();
-            LineSeparator.Separate(routes, runIns, obstacles.Select(o => o.Box).ToList());
+            LineSeparator.Separate(
+                routes, runIns, obstacles.Select(o => o.Box).ToList(), ConstructivePlan.Of(graph)?.Tracks ?? 0);
         }
 
         for (var i = 0; i < edges.Count; i++)
