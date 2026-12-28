@@ -139,10 +139,11 @@ public sealed partial class SymbolSession
     /// The fill follows its lines and goes when one of them is deleted.
     /// </summary>
     /// <remarks>Lines that cross or end on another line close a loop too. It hides nothing that is drawn inside the loop.</remarks>
-    /// <exception cref="FormatException">There is no closed loop here.</exception>
+    /// <exception cref="FormatException">There is no closed loop here, or too many lines cross to look for one.</exception>
     public void Fill(double x, double y, GlyphFill fill) => Draw(Base.Drawing.Fill(new SketchPoint(x, y), fill));
 
     /// <summary>The fill at a point, to offer another one; null when there is no closed loop here.</summary>
+    /// <exception cref="FormatException">Too many lines cross to look for one.</exception>
     public GlyphFill? FillAt(double x, double y) => _state.Drawing.FillAt(new SketchPoint(x, y));
 
     public void Delete(IReadOnlyList<int> shapes)
@@ -405,19 +406,37 @@ public sealed partial class SymbolSession
     /// Writes the link file without the entry of a family or type, which then gets its symbol by the rules again.
     /// Does nothing when there is no entry.
     /// </summary>
+    /// <returns>What was removed, for <see cref="RestoreAssignment"/>, or null.</returns>
     /// <remarks>Comments in the file are lost. A session that is open does not notice it before it opens or saves a symbol.</remarks>
     /// <exception cref="FormatException">The link file has a mistake, so writing it would lose something.</exception>
-    public static void RemoveAssignment(string folder, string family, string? type)
+    public static FamilyLink? RemoveAssignment(string folder, string family, string? type)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(family);
         var links = ReadLinks(folder);
-        var kept = links.Families.Where(l => !l.IsFor(family, type)).ToList();
-        if (kept.Count == links.Families.Count) return;
+        if (links.Families.FirstOrDefault(l => l.IsFor(family, type)) is not { } removed) return null;
+        WriteLinks(folder, links.Families.Where(l => !l.IsFor(family, type)));
+        return removed;
+    }
+
+    /// <summary>Writes back an entry that was removed.</summary>
+    /// <exception cref="FormatException">The link file has a mistake, or the family has another symbol by now.</exception>
+    public static void RestoreAssignment(string folder, FamilyLink removed)
+    {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(removed);
+        var links = ReadLinks(folder);
+        if (links.Families.FirstOrDefault(l => l.IsFor(removed.Family, removed.Type)) is { } other)
+            throw new FormatException($"{removed.Family} has the symbol {other.Symbol} by now.");
+        WriteLinks(folder, links.Families.Append(removed));
+    }
+
+    private static void WriteLinks(string folder, IEnumerable<FamilyLink> links)
+    {
         var files = new FileSet(folder);
         try
         {
-            files.Add(FamilyLinks.FileName, path => File.WriteAllText(path, new FamilyLinks(kept).Write()));
+            files.Add(FamilyLinks.FileName, path => File.WriteAllText(path, new FamilyLinks(links.ToList()).Write()));
             files.Commit();
         }
         finally

@@ -161,13 +161,18 @@ public sealed partial class SymbolCanvas
             {
                 case DimensionKind.Width:
                     var y = Math.Max(RulerSize + 14, outer.Top - 16);
+                    var wide = Text(text, MarkColor);
                     DrawLength(new Point(from.X, y), new Point(to.X, y), new Point(from.X, box.Top), new Point(to.X, box.Top), text, d,
-                        InView(from.X, to.X, ActualWidth), y);
+                        Clear(from.X, to.X, ActualWidth, wide.Width + 8, at => Around(at, y, wide)), y);
                     break;
                 case DimensionKind.Height:
-                    var x = Math.Min(ActualWidth - 34, outer.Right + 24);
-                    DrawLength(new Point(x, from.Y), new Point(x, to.Y), new Point(box.Right, from.Y), new Point(box.Right, to.Y), text, d,
-                        x, InView(from.Y, to.Y, ActualHeight));
+                    var tall = Text(text, MarkColor);
+                    // To the left when the names on the right leave no room for it.
+                    var isLeft = outer.Right + 24 > ActualWidth - 34 && outer.Left - 34 >= RulerSize + 34;
+                    var x = isLeft ? outer.Left - 34 : Math.Min(ActualWidth - 34, outer.Right + 24);
+                    var edge = isLeft ? box.Left : box.Right;
+                    DrawLength(new Point(x, from.Y), new Point(x, to.Y), new Point(edge, from.Y), new Point(edge, to.Y), text, d,
+                        x, Clear(from.Y, to.Y, ActualHeight, tall.Height + 2, at => Around(x, at, tall)));
                     break;
                 case DimensionKind.Angle when d.Center is { } corner:
                     DrawAngle(ToScreen(corner), from, to, text, d);
@@ -201,6 +206,25 @@ public sealed partial class SymbolCanvas
             double low = Math.Max(RulerSize, Math.Min(a, b)), high = Math.Min(size, Math.Max(a, b));
             return low < high ? (low + high) / 2 : (a + b) / 2;
         }
+
+        // As near to the middle as the names of the ports allow.
+        double Clear(double a, double b, double size, double length, Func<double, Rect> place)
+        {
+            var middle = InView(a, b, size);
+            var room = (Math.Min(size, Math.Max(a, b)) - Math.Max(RulerSize, Math.Min(a, b)) - length) / 2;
+            for (var off = 0.0; off <= Math.Max(0, room); off += 4)
+            {
+                if (IsFree(place(middle - off))) return middle - off;
+                if (IsFree(place(middle + off))) return middle + off;
+            }
+
+            return middle;
+
+            bool IsFree(Rect rect) => !_portLabels.Any(rect.IntersectsWith);
+        }
+
+        static Rect Around(double x, double y, System.Windows.Media.FormattedText text) =>
+            new(x - text.Width / 2 - 4, y - text.Height / 2 - 1, text.Width + 8, text.Height + 2);
 
         void DrawLength(Point a, Point b, Point fromA, Point fromB, string text, SketchDimension d, double textX, double textY)
         {

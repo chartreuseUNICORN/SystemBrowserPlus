@@ -901,4 +901,30 @@ public sealed class SymbolDrawingTests : IDisposable
             PaintedSymbol.AssertSame(glyph, session.Glyph, session.Origin, $"round {round} again");
         }
     }
+
+    // ------------------------------------------------------------ many lines
+
+    /// <summary>A grid of lines 2 apart, with zero in the middle.</summary>
+    private SymbolSession Grid(int each) => Opened($$"""{ "data": "{{string.Join(" ", Enumerable.Range(0, each).Select(i =>
+        $"M {i * 2 - each} {-each} L {i * 2 - each} {each} M {-each} {i * 2 - each} L {each} {i * 2 - each}"))}}" }""", "", each * 2, each * 2);
+
+    [Fact]
+    public void Fill_FindsAnAreaAmongManyCrossingLines_InAReasonableTime()
+    {
+        var session = Grid(150);
+        var time = System.Diagnostics.Stopwatch.StartNew();
+        session.Fill(1, 1, GlyphFill.Solid);
+        Assert.True(time.Elapsed < TimeSpan.FromSeconds(5), $"{time.Elapsed}");
+        Assert.Equal(GlyphFill.Solid, session.FillAt(1, 1));
+        Assert.Equal(GlyphFill.None, session.FillAt(3, 1));
+    }
+
+    [Fact]
+    public void Fill_GivesUp_WhenLinesCrossTooOften()
+    {
+        var session = Grid(230);
+        var before = session.Glyph;
+        Assert.Contains("Too many lines", Assert.Throws<FormatException>(() => session.Fill(1, 1, GlyphFill.Solid)).Message);
+        Assert.Same(before, session.Glyph);
+    }
 }

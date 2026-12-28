@@ -5,6 +5,9 @@ internal static class SketchLoops
 {
     private const double Smallest = 0.01;
 
+    /// <summary>How often lines may meet. More takes seconds, in which the window does not answer.</summary>
+    private const int MostMeetings = 50_000;
+
     /// <summary>Part of a curve between two places where others meet it.</summary>
     private sealed record Edge(int Shape, Curve Curve, double From, double To, int Start, int End)
     {
@@ -12,6 +15,7 @@ internal static class SketchLoops
     }
 
     /// <summary>The smallest loop around a point, clockwise on screen, or null.</summary>
+    /// <exception cref="FormatException">The lines cross too often to search them.</exception>
     public static Loop? Around(IReadOnlyList<(int Id, Curve Curve)> curves, SketchPoint p)
     {
         var edges = Edges(curves);
@@ -64,6 +68,10 @@ internal static class SketchLoops
     private static List<Edge> Edges(IReadOnlyList<(int Id, Curve Curve)> curves)
     {
         var corners = new List<SketchPoint>();
+        // Corners by the square they are in, because there can be tens of thousands.
+        const double reach = 2 * Curve.Near;
+        var squares = new Dictionary<(long, long), List<int>>();
+        var meetings = 0;
         var places = curves.Select(c => new List<double> { 0, 1 }).ToList();
         for (var i = 0; i < curves.Count; i++)
         {
@@ -73,6 +81,8 @@ internal static class SketchLoops
             {
                 foreach (var meeting in Curve.Meetings(curves[i].Curve, curves[k].Curve))
                 {
+                    if (++meetings > MostMeetings)
+                        throw new FormatException("Too many lines cross in this drawing to find the area. Delete some lines, or fill before drawing them.");
                     places[i].Add(curves[i].Curve.Nearest(meeting));
                     places[k].Add(curves[k].Curve.Nearest(meeting));
                 }
@@ -80,6 +90,7 @@ internal static class SketchLoops
         }
 
         var edges = new List<Edge>();
+        var between = new Dictionary<(int, int), List<Edge>>();
         for (var i = 0; i < curves.Count; i++)
         {
             var curve = curves[i].Curve;
@@ -92,23 +103,45 @@ internal static class SketchLoops
                 from = to;
                 // Lines on top of each other are one edge.
                 var middle = curve.At((edge.From + to) / 2);
-                if (!edges.Any(e => (e.Start == start && e.End == end || e.Start == end && e.End == start)
-                        && Curve.Distance(e.Curve.At((e.From + e.To) / 2), middle) <= 2 * Curve.Near)) edges.Add(edge);
+                var ends = (Math.Min(start, end), Math.Max(start, end));
+                if (!between.TryGetValue(ends, out var others)) between[ends] = others = [];
+                if (others.Any(e => Curve.Distance(e.Curve.At((e.From + e.To) / 2), middle) <= reach)) continue;
+                others.Add(edge);
+                edges.Add(edge);
             }
         }
 
         // Dead ends are no part of a loop.
         while (true)
         {
-            var uses = edges.SelectMany(e => new[] { e.Start, e.End }).GroupBy(c => c).ToDictionary(g => g.Key, g => g.Count());
+            var uses = new int[corners.Count];
+            foreach (var edge in edges)
+            {
+                uses[edge.Start]++;
+                uses[edge.End]++;
+            }
+
             if (edges.RemoveAll(e => uses[e.Start] == 1 || uses[e.End] == 1) == 0) return edges;
         }
 
         int CornerAt(SketchPoint p)
         {
-            var found = corners.FindIndex(c => Curve.Distance(c, p) <= 2 * Curve.Near);
-            if (found >= 0) return found;
+            long column = (long)Math.Floor(p.X / reach), row = (long)Math.Floor(p.Y / reach);
+            var found = int.MaxValue;
+            for (var x = column - 1; x <= column + 1; x++)
+            {
+                for (var y = row - 1; y <= row + 1; y++)
+                {
+                    if (!squares.TryGetValue((x, y), out var near)) continue;
+                    foreach (var corner in near)
+                        if (corner < found && Curve.Distance(corners[corner], p) <= reach) found = corner;
+                }
+            }
+
+            if (found < int.MaxValue) return found;
             corners.Add(p);
+            if (!squares.TryGetValue((column, row), out var own)) squares[(column, row)] = own = [];
+            own.Add(corners.Count - 1);
             return corners.Count - 1;
         }
     }

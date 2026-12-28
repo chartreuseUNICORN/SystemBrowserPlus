@@ -12,14 +12,21 @@ public partial class SystemBrowserPane
     private void OnSymbolMenu(object sender, MouseButtonEventArgs e)
     {
         if (e.Handled || _viewer?.ObjectUnderMouseCursor?.DrawingObject is not Node node) return;
-        if (_viewModel?.FamilyOf(node.Id) is not { } family) return;
+        if (EditSymbolItem(node.Id) is not { } edit) return;
         e.Handled = true;
 
-        // An underscore in a menu header would become an access key.
-        var edit = new MenuItem { Header = $"Edit symbol of {family.Replace("_", "__")}..." };
-        edit.Click += (_, _) => _ = _viewModel.EditSymbolAsync(node.Id);
         var menu = new ContextMenu { PlacementTarget = GraphPanel, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
         menu.Items.Add(edit);
         menu.IsOpen = true;
+    }
+
+    /// <summary>The menu entry that opens the symbol of a component, or null for what is no family.</summary>
+    private MenuItem? EditSymbolItem(string nodeId)
+    {
+        if (_viewModel is not { } viewModel || viewModel.FamilyOf(nodeId) is not { } family) return null;
+        // An underscore in a menu header would become an access key.
+        var edit = new MenuItem { Header = $"Edit symbol of {family.Replace("_", "__")}..." };
+        edit.Click += (_, _) => _ = viewModel.EditSymbolAsync(nodeId);
+        return edit;
     }
 }

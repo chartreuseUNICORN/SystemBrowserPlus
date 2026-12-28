@@ -839,6 +839,21 @@ public sealed class SymbolSessionTests : IDisposable
     }
 
     [Fact]
+    public void ARemovedAssignment_CanBePutBack_ButReplacesNoOther()
+    {
+        SaveLinks(LinkedTo("Acme", (1, "s")), LinkedTo("Second"));
+        var removed = SymbolSession.RemoveAssignment(_folder, "acme", null);
+        Assert.NotNull(removed);
+        SymbolSession.RestoreAssignment(_folder, removed);
+        var links = FamilyLinks.Load(_folder);
+        Assert.Equal(["Acme", "Second"], links.Families.Select(l => l.Family).Order());
+        Assert.Equal([1], links.Find("Acme", null)!.Connectors.Select(c => c.Id));
+
+        Assert.Contains("by now", Assert.Throws<FormatException>(() => SymbolSession.RestoreAssignment(_folder, removed)).Message);
+        Assert.Null(SymbolSession.RemoveAssignment(_folder, "Nobody", null));
+    }
+
+    [Fact]
     public void AnAssignment_CanBeRemoved()
     {
         SymbolSession.RemoveAssignment(_folder, "Acme", null);

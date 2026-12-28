@@ -157,6 +157,10 @@ public sealed partial class SymbolEditorViewModel
         {
             if (!Begin(session => session.Open(own), own)) ShowEmpty($"{own}, the symbol of {WhoText}, could not be opened.");
         }
+        else if (_settings.Symbols.Problems.FirstOrDefault(p => p.StartsWith($"{symbol}.json: ", StringComparison.OrdinalIgnoreCase)) is { } mistake)
+        {
+            ShowEmpty($"{WhoText} has the symbol {symbol}, but its file cannot be used. {mistake}");
+        }
         else
         {
             ShowEmpty(IgnoreCase.Equals(symbol, nameof(SymbolKind.Plain)) ? $"{WhoText} is set to have no symbol."
@@ -225,6 +229,7 @@ public sealed partial class SymbolEditorViewModel
         _session.Changed += Refresh;
         _openName = name;
         _shownBuiltIn = null;
+        _removed = null;
         _files.Clear();
         IsDragging = false;
         IsPicking = false;
@@ -408,6 +413,33 @@ public sealed partial class SymbolEditorViewModel
 
     // --- Automatic
 
+    /// <summary>The link that was just taken away, until something else is opened. Undo puts it back.</summary>
+    private FamilyLink? _removed;
+
+    private void UndoAutomatic(FamilyLink removed)
+    {
+        try
+        {
+            using (Busy())
+            {
+                SymbolSession.RestoreAssignment(_settings.SymbolFolder, removed);
+                _settings.ReloadSymbols();
+            }
+        }
+        catch (Exception ex) when (IsExpected(ex))
+        {
+            DebugLog.Write("SymbolEditor", $"Assignment not restored: {ex}");
+            Message = ex.Message;
+            return;
+        }
+
+        SymbolNames = _settings.Symbols.CustomNames;
+        UpdateFamilies();
+        OpenFamily(removed.Family, removed.Type, removed.Type is not null);
+        Refresh();
+        ShowSelected();
+    }
+
     /// <summary>Takes the symbol away from the family, or from its type, after asking.</summary>
     private void MakeAutomatic()
     {
@@ -419,11 +451,12 @@ public sealed partial class SymbolEditorViewModel
         var stays = _openName is null ? "" : $" {_openName} stays in the library.";
         if (!_dialogs.Confirm($"Take {link?.Symbol ?? _session.Name} away from {WhoText.TrimEnd(',')}? It then gets its symbol automatically.{stays}")
             || !ConfirmLeave()) return;
+        FamilyLink? removed;
         try
         {
             using (Busy())
             {
-                SymbolSession.RemoveAssignment(_settings.SymbolFolder, family, type);
+                removed = SymbolSession.RemoveAssignment(_settings.SymbolFolder, family, type);
                 _settings.ReloadSymbols();
             }
         }
@@ -437,6 +470,8 @@ public sealed partial class SymbolEditorViewModel
         SymbolNames = _settings.Symbols.CustomNames;
         UpdateFamilies();
         OpenFamily(family, type, _thisTypeOnly);
+        _removed = removed;
+        UndoCommand.NotifyCanExecuteChanged();
     }
 
     // --- New symbols. They are for the picked family, unless the command says that they are for the library.

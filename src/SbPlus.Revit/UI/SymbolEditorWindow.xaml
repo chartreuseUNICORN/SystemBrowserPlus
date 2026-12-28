@@ -440,8 +440,9 @@
                 </Grid>
 
                 <!-- In place of the drawing for a family without a symbol of its own -->
-                <StackPanel Visibility="{Binding IsEmpty, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
-                            HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460" Margin="24">
+                <ScrollViewer Visibility="{Binding IsEmpty, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
+                              VerticalScrollBarVisibility="Auto">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460" Margin="24">
                     <TextBlock Text="{Binding EmptyText}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,14" />
                     <Border Visibility="{Binding HasShownSymbol, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"
                             Width="240" Height="160" Margin="0,0,0,14"
@@ -460,6 +461,7 @@
                                 IsEnabled="{Binding HasLibrary, Mode=OneWay}" />
                     </StackPanel>
                 </StackPanel>
+                </ScrollViewer>
                 </Grid>
             </TabItem>
 
