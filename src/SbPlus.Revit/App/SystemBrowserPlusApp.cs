@@ -75,7 +75,8 @@ public class SystemBrowserPlusApp : IExternalApplication
 
     private void OnViewActivated(object? sender, ViewActivatedEventArgs e)
     {
-        var prev = e.PreviousActiveView?.Document?.Title;
+        // The view that was left may belong to a document that has been closed.
+        var prev = e.PreviousActiveView is { IsValidObject: true } left ? left.Document?.Title : null;
         var curr = e.CurrentActiveView?.Document?.Title;
         DebugLog.Write("App", $"ViewActivated: prev={prev ?? "(null)"} curr={curr ?? "(null)"}");
 

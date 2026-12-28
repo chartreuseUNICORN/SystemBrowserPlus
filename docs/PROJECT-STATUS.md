@@ -530,6 +530,13 @@ Drawing
 - [ ] Lengths are metric in a metric project, and follow Windows without a project.
 - [ ] To Sheet places the drawing at full size: a symbol of 1 inch measures 1 inch on the sheet. A large one says so.
 
+### 38. Errors in the pane: live check (human, ~5 min, in 2024 and 2025)
+
+Revit must stay open through all of this, and `Debug_*.log` must have no `UNHANDLED ERROR`:
+- Untick the last system while turning the wheel, and again while panning with the button held down.
+- Turn the wheel and drag over the empty panel.
+- With two projects open, draw a system, switch project, untick it, and close the project it came from.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

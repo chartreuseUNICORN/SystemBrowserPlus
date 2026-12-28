@@ -1197,7 +1197,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         try
         {
             _insertableTypes = await _listInsertableEvent.RaiseAsync(document);
-            if (!IsDrawn(document)) return; // another model was drawn meanwhile
+            if (!IsDrawn(document)) return; // it was closed, or another model was drawn meanwhile
             FilterInsertableTypes();
             IsInsertOpen = true;
             StatusMessage = ListedInsertableTypes.Count > 0 || InsertFilter.Length > 0
@@ -1233,9 +1233,6 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// opens, and hand it back with the edit: node ids are element ids, and those repeat across models.
     /// </summary>
     public Document? DrawnModel => _sourceDocument;
-
-    private bool IsDrawn(Document? model) =>
-        model is { IsValidObject: true } && _sourceDocument is { IsValidObject: true } drawn && drawn.Equals(model);
 
     private Task RefuseReplaced()
     {
@@ -1698,6 +1695,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             var extracted = isElectrical
                 ? await _extractPanelsEvent.RaiseAsync(ids)
                 : await _extractSystemsEvent.RaiseAsync(ids);
+            if (extracted is { Document.IsValidObject: false })
+            {
+                ClearGraph("Document closed"); // while its systems were on the way
+                return;
+            }
+
             var graph = extracted?.Graph;
 
             DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
@@ -1758,6 +1761,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (!IsDrawn(document)) IsInsertOpen = false;
         _sourceDocument = document;
     }
+
+    /// <summary>Whether the drawing shows this model. Comparing with a closed document fails in Revit.</summary>
+    private bool IsDrawn(Document? document) =>
+        document is { IsValidObject: true } && _sourceDocument is { IsValidObject: true } drawn && document.Equals(drawn);
 
     /// <summary>Keeps the drawing but takes the new graph's data, such as moved tap positions.</summary>
     private void AdoptWithoutRedraw(SystemGraph graph)
