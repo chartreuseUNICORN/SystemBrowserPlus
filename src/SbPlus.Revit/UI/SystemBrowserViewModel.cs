@@ -1692,7 +1692,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 return;
             }
 
-            AdoptDocument(extracted?.Document);
+            // The model can be closed while its critical path is read.
+            if (extracted is { Document.IsValidObject: false }) graph = null;
+            AdoptDocument(graph is null ? null : extracted!.Document);
             KeepViewOnUpdate = _displayedIds.SetEquals(ids);
             try
             {

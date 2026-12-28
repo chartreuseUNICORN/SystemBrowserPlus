@@ -89,7 +89,7 @@ public static partial class InlineInserter
         Site site;
         NetworkSnapshot before;
         ElementId joined;
-        var lost = 0;
+        var lost = new List<string>();
         using (var tx = Begin(doc, "Remove inline component"))
         {
             site = ReadSite(doc, instance, domain);
@@ -97,12 +97,12 @@ public static partial class InlineInserter
                 throw new InsertRefusedException($"{name} is on an electrical circuit, which would lose it. Take it off the circuit first.");
             before = new NetworkSnapshot([instance, .. site.Lines], domain);
             Release(doc, instance, domain);
-            joined = CloseGap(doc, site, ref lost).Id;
-            lost += Delete(doc, instance.Id);
+            joined = CloseGap(doc, site, lost).Id;
+            lost.AddRange(Delete(doc, instance.Id));
             Commit(tx);
         }
 
-        EnsureSystem(doc, domain, [new LineInSystem(joined, site.A.SystemId)]);
+        EnsureSystem(doc, domain, before, [new LineInSystem(joined, site.A.SystemId)]);
         CheckNetwork(doc, before, [joined]);
         return (null, $"Removed {name} and closed the gap.{LostNote(lost)}");
     }
@@ -144,7 +144,7 @@ public static partial class InlineInserter
         }
 
         var lines = site.Lines.Select(l => l.Id).ToList();
-        EnsureSystem(doc, domain, site.LinesInSystem, instance.Id);
+        EnsureSystem(doc, domain, before, site.LinesInSystem, instance.Id);
         CheckNetwork(doc, before, lines);
         CheckCircuits(site);
         var message = $"Swapped {old} for {instance.Symbol.FamilyName} : {instance.Symbol.Name}.";
@@ -174,7 +174,7 @@ public static partial class InlineInserter
         ElementId? targetSystem;
         List<LineInSystem> lines;
         LineInSystem? closed = null;
-        var lost = 0;
+        var lost = new List<string>();
         using (var tx = Begin(doc, "Move inline component"))
         {
             site = ReadSite(doc, instance, domain);
@@ -198,7 +198,7 @@ public static partial class InlineInserter
                 var flow = FlowAlong(target, direction) ?? direction;
                 var isBeside = site.Lines.Any(l => l.Id == target.Id);
                 Release(doc, instance, domain);
-                var joined = CloseGap(doc, site, ref lost);
+                var joined = CloseGap(doc, site, lost);
                 if (isBeside) target = joined;
                 else closed = new LineInSystem(joined.Id, site.A.SystemId);
 
@@ -220,10 +220,10 @@ public static partial class InlineInserter
             Commit(tx);
         }
 
-        EnsureSystem(doc, domain, lines, instance.Id);
+        EnsureSystem(doc, domain, before, lines, instance.Id);
         if (closed is not null)
         {
-            EnsureSystem(doc, domain, [closed]);
+            EnsureSystem(doc, domain, before, [closed]);
             lines.Add(closed);
         }
 
@@ -351,8 +351,8 @@ public static partial class InlineInserter
     /// Makes one line of what is left on both sides of a released component, and returns it. A line
     /// with branches tapped into it is the one that stays, because its branches go with it.
     /// </summary>
-    /// <param name="lost">Goes up by the tags and dimensions that went with the other line.</param>
-    private static MEPCurve CloseGap(Document doc, Site site, ref int lost)
+    /// <param name="lost">Gets what went with the other line; see <see cref="Delete"/>.</param>
+    private static MEPCurve CloseGap(Document doc, Site site, List<string> lost)
     {
         var name = site.Instance.Symbol.FamilyName;
         if (!Equals(site.A.SystemId, site.B.SystemId))
@@ -377,7 +377,7 @@ public static partial class InlineInserter
                 .SelectMany(RunMeasurer.Neighbours)
                 .Select(c => new Side(null, drop.Outer, c.Owner.Id, c.Id, drop.SystemId))
                 .FirstOrDefault();
-            lost += Delete(doc, drop.Line!.Id);
+            lost.AddRange(Delete(doc, drop.Line!.Id));
             doc.Regenerate();
             return Extend(doc, keep, drop.Outer, beyond);
         }
@@ -401,10 +401,10 @@ public static partial class InlineInserter
     }
 
     /// <summary>
-    /// Deletes a line or a component, and returns how many tags and dimensions went with it. Refuses
-    /// when that would take another component along, such as a sensor placed on a duct.
+    /// Deletes a line or a component, and returns the categories of what went with it, such as tags and
+    /// dimensions. Refuses when that would take another component along, such as a sensor on a duct.
     /// </summary>
-    private static int Delete(Document doc, ElementId id)
+    private static List<string> Delete(Document doc, ElementId id)
     {
         // Only deleting tells what goes along, and only elements that are still there tell what they are.
         ICollection<ElementId> gone;
@@ -416,17 +416,21 @@ public static partial class InlineInserter
         }
 
         var others = gone.Where(g => g != id).Select(doc.GetElement).Where(e => e is not null).ToList();
-        if (others.OfType<FamilyInstance>().FirstOrDefault(i => i.OwnerViewId == ElementId.InvalidElementId && !IsPart(i)) is { } hosted)
-            throw new InsertRefusedException($"{hosted.Symbol.FamilyName} is placed on it and would be deleted too ({Describe(doc, hosted.Id)}).");
+        if (others.FirstOrDefault(e => e is FamilyInstance or FabricationPart
+                && e.OwnerViewId == ElementId.InvalidElementId && !IsPart(e)) is { } hosted)
+            throw new InsertRefusedException($"{(hosted as FamilyInstance)?.Symbol.FamilyName ?? hosted.Name} is placed on it and would be deleted too ({Describe(doc, hosted.Id)}).");
 
-        var notes = others.Count(e => e is Dimension or IndependentTag
-            || (e.OwnerViewId != ElementId.InvalidElementId && e.Category?.CategoryType == CategoryType.Annotation));
+        // Insulation, systems and the centre lines Revit keeps for itself, in a subcategory, are no loss.
+        var lost = others
+            .Where(e => e is not (InsulationLiningBase or MEPSystem) && !IsPart(e)
+                && e.Category is { Parent: null, CategoryType: CategoryType.Model or CategoryType.Annotation })
+            .Select(e => e.Category.Name).ToList();
         doc.Delete(id);
-        return notes;
+        return lost;
 
-        bool IsPart(FamilyInstance instance)
+        bool IsPart(Element element)
         {
-            for (var parent = instance.SuperComponent; parent is not null; parent = (parent as FamilyInstance)?.SuperComponent)
+            for (var parent = (element as FamilyInstance)?.SuperComponent; parent is not null; parent = (parent as FamilyInstance)?.SuperComponent)
             {
                 if (parent.Id == id) return true;
             }
@@ -435,12 +439,9 @@ public static partial class InlineInserter
         }
     }
 
-    private static string LostNote(int lost) => lost switch
-    {
-        0 => "",
-        1 => " A tag or dimension went with it.",
-        _ => $" {lost} tags or dimensions went with it.",
-    };
+    private static string LostNote(IReadOnlyCollection<string> lost) => lost.Count == 0
+        ? ""
+        : $" Deleted with it: {string.Join(", ", lost.GroupBy(c => c).OrderBy(g => g.Key).Select(g => $"{g.Key} ({g.Count()})"))}.";
 
     /// <summary>Lengthens a line to a point and joins it to what is there, if anything.</summary>
     private static MEPCurve Extend(Document doc, Side side, XYZ to, Side? beyond)

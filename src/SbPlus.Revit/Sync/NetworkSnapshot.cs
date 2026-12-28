@@ -15,7 +15,9 @@ internal sealed class NetworkSnapshot
 
     private readonly Dictionary<ElementId, Dictionary<int, Port>> _ports = [];
     private readonly Domain _domain;
-    public Domain Domain => _domain;
+
+    /// <summary>Connections next to the edit that were in another system than what they are joined to.</summary>
+    private readonly HashSet<(ElementId Owner, int Port)> _apart = [];
     private readonly List<XYZ> _outerEnds;
 
     /// <summary>Reads the network around <paramref name="edited"/>: the lines and the component about to
@@ -27,6 +29,8 @@ internal sealed class NetworkSnapshot
         _outerEnds = edited.OfType<MEPCurve>().SelectMany(line => RunMeasurer.Ends(line, domain))
             .Where(c => !RunMeasurer.Neighbours(c).Any(n => seen.Contains(n.Owner.Id)))
             .Select(c => c.Origin).ToList();
+
+        _apart.UnionWith(edited.SelectMany(OtherSystems));
 
         var stack = new Stack<Element>(edited);
         while (stack.Count > 0)
@@ -76,6 +80,19 @@ internal sealed class NetworkSnapshot
 
         return now.Values.Distinct().Count() == now.Count;
     }
+
+    /// <summary>Whether an edited element is in the same system as whatever it is joined to, except
+    /// where that was already not so.</summary>
+    public bool SharesSystem(Element element) => OtherSystems(element).All(_apart.Contains);
+
+    private IEnumerable<(ElementId Owner, int Port)> OtherSystems(Element element) =>
+        from connector in RunMeasurer.Connectors(element, _domain)
+        let system = connector.MEPSystem?.Id
+        where system is not null
+        from neighbour in RunMeasurer.Neighbours(connector)
+        let other = neighbour.MEPSystem?.Id
+        where other is not null && other != system
+        select (neighbour.Owner.Id, neighbour.Id);
 
     private Dictionary<int, Port> Read(Element element) =>
         RunMeasurer.Connectors(element, _domain).ToDictionary(c => c.Id, c =>
