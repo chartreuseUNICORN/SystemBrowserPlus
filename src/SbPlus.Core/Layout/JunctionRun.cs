@@ -34,6 +34,8 @@ internal static class JunctionRun
     public static bool Joins(SysNode node, SysEdge a, SysNode farA, SysEdge b, SysNode farB)
     {
         if (TapOf(node) is not null) return !IsTap(node, a, farA) && !IsTap(node, b, farB);
+        // Of a tap whose connector was not found nothing is known: its direction would pass it off as the run.
+        if (node.Metadata.ContainsKey("TapIndex")) return false;
         return EndAt(a, node.Id)?.WorldNormal is { } first && EndAt(b, node.Id)?.WorldNormal is { } second
             && IsStraight(first, second);
     }

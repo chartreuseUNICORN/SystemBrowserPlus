@@ -7,7 +7,15 @@ namespace SbPlus.Core.Layout.Constructive;
 public readonly record struct PlacedNode(string NodeId, double X, double Y);
 
 /// <summary>Positions for every node of a graph, and the floor lines to draw behind them, if any.</summary>
-public sealed record Placement(IReadOnlyList<PlacedNode> Nodes, IReadOnlyList<FloorLine> Floors);
+public sealed record Placement(IReadOnlyList<PlacedNode> Nodes, IReadOnlyList<FloorLine> Floors)
+{
+    /// <summary>For boards drawn with their circuits: how far each way is from the centre, by board and way.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyDictionary<string, double>> Ways { get; init; } =
+        new Dictionary<string, IReadOnlyDictionary<string, double>>();
+
+    /// <summary>The most lines that were given room beside each other between two rows.</summary>
+    public int Tracks { get; init; }
+}
 
 /// <summary>Computes positions from drafting rules. Lines are routed afterwards by the schematic engine.</summary>
 public interface INodePlacer

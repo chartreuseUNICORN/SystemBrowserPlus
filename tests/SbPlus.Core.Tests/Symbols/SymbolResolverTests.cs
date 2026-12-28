@@ -158,7 +158,8 @@ public class SymbolResolverTests
         foreach (var kind in Enum.GetValues<SymbolKind>())
         {
             var glyph = SymbolLibrary.Get(kind);
-            if (kind == SymbolKind.Plain)
+            // A switchboard is drawn for one board at a time.
+            if (kind is SymbolKind.Plain or SymbolKind.Switchboard)
             {
                 Assert.Null(glyph);
                 continue;

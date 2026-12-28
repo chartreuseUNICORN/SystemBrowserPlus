@@ -29,6 +29,15 @@ public sealed class SymbolPlacement
     /// <summary>Connector at the wide end of a transition or takeoff, when known.</summary>
     public int? WideConnector { get; init; }
 
+    /// <summary>What <see cref="Glyph"/> is drawn from, for an electrical board; it changes with the layout.</summary>
+    internal Switchboard? Board { get; init; }
+
+    /// <summary>Where the label goes when the symbol has a place for it inside, relative to its centre, Y down.</summary>
+    internal (double X, double Y)? LabelInside { get; private set; }
+
+    /// <summary>Draws the board with its ways at these distances from its centre.</summary>
+    internal void ArrangeBoard(IReadOnlyDictionary<string, double> ways) => (Glyph, LabelInside) = Board!.Draw(ways);
+
     public Color Stroke { get; init; }
     public Color Fill { get; init; }
     public double LineWidth { get; init; } = 1.5;
@@ -50,7 +59,7 @@ public sealed class SymbolPlacement
     public double DrawnHeight => Glyph is null ? 0 : QuarterTurns % 2 == 0 ? Glyph.Height : Glyph.Width;
 
     /// <summary>Label centre relative to the symbol centre, Y down.</summary>
-    public (double X, double Y) LabelOffset => LabelSide switch
+    public (double X, double Y) LabelOffset => LabelInside ?? LabelSide switch
     {
         Side.Top => (0, -(DrawnHeight + LabelHeight) / 2 - LabelGap),
         Side.Left => (-(DrawnWidth + LabelWidth) / 2 - LabelGap, 0),

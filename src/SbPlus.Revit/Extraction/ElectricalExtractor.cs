@@ -256,7 +256,8 @@ public sealed class ElectricalExtractor : ISystemExtractor
         AddParameter(meta, "Mains", panel, BuiltInParameter.RBS_ELEC_MAINS);
         AddParameter(meta, "ShortCircuitRating", panel, BuiltInParameter.RBS_ELEC_SHORT_CIRCUIT_RATING);
 
-        return meta;
+        // Transformers and transfer switches have circuits of their own too; the family tells them from panels.
+        return ComponentMetadata.AddTo(meta, panel);
     }
 
     /// <summary>Adds the parameter's display text, or nothing when it is absent or blank.</summary>

@@ -139,6 +139,47 @@ public static class SymbolLibrary
             Width = 16, Height = 16, Ports = [new(-8, 0, Side.Left)],
             Paths = [new(Circle(8), GlyphFill.Body), new(Circle(2.5), GlyphFill.Solid)],
         },
+
+        // One-line devices, supply on the left. Layouts that run down turn them clockwise.
+        [SymbolKind.CircuitBreaker] = Contacts(10, "M -7.5 0 A 9 9 0 0 1 7.5 0"),
+        [SymbolKind.CircuitBreakerSquare] = new SymbolGlyph
+        {
+            Width = 14, Height = 14, Ports = Inline(7),
+            Paths = [new("M -7 -7 L 7 -7 L 7 7 L -7 7 Z", GlyphFill.Body)],
+        },
+        [SymbolKind.Lugs] = new SymbolGlyph
+        {
+            Width = 6, Height = 6, Ports = Inline(3),
+            Paths = [new("M -3 -3 L 3 -3 L 3 3 L -3 3 Z", GlyphFill.Solid)],
+        },
+        [SymbolKind.DisconnectSwitch] = Contacts(18, "M 7.5 0 L -7 8"),
+        [SymbolKind.TransferSwitch] = new SymbolGlyph
+        {
+            Width = 34, Height = 48, Texts = [new("TS", 0, 14, 9)],
+            Ports = [new(-17, 0, Side.Left, Name: "feed.1"), new(-17, -16, Side.Left, Name: "feed.2"), new(17, 0, Side.Right, Name: "load")],
+            Paths =
+            [
+                new("M -17 -24 L 17 -24 L 17 24 L -17 24 Z", GlyphFill.Body),
+                new("M -17 0 L -9 0 M -17 -16 L -9 -16 M 17 0 L 9 0 M 7.5 0 L -6 0"),
+                new("M -9 -1.5 L -6 -1.5 L -6 1.5 L -9 1.5 Z M -9 -17.5 L -6 -17.5 L -6 -14.5 L -9 -14.5 Z M 6 -1.5 L 9 -1.5 L 9 1.5 L 6 1.5 Z", GlyphFill.Solid),
+            ],
+        },
+        [SymbolKind.Transformer] = new SymbolGlyph
+        {
+            Width = 20, Height = 24, Ports = Inline(10),
+            Paths =
+            [
+                new("M -10 0 L -5 0 M 10 0 L 5 0"),
+                new("M -5 12 A 3 3 0 0 0 -5 6 A 3 3 0 0 0 -5 0 A 3 3 0 0 0 -5 -6 A 3 3 0 0 0 -5 -12"),
+                new("M 5 12 A 3 3 0 0 1 5 6 A 3 3 0 0 1 5 0 A 3 3 0 0 1 5 -6 A 3 3 0 0 1 5 -12"),
+            ],
+        },
+        [SymbolKind.Generator] = new SymbolGlyph
+        {
+            Width = 32, Height = 32, CanRotate = false, Texts = [new("G", Size: 14)],
+            Ports = [new(0, 16, Side.Bottom), new(0, -16, Side.Top), new(-16, 0, Side.Left), new(16, 0, Side.Right)],
+            Paths = [new(Circle(16), GlyphFill.Body)],
+        },
     };
 
     /// <summary>
@@ -199,6 +240,17 @@ public static class SymbolLibrary
     {
         Width = w, Height = h, Paths = paths,
         Ports = [new(-half, 0, Side.Left, PortFlow.In), new(half, 0, Side.Right, PortFlow.Out)],
+    };
+
+    /// <summary>A device that breaks the line between two contacts.</summary>
+    private static SymbolGlyph Contacts(double height, string blade) => new()
+    {
+        Width = 18, Height = height, Ports = Inline(9),
+        Paths =
+        [
+            new(blade),
+            new("M -9 -1.5 L -6 -1.5 L -6 1.5 L -9 1.5 Z M 6 -1.5 L 9 -1.5 L 9 1.5 L 6 1.5 Z", GlyphFill.Solid),
+        ],
     };
 
     private static SymbolGlyph Instrument(string text) => new()

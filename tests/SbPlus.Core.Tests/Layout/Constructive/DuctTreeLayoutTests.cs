@@ -166,4 +166,21 @@ public class DuctTreeLayoutTests
         Assert.Equal(LayoutDirection.SugiyamaLeftToRight, LayoutSelector.Resolve(system, new DisciplineSettings { StraightDucts = false }));
         Assert.Equal(LayoutDirection.SugiyamaLeftToRight, LayoutSelector.Resolve(system, new DisciplineSettings { UseComponentSymbols = false }));
     }
+
+    /// <summary>The extractor cannot always find the connector of a tap. Its lines must not wind around the dot then.</summary>
+    [Fact]
+    public void UnknownTaps_StillGiveCleanCorners()
+    {
+        var system = DuctFixtures.SupplyAir();
+        var graph = DuctFixtures.Draw(system with
+        {
+            Nodes = system.Nodes.Select(n => n with
+            {
+                Metadata = n.Metadata.ToDictionary(m => m.Key, m => m.Key == DuctTreeLayout.TapConnectorKey ? null : m.Value),
+            }).ToList(),
+        });
+
+        AssertClean(graph);
+        Assert.All(graph.Edges, e => Assert.InRange(((Curve)e.GeometryEdge.Curve).Segments.Count, 1, 2));
+    }
 }

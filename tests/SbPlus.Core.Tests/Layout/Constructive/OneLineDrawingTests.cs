@@ -51,7 +51,7 @@ public class OneLineDrawingTests
 
     private static Graph Draw(SystemGraph system, DisciplineSettings settings)
     {
-        var shown = OneLineView.Apply(system, settings.OneLine);
+        var shown = OneLineView.Apply(system, settings);
         if (settings.CompactLayout) shown = GraphCompactor.Compact(shown);
         return PlumbingArchetypes.Draw(shown, settings);
     }

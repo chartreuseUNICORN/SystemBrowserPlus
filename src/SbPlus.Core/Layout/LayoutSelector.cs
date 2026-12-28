@@ -41,7 +41,8 @@ public static class LayoutSelector
             return LayoutDirection.PlumbingRiser;
 
         if (settings.OneLine.ArrangeByCircuit && settings.UseComponentSymbols
-            && graph.Discipline == Discipline.Electrical && graph.Edges.Count > 0)
+            && graph.Discipline == Discipline.Electrical
+            && (graph.Edges.Count > 0 || graph.Nodes.Any(n => n.Kind == NodeKind.Panel)))
             return LayoutDirection.ElectricalOneLine;
 
         if (settings.StraightDucts && settings.UseComponentSymbols && graph.Discipline == Discipline.Duct)

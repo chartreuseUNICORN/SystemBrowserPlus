@@ -179,7 +179,7 @@ public class LayoutSelectorTests
 
         Assert.Equal(expected, LayoutSelector.Resolve(Feeder(), settings with { OneLine = new() { ArrangeByCircuit = false } }));
         Assert.Equal(expected, LayoutSelector.Resolve(Feeder(), settings with { UseComponentSymbols = false }));
-        Assert.Equal(expected, LayoutSelector.Resolve(Feeder() with { Edges = [] }, settings));
+        Assert.Equal(expected, LayoutSelector.Resolve(Feeder() with { Edges = [], Nodes = Feeder().Nodes.Where(n => n.Kind != NodeKind.Panel).ToList() }, settings));
     }
 
     [Theory]

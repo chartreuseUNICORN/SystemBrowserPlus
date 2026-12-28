@@ -8,7 +8,9 @@ namespace SbPlus.Core.Symbols;
 /// <param name="FlowsIn">True/false when the flow direction is known, null when it is not.</param>
 /// <param name="Wide">Whether it joins the wide end of a tapered fitting, null when that is not known.</param>
 /// <param name="StraightOnTo">Index of the line that continues this one straight through the component, null when none does.</param>
-internal readonly record struct LineEnd(double Dx, double Dy, bool? FlowsIn, bool? Wide = null, int? StraightOnTo = null);
+/// <param name="Port">Name of the connection point it belongs to, null when any will do.</param>
+internal readonly record struct LineEnd(
+    double Dx, double Dy, bool? FlowsIn, bool? Wide = null, int? StraightOnTo = null, string? Port = null);
 
 /// <summary>Where a line end attaches, relative to the component centre (Y down).</summary>
 internal readonly record struct Attachment(double X, double Y, Side Side);
@@ -25,6 +27,9 @@ internal static class PortAssigner
     private const double ReusePenalty = 3;
     private const double WrongFlowPenalty = 2.5;
     private const double WrongEndPenalty = 2.5;
+
+    /// <summary>More than every other cost together: a circuit never leaves from another circuit's breaker.</summary>
+    private const double WrongPortPenalty = 20;
 
     /// <summary>For a straight run that would turn a corner in the symbol, such as the run of a tee drawn as its branch.</summary>
     private const double BentRunPenalty = 2.5;
@@ -81,6 +86,8 @@ internal static class PortAssigner
                         cost += WrongFlowPenalty;
                     if (glyph.Ports[p].Wide is { } isWide && ends[e].Wide is { } wide && wide != isWide)
                         cost += WrongEndPenalty;
+                    if (ends[e].Port is { } name && name != glyph.Ports[p].Name)
+                        cost += WrongPortPenalty;
                     costs[e, p] = cost;
                 }
             }

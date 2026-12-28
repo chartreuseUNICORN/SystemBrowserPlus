@@ -10,6 +10,7 @@ using SbPlus.Core.Layout;
 using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Model;
 using SbPlus.Core.Riser;
+using SbPlus.Core.Serialization;
 using Edge = Microsoft.Msagl.Drawing.Edge;
 using Node = Microsoft.Msagl.Drawing.Node;
 
@@ -104,6 +105,14 @@ public static class SchematicLayoutEngine
         {
             placement.LabelWidth = placement.ShowLabel ? labelWidth : 0;
             placement.LabelHeight = placement.ShowLabel ? labelHeight : 0;
+            if (placement.Board is { } board)
+            {
+                // The placer moves the ways apart later; the height is final.
+                board.Measure(measure, (placement.LabelWidth, placement.LabelHeight));
+                placement.ArrangeBoard(board.SideBySide());
+                return CurveFactory.CreateRectangle(placement.DrawnWidth, placement.DrawnHeight, new Point());
+            }
+
             if (ConstructivePlan.Of(graph) is { RunsTurn: true })
             {
                 var size = glyph.Rotates ? Math.Max(glyph.Width, glyph.Height) : 0;
@@ -229,6 +238,7 @@ public static class SchematicLayoutEngine
             var straight = StraightRuns(placement?.Component, incident);
             for (var i = 0; i < lines.Count; i++)
                 lines[i] = lines[i] with { StraightOnTo = straight[i] };
+            TieToNamedPorts(node, glyph, incident, lines);
 
             // A user symbol that replaces the elbow is always drawn as given.
             if (placement is not null && SymbolLibrary.ElbowForms(glyph) is var (bend, ahead))
@@ -265,6 +275,44 @@ public static class SchematicLayoutEngine
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Ties each circuit to its own way of a board, and the lines from above to the connection points
+    /// for feeds, the one straightest above the component first.
+    /// </summary>
+    private static void TieToNamedPorts(
+        Node node, SymbolGlyph? glyph, List<(Edge Edge, bool AtSource)> incident, List<LineEnd> lines)
+    {
+        var feedPorts = glyph?.Ports.Count(p => p.Name?.StartsWith(Switchboard.FeedPrefix, StringComparison.Ordinal) == true) ?? 0;
+        if (feedPorts == 0) return;
+
+        var board = SymbolPlacement.Of(node)?.Board;
+        var feeds = new List<int>();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (WayOf(board, incident[i].Edge) is { } way)
+                lines[i] = lines[i] with { Port = way };
+            else if (lines[i].Dy < 0)
+                feeds.Add(i);
+        }
+
+        var rank = 0;
+        foreach (var i in feeds.OrderBy(i => Math.Abs(ComesFrom(i) - node.GeometryNode.Center.X)).ThenBy(i => i).ToList())
+            lines[i] = lines[i] with { Port = NumberText.Invariant($"{Switchboard.FeedPrefix}{Math.Min(++rank, feedPorts)}") };
+
+        // A line from a board starts at its breaker, which can be far from the middle of the board.
+        double ComesFrom(int i)
+        {
+            var (edge, atSource) = incident[i];
+            var other = atSource ? edge.TargetNode : edge.SourceNode;
+            var from = SymbolPlacement.Of(other);
+            var way = WayOf(from?.Board, edge);
+            return other.GeometryNode.Center.X + (way is null ? 0 : from!.Glyph!.Ports.First(p => p.Name == way).X);
+        }
+
+        static string? WayOf(Switchboard? board, Edge edge) =>
+            board is not null && edge.UserData is SysEdge line && Switchboard.KeyOf(line) is var key && board.HasWay(key) ? key : null;
     }
 
     /// <summary>
@@ -358,7 +406,8 @@ public static class SchematicLayoutEngine
         foreach (var node in graph.Nodes)
         {
             obstacles.Add((node, node.GeometryNode.BoundingBox));
-            if (LabelBox(node) is { } label) obstacles.Add((node, label));
+            // A label inside the symbol is no obstacle of its own.
+            if (SymbolPlacement.Of(node)?.LabelInside is null && LabelBox(node) is { } label) obstacles.Add((node, label));
         }
 
         // MSAGL keeps these apart from the in- and out-edges, so they have no connection points.
@@ -390,7 +439,8 @@ public static class SchematicLayoutEngine
         if (middles is not null)
         {
             var runIns = edges.Select(e => (RunInOf(e, true), RunInOf(e, false))).ToList();
-            LineSeparator.Separate(routes, runIns, obstacles.Select(o => o.Box).ToList());
+            LineSeparator.Separate(
+                routes, runIns, obstacles.Select(o => o.Box).ToList(), ConstructivePlan.Of(graph)?.Tracks ?? 0);
         }
 
         for (var i = 0; i < edges.Count; i++)
@@ -473,7 +523,8 @@ public static class SchematicLayoutEngine
         {
             // The sparse visibility graph is faster but asserts on free points (MSAGL 1.1.12).
             var router = new RectilinearEdgeRouter(shapes, ObstaclePadding, 0, useSparseVisibilityGraph: false);
-            foreach (var geometry in geometries)
+            // Run-ins that already meet need no route, and the router takes such a line for a loop and fails.
+            foreach (var geometry in geometries.Where(g => (g.SourcePort.Location - g.TargetPort.Location).Length > 1e-6))
                 router.AddEdgeGeometryToRoute(geometry);
             router.Run();
         }

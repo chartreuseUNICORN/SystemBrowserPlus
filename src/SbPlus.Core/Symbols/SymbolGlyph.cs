@@ -1,3 +1,6 @@
+using System.Globalization;
+using SbPlus.Core.Serialization;
+
 namespace SbPlus.Core.Symbols;
 
 /// <summary>A side of a symbol as seen on screen.</summary>
@@ -75,4 +78,48 @@ public sealed record SymbolGlyph
 
     /// <summary>Only a symbol with fixed connection points has a reason to turn.</summary>
     internal bool Rotates => CanRotate && Ports.Count > 0;
+
+    /// <summary>
+    /// The symbol a quarter turn clockwise, as a symbol of its own, for use as a piece of another one.
+    /// Texts and pictures move along but stay upright.
+    /// </summary>
+    internal SymbolGlyph QuarterTurned() => this with
+    {
+        Width = Height,
+        Height = Width,
+        Paths = Paths.Select(p => new GlyphPath(TurnData(p.Data), p.Fill, 0 - p.Y, p.X)).ToList(),
+        Ports = Ports.Select(p => p with { X = 0 - p.Y, Y = p.X, Side = (Side)(((int)p.Side + 1) % 4) }).ToList(),
+        Texts = Texts.Select(t => t with { X = 0 - t.Y, Y = t.X }).ToList(),
+        Images = Images.Select(i => i with { X = 0 - i.Y, Y = i.X }).ToList(),
+        Anchors = Anchors.ToDictionary(a => a.Key, a => (0 - a.Value.Y, a.Value.X)),
+    };
+
+    private static string TurnData(string data)
+    {
+        var words = data.Split(new[] { ' ', ',', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        var result = new List<string>(words.Length);
+        for (var i = 0; i < words.Length; i++)
+        {
+            result.Add(words[i]);
+            if (words[i] == "A")
+            {
+                // The radii stay with the ellipse, which turns; which way the arc bends does not change.
+                result.Add(words[i + 1]);
+                result.Add(words[i + 2]);
+                result.Add(NumberText.Invariant($"{Number(words[i + 3]) + 90}"));
+                result.Add(words[i + 4]);
+                result.Add(words[i + 5]);
+                i += 5;
+            }
+
+            if (words[i] == "Z") continue;
+            result.Add(NumberText.Invariant($"{0 - Number(words[i + 2])}")); // a minus sign alone would give "-0"
+            result.Add(words[i + 1]);
+            i += 2;
+        }
+
+        return string.Join(" ", result);
+
+        static double Number(string word) => double.Parse(word, CultureInfo.InvariantCulture);
+    }
 }

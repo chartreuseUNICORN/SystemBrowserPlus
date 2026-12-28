@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Microsoft.Msagl.Core.Geometry.Curves;
 using Microsoft.Msagl.Drawing;
+using SbPlus.Core.Electrical;
 using SbPlus.Core.Model;
 using Edge = Microsoft.Msagl.Drawing.Edge;
 using Point = Microsoft.Msagl.Core.Geometry.Point;
@@ -30,9 +31,11 @@ public static class FlowArrows
     /// </summary>
     internal static void Assign(IReadOnlyList<(Edge Drawn, SysEdge Line)> lines, SystemGraph graph)
     {
-        // Circuits are always drawn from the feeding side to the fed side.
+        // Circuits are always drawn from the feeding side to the fed side. A spare or space feeds nothing.
         FlowSense Sense(SysEdge line) =>
-            graph.Discipline == Discipline.Electrical ? FlowSense.Forward : EdgeFlow.Get(line);
+            graph.Discipline != Discipline.Electrical ? EdgeFlow.Get(line)
+            : OneLineView.IsUnusedWay(line) ? FlowSense.Unknown
+            : FlowSense.Forward;
 
         foreach (var (drawn, line) in lines)
         {

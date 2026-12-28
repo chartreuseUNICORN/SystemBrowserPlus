@@ -1,5 +1,6 @@
 using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Layout;
+using SbPlus.Core.Layout.Constructive;
 using SbPlus.Core.Model;
 using SbPlus.Core.Serialization;
 using SbPlus.Core.Settings;
@@ -22,6 +23,12 @@ public static class SymbolComposer
         var ds = settings ?? new DisciplineSettings();
         if (!ds.UseComponentSymbols) return false;
 
+        // Boards show their inside only in the one-line, which puts what they feed below its own breaker.
+        var oneLine = ds.OneLine.Detail == OneLineDetail.Protection
+            ? ConstructivePlan.Of(drawing)?.Placer as OneLineLayout
+            : null;
+        var boards = new Dictionary<string, Switchboard>();
+
         foreach (var node in system.Nodes)
         {
             var msagl = drawing.FindNode(node.Id);
@@ -29,6 +36,15 @@ public static class SymbolComposer
 
             var style = SymbolResolver.Resolve(node, ds, catalog);
             var glyph = catalog.Get(style.Symbol);
+            var board = glyph is null && oneLine is not null && style.Symbol == nameof(SymbolKind.Switchboard)
+                ? Switchboard.For(system, node, ds.OneLine, catalog)
+                : null;
+            if (board is not null)
+            {
+                boards[node.Id] = board;
+                glyph = board.Draw(board.SideBySide()).Glyph;
+            }
+
             if (glyph is null)
             {
                 msagl.UserData = new SymbolPlacement { Component = node, Symbol = nameof(SymbolKind.Plain), Snap = style.Snap, RunIn = style.RunIn };
@@ -61,6 +77,7 @@ public static class SymbolComposer
                 Component = node,
                 Symbol = style.Symbol,
                 Glyph = glyph,
+                Board = board,
                 Snap = style.Snap,
                 RunIn = style.RunIn,
                 Stroke = stroke,
@@ -84,6 +101,7 @@ public static class SymbolComposer
             msagl.Attr.FillColor = Color.Transparent;
         }
 
+        if (oneLine is not null) oneLine.Boards = boards;
         return true;
     }
 

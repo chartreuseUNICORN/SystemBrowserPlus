@@ -290,7 +290,8 @@ panel schedules:
 - Spares and spaces from the panel schedule appear on their panel (assumes `BaseEquipment` is set on them).
 - A panel or transfer switch with two sources shows two incoming lines.
 - The flyout's Loads and Spares and Spaces choices apply and persist.
-Next: draw the board as main, bus and one way per circuit, on top of the component-symbol work.
+Boards are drawn as main, bus and one way per circuit (`Switchboard`); see item 26. Next: adding meters, disconnects
+and starters as real families, on the insert tool of item 18.
 
 ### 18. Two-way editing: insert, then move/swap/remove inline components
 Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Moving, swapping and removing components follows insertion.
@@ -337,7 +338,11 @@ lines snap back on and nothing else moves; PNG, SVG and To Sheet show the whole 
 flyout: "Arrange by circuit number" off gives the chosen layout direction, "Circuit order" OddEven puts the odd circuits
 first, both apply and persist, and the layout direction list does not offer the one-line. Compact layout makes no
 difference. Try Loads at EveryCircuit on a full panel and watch the width and the lines below the board. A piping system
-is drawn as before. Rules: `docs\design\electrical-one-line-layout.md`. Done when: each bullet observed; failures become
+is drawn as before. Boards drawn with their breakers (`Detail` Protection, the default): every line leaves from its own
+breaker, ratings match the panel schedule, the main reads MLO or its breaker rating as in the panel's properties,
+spares and spaces hang below the board, transformers and transfer switches are drawn as such, and with a generator
+panel checked as well its line reaches the transfer switch. Try Dashed and BusOnly outlines, the square breaker, a
+breaker label such as `{Rating}/{Poles}P`, and light and dark. Rules: `docs\design\electrical-one-line-layout.md`. Done when: each bullet observed; failures become
 new items here.
 
 ### 27. Duct layout live checklist (human, ~5 min)

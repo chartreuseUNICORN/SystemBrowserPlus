@@ -12,6 +12,12 @@ internal static class SymbolPalette
     /// <summary>The colours for a symbol, or null when it has none of its own.</summary>
     public static (SymbolColor Fill, SymbolColor Outline)? For(string symbol)
     {
+        // Pale, because ratings and names are read on top of it.
+        if (symbol is nameof(SymbolKind.Switchboard) or nameof(SymbolKind.TransferSwitch) or nameof(SymbolKind.Transformer)
+            or nameof(SymbolKind.DisconnectSwitch) or nameof(SymbolKind.CircuitBreaker) or nameof(SymbolKind.CircuitBreakerSquare)
+            or nameof(SymbolKind.Generator) or nameof(SymbolKind.Lugs))
+            return (new SymbolColor(240, 246, 251), new SymbolColor(70, 120, 170));
+
         var role = symbol switch
         {
             nameof(SymbolKind.Chiller) or nameof(SymbolKind.Boiler) or nameof(SymbolKind.CoolingTower)
