@@ -32,6 +32,19 @@ public sealed class SymbolPlacement
     /// <summary>Which connector of the component goes to which connection point, when the user said so.</summary>
     internal FamilyLink? Link { get; init; }
 
+    /// <summary>
+    /// Whether the symbol shows which way the water runs: its connection points say so, or the built-in
+    /// symbol of the same component or name does. A symbol file may leave the direction out, and is then
+    /// drawn like the built-in one, with the inlet on the left.
+    /// </summary>
+    internal bool HasDirection => _hasDirection ??= ShowsFlow(Glyph)
+        || (Component is not null && (Component.Role == NodeRole.Pump || ShowsFlow(SymbolLibrary.Get(SymbolResolver.BuiltIn(Component)))))
+        || (Enum.TryParse<SymbolKind>(Symbol, ignoreCase: true, out var kind) && ShowsFlow(SymbolLibrary.Get(kind)));
+
+    private bool? _hasDirection;
+
+    private static bool ShowsFlow(SymbolGlyph? glyph) => glyph?.Ports.Any(p => p.Flow != PortFlow.Any) == true;
+
     /// <summary>What <see cref="Glyph"/> is drawn from, for an electrical board; it changes with the layout.</summary>
     internal Switchboard? Board { get; init; }
 
