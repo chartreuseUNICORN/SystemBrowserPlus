@@ -93,19 +93,62 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     /// <summary>The open symbol as it is called on disk, or null when it is new.</summary>
     private string? _openName;
 
+    /// <summary>What the three lists show. For a moment after a click this is ahead of what is open.</summary>
+    private string? _shownSymbol, _shownFamily, _shownType;
+
     public string? SelectedSymbol
     {
-        get => _openName;
+        get => _shownSymbol;
         set
         {
-            if (value is null || value == _openName) return;
-            // Later, because this can ask a question and the list is still handling the click.
-            _dispatcher.BeginInvoke(() =>
-            {
-                Start(session => session.Open(value), value);
-                Refresh();
-            });
+            if (value is null || value == _shownSymbol) return;
+            _shownSymbol = value;
+            PickLater(() => Start(session => session.Open(value), value));
         }
+    }
+
+    /// <summary>Acts on a click in a list later, because it can ask a question and the list is still handling the click.</summary>
+    private void PickLater(Action pick)
+    {
+        var refused = InputRefused; // the click also ended typing in a field
+        _dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                if (!refused) pick();
+                Refresh();
+            }
+            finally
+            {
+                ShowSelected();
+            }
+        });
+    }
+
+    /// <summary>
+    /// Has the lists show what is open, also after the user stayed or it could not be opened.
+    /// Through null, because a list ignores a value that it was given before.
+    /// </summary>
+    private void ShowSelected()
+    {
+        _shownSymbol = _shownFamily = _shownType = null;
+        Raise();
+        SetShown();
+        Raise();
+
+        void Raise()
+        {
+            OnPropertyChanged(nameof(SelectedSymbol));
+            OnPropertyChanged(nameof(SelectedFamily));
+            OnPropertyChanged(nameof(SelectedType));
+        }
+    }
+
+    private void SetShown()
+    {
+        _shownSymbol = _openName;
+        _shownFamily = _familyName;
+        _shownType = _thisTypeOnly && _family?.Type is { } type ? type : AllTypes;
     }
 
     public string Title => $"Symbol editor: {_session.Name}";
@@ -195,6 +238,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     public bool ConfirmLeave()
     {
         if (_session is null) return true;
+        if (InputRefused) return false;
         CommitOptions();
         if (!_session.IsDirty) return true;
         return _dialogs.AskToSave($"Save the changes to {_session.Name}?") switch
@@ -209,6 +253,19 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
 
     /// <summary>Why the last action failed, or null.</summary>
     [ObservableProperty] private string? _message;
+
+    /// <summary>
+    /// Whether the click or key that is being handled ended typing with a value that was refused. Whatever else it
+    /// was meant to do, such as saving, then waits, so that the user sees the message. The window clears this.
+    /// </summary>
+    public bool InputRefused { get; set; }
+
+    /// <summary>Tells about an error nobody expected. The symbol stays as it is.</summary>
+    public void ShowUnexpected(Exception ex)
+    {
+        DebugLog.Write("SymbolEditor", $"Unexpected: {ex}");
+        Message = $"Something went wrong, but the symbol is still here. {ex.Message}";
+    }
 
     /// <summary>Why the symbol cannot be saved, or null.</summary>
     public string? Problem => _session.Problem;
@@ -227,6 +284,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
 
     private bool TrySave()
     {
+        if (InputRefused) return false;
         CommitOptions();
         if (Problem is { } problem)
         {
@@ -257,12 +315,19 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         _savedLinks = _session.LinkedPorts;
         SymbolNames = _settings.Symbols.CustomNames;
         Refresh();
+        ShowSelected();
         return true;
     }
 
     /// <summary>Runs a change on the session and shows its message when it refuses.</summary>
     private void Do(Action change)
     {
+        if (InputRefused)
+        {
+            _dispatcher.BeginInvoke(Refresh); // a check box, say, already shows the change
+            return;
+        }
+
         CommitOptions();
         Message = null;
         try
@@ -272,6 +337,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         catch (Exception ex) when (IsExpected(ex))
         {
             Message = ex.Message;
+            InputRefused = true;
             // Puts back what the fields showed, once the field that caused this is done with its change.
             _dispatcher.BeginInvoke(Refresh);
         }
@@ -306,6 +372,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         PortChoice[] choices = [new(null), .. glyph.Ports.Where(p => p.Name is not null).Select(p => new PortChoice(p.Name))];
         if (!choices.SequenceEqual(PortChoices)) PortChoices = choices;
 
+        SetShown();
         ShowDrawing();
         OnPropertyChanged(string.Empty); // all properties
         // After the lists they choose from.
@@ -693,16 +760,26 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
 
     public string? SelectedFamily
     {
-        get => _familyName;
-        set { if (value is not null && value != _familyName) PickLater(value, null); }
+        get => _shownFamily;
+        set
+        {
+            if (value is null || value == _shownFamily) return;
+            _shownFamily = value;
+            PickLater(() => PickFamily(value, null));
+        }
     }
 
     public IReadOnlyList<string> Types { get; private set; } = [AllTypes];
 
     public string? SelectedType
     {
-        get => _thisTypeOnly && _family?.Type is { } type ? type : AllTypes;
-        set { if (value is not null && value != SelectedType) PickLater(_familyName, value == AllTypes ? null : value); }
+        get => _shownType;
+        set
+        {
+            if (value is null || value == _shownType) return;
+            _shownType = value;
+            PickLater(() => PickFamily(_familyName, value == AllTypes ? null : value));
+        }
     }
 
     public ObservableCollection<ConnectorItemViewModel> Connectors { get; } = [];
@@ -757,30 +834,29 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     [RelayCommand]
     private void ClearLinks() => Do(_session.ClearLinks);
 
-    /// <summary>Later, because it can ask a question and the drop-down is still open.</summary>
-    private void PickLater(string? family, string? type) => _dispatcher.BeginInvoke(() =>
+    private void PickFamily(string? family, string? type)
     {
-        if (family is not null && ConfirmLinks())
-        {
-            Message = null;
-            ReadFamily(family, type, type is not null);
-            SetSessionFamily();
-        }
-
-        Refresh();
-    });
+        if (family is null || !ConfirmLinks()) return;
+        Message = null;
+        ReadFamily(family, type, type is not null);
+        SetSessionFamily();
+    }
 
     /// <summary>Links belong to one family, so changed ones are saved or dropped before another is picked.</summary>
     private bool ConfirmLinks()
     {
         CommitOptions();
-        return !_session.IsDirty || _savedLinks.SequenceEqual(_session.LinkedPorts)
-            || _dialogs.AskToSave($"Save the changes to {_session.Name} and the links of {_familyName}?") switch
-            {
-                true => TrySave(),
-                false => true,
-                null => false,
-            };
+        if (!_session.IsDirty || _savedLinks.SequenceEqual(_session.LinkedPorts)) return true;
+        switch (_dialogs.AskToSave($"Save {_session.Name} with the changed links of {_familyName}? No drops only the changes to the links."))
+        {
+            case true:
+                return TrySave();
+            case false:
+                _session.DropLinkChanges();
+                return true;
+            default:
+                return false;
+        }
     }
 
     private void ReadFamily(string family, string? type, bool thisTypeOnly)

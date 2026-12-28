@@ -113,7 +113,7 @@
                                           ToolTip="Select and move edge ports" />
                             <ToggleButton Content="Edge port" IsChecked="{Binding IsPortTool, Mode=OneWay}" Margin="0,0,4,4"
                                           Command="{Binding SetToolCommand}" CommandParameter="{x:Static ui:EditTool.Port}"
-                                          ToolTip="Add a point where a pipe, duct or wire connects" />
+                                          ToolTip="Add a point where a pipe or duct connects" />
                             <Button Content="Undo" Command="{Binding UndoCommand}" Margin="0,0,4,4" ToolTip="Undo (Ctrl+Z)" />
                             <Button Content="Redo" Command="{Binding RedoCommand}" Margin="0,0,4,4" ToolTip="Redo (Ctrl+Y)" />
                             <Button Content="Replace with picture..." Command="{Binding ReplacePictureCommand}" Margin="0,0,4,4"
