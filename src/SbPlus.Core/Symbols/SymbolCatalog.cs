@@ -77,7 +77,7 @@ public sealed class SymbolCatalog
         var links = FamilyLinks.None;
         try
         {
-            links = FamilyLinks.Load(folder);
+            if (Directory.Exists(folder)) links = FamilyLinks.Load(folder);
         }
         catch (Exception ex)
         {
