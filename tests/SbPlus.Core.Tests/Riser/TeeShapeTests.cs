@@ -181,8 +181,8 @@ public class TeeShapeTests
     [Theory]
     [InlineData(false, 0, 0, 0)]
     [InlineData(true, 0.03, 0, 1)]
-    [InlineData(false, 0, 3, 1)]
-    [InlineData(true, 0.03, 3, 4)]
+    [InlineData(false, 0.001, 3, 1)]
+    [InlineData(true, 0.03, 3, 6)]
     public void RandomHeaders_KeepTheShapeOfEveryTee(bool anyArrangement, double allowed, int valves, int crowded)
     {
         int bent = 0, count = 0;

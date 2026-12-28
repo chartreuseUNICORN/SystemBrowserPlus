@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace SbPlus.Core.Symbols;
 
@@ -39,6 +40,35 @@ internal static class GlyphOutline
         }
 
         return at;
+    }
+
+    /// <summary>
+    /// The part of the box of a turned symbol that is drawn on, from its centre with Y down. A valve
+    /// has its actuator on one side only, but a box with the pipe in the middle.
+    /// </summary>
+    public static (double Left, double Top, double Right, double Bottom) Drawn(SymbolPlacement placement)
+    {
+        var box = Bounds(placement.Glyph!);
+        var (x1, y1) = placement.Rotated(box.Left, box.Top);
+        var (x2, y2) = placement.Rotated(box.Right, box.Bottom);
+        return (Math.Min(x1, x2), Math.Min(y1, y2), Math.Max(x1, x2), Math.Max(y1, y2));
+    }
+
+    // Glyphs are shared and never change, and an arc takes many pieces to measure.
+    private static readonly ConditionalWeakTable<SymbolGlyph, object> Known = new();
+
+    /// <summary>The same for a symbol that is not turned.</summary>
+    public static (double Left, double Top, double Right, double Bottom) Bounds(SymbolGlyph glyph)
+    {
+        return ((double, double, double, double))Known.GetValue(glyph, Measure);
+
+        static object Measure(SymbolGlyph glyph)
+        {
+            var pieces = Pieces(glyph);
+            if (pieces.Count == 0) return (-glyph.Width / 2, -glyph.Height / 2, glyph.Width / 2, glyph.Height / 2);
+            return (pieces.Min(p => Math.Min(p.X1, p.X2)), pieces.Min(p => Math.Min(p.Y1, p.Y2)),
+                pieces.Max(p => Math.Max(p.X1, p.X2)), pieces.Max(p => Math.Max(p.Y1, p.Y2)));
+        }
     }
 
     /// <summary>Distance from the edge to the first thing drawn, or null when there is nothing.</summary>

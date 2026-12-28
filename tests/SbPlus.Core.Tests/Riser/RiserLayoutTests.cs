@@ -59,11 +59,12 @@ public class RiserLayoutTests
 
     internal static string? FirstLineThroughASymbol(Graph graph)
     {
+        var drawn = graph.Nodes.ToDictionary(n => n, Drawn);
         foreach (var (edge, a, b) in Pieces(graph))
         {
             foreach (var node in graph.Nodes.Where(n => n != edge.SourceNode && n != edge.TargetNode))
             {
-                var box = node.GeometryNode.BoundingBox;
+                var box = drawn[node];
                 box = new Rectangle(new Point(box.Left + 0.5, box.Bottom + 0.5), new Point(box.Right - 0.5, box.Top - 0.5));
                 if (box.Intersects(new Rectangle(a, b))) return $"{edge.Source}-{edge.Target} runs through {node.Id}";
             }
@@ -198,12 +199,21 @@ public class RiserLayoutTests
     public void Components_DoNotOverlap(string system) => Assert.Null(FirstCollision(Get(system).Draw()));
 
     /// <summary>Two symbols on top of each other.</summary>
+    /// <summary>What a node covers on the drawing: the box of a valve is half empty.</summary>
+    private static Rectangle Drawn(Node node)
+    {
+        if (SymbolPlacement.Of(node) is not { Glyph: not null } placement) return node.GeometryNode.BoundingBox;
+        var (center, drawn) = (node.GeometryNode.Center, GlyphOutline.Drawn(placement));
+        return new Rectangle(new Point(center.X + drawn.Left, center.Y - drawn.Bottom), new Point(center.X + drawn.Right, center.Y - drawn.Top));
+    }
+
     internal static string? FirstCollision(Graph graph)
     {
         var nodes = graph.Nodes.ToList();
+        var drawn = nodes.Select(Drawn).ToList();
         for (var i = 0; i < nodes.Count; i++)
             for (var j = i + 1; j < nodes.Count; j++)
-                if (nodes[i].GeometryNode.BoundingBox.Intersects(nodes[j].GeometryNode.BoundingBox)) return $"{nodes[i].Id} on {nodes[j].Id}";
+                if (drawn[i].Intersects(drawn[j])) return $"{nodes[i].Id} on {nodes[j].Id}";
         return null;
     }
 

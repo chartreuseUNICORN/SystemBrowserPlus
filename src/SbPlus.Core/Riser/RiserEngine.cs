@@ -47,7 +47,7 @@ internal static class RiserEngine
 
         // The tees with a dead end, which only now has a place.
         var shaped = pieces.Select(p => p.Edge.UserData is SysEdge e ? new TeeShape.Line(p.Edge.Source, p.Edge.Target, e, e, p.Route) : null).ToList();
-        TeeShape.Straighten(shaped.OfType<TeeShape.Line>().ToList(), skeleton, positions, id => ExtentOf(graph.FindNode(id)));
+        TeeShape.Straighten(shaped.OfType<TeeShape.Line>().ToList(), skeleton, positions, id => Covered(graph.FindNode(id)));
         pieces = pieces.Zip(shaped, (p, s) => (p.Edge, s?.Route ?? p.Route)).ToList();
 
         foreach (var (edge, route) in pieces)
@@ -59,6 +59,7 @@ internal static class RiserEngine
         }
 
         TurnToLines(graph, pieces, layout);
+        FaceFreeSides(graph, skeleton, positions, pieces);
 
         foreach (var id in layout.PumpsAboveReturn)
         {
@@ -106,8 +107,11 @@ internal static class RiserEngine
         if (SymbolPlacement.Of(node) is { Glyph: { } glyph } placement)
         {
             var label = placement.LabelWidth > 0;
-            return new Extent(glyph.Width, glyph.Height, placement.LabelWidth,
+            var extent = new Extent(glyph.Width, glyph.Height, placement.LabelWidth,
                 label ? placement.LabelHeight + SymbolPlacement.LabelGap : 0);
+            if (!glyph.Rotates || glyph.Ports.Count != 2) return extent;
+            var (_, top, _, bottom) = GlyphOutline.Bounds(glyph);
+            return extent with { Body = Math.Min(-top, bottom) };
         }
 
         var box = node.GeometryNode.BoundingBox;
@@ -130,6 +134,16 @@ internal static class RiserEngine
             return SchematicLayoutEngine.WithLink(new LineEnd(x, y, flowsIn), placement, l.Line, atSource ? l.Line.SourceEnd : l.Line.TargetEnd);
         }).ToList();
         return PortAssigner.Assign(glyph with { CanRotate = false }, glyph.Width, glyph.Height, placement.Snap, ends, true).Ends;
+    }
+
+    /// <summary>What a symbol covers as it is turned now, with room for its label below.</summary>
+    private static (Pt Min, Pt Max) Covered(Node node)
+    {
+        var size = ExtentOf(node);
+        // A tee may still be turned, so all of its box counts.
+        if (SymbolPlacement.Of(node) is not { Glyph.Ports.Count: 2 } placement) return size.Box;
+        var drawn = GlyphOutline.Drawn(placement);
+        return (new Pt(drawn.Left, drawn.Top), new Pt(drawn.Right, drawn.Bottom + size.LabelHeight));
     }
 
     private static Dictionary<(string, string), Queue<Edge>> LinesByEnds(Graph graph) =>
@@ -265,6 +279,51 @@ internal static class RiserEngine
             var next = route.Where(p => Math.Abs(p.X - route[0].X) + Math.Abs(p.Y - route[0].Y) > 0.01).DefaultIfEmpty(route[0]).First();
             if (!ends.TryGetValue(node, out var lines)) ends[node] = lines = [];
             lines.Add(new LineEnd(next.X - route[0].X, next.Y - route[0].Y, sense == FlowSense.Unknown ? null : sense == inwards));
+        }
+    }
+
+    /// <summary>
+    /// Turns a valve round when its actuator would sit on another line or symbol and the other side
+    /// is clearer. A symbol that shows a direction stays as it is.
+    /// </summary>
+    private static void FaceFreeSides(Graph graph, RiserSkeleton skeleton, Dictionary<string, Pt> positions, List<(Edge Edge, List<Pt> Route)> pieces)
+    {
+        var symbols = graph.Nodes.Where(n => SymbolPlacement.Of(n)?.Glyph is not null).ToList();
+        var drawn = symbols.ToDictionary(n => n, n => DrawnAt(n));
+        foreach (var node in symbols)
+        {
+            var placement = SymbolPlacement.Of(node)!;
+            if (placement.Glyph is not { Rotates: true, Ports.Count: 2 } glyph || glyph.Ports.Any(p => p.Flow != PortFlow.Any)
+                || skeleton.IsEquipment(node.Id) || skeleton.IsPump(node.Id)) continue;
+
+            var now = InTheWay();
+            if (now == 0) continue;
+            var before = drawn[node];
+            placement.QuarterTurns = (placement.QuarterTurns + 2) % 4;
+            drawn[node] = DrawnAt(node);
+            if (InTheWay() >= now)
+            {
+                placement.QuarterTurns = (placement.QuarterTurns + 2) % 4;
+                drawn[node] = before;
+            }
+
+            int InTheWay()
+            {
+                var own = drawn[node];
+                return drawn.Count(o => o.Key != node && Meets(o.Value.Left, o.Value.Top, o.Value.Right, o.Value.Bottom))
+                    + pieces.Where(p => p.Edge.SourceNode != node && p.Edge.TargetNode != node)
+                        .Sum(p => p.Route.Zip(p.Route.Skip(1), (a, b) =>
+                            Meets(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y)) ? 1 : 0).Sum());
+
+                bool Meets(double left, double top, double right, double bottom) =>
+                    left < own.Right && right > own.Left && top < own.Bottom && bottom > own.Top;
+            }
+        }
+
+        (double Left, double Top, double Right, double Bottom) DrawnAt(Node node)
+        {
+            var (at, box) = (positions[node.Id], GlyphOutline.Drawn(SymbolPlacement.Of(node)!));
+            return (at.X + box.Left, at.Y + box.Top, at.X + box.Right, at.Y + box.Bottom);
         }
     }
 

@@ -9,7 +9,13 @@ internal readonly record struct Pt(double X, double Y);
 /// <summary>Space a node needs: its symbol, and the label under it.</summary>
 internal readonly record struct Extent(double Width, double Height, double LabelWidth, double LabelHeight)
 {
+    /// <summary>How far an in-line symbol reaches from its pipe on its slimmer side, away from an actuator.</summary>
+    public double Body { get; init; } = Height / 2;
+
     public double FullWidth => Math.Max(Width, LabelWidth);
+
+    /// <summary>What the symbol covers from its centre, with room for its label below.</summary>
+    public (Pt Min, Pt Max) Box => (new Pt(-Width / 2, -Height / 2), new Pt(Width / 2, Height / 2 + LabelHeight));
 }
 
 /// <summary>Chooses the connection point of each line of a component, given the side it comes from.</summary>
@@ -556,7 +562,7 @@ internal sealed class RiserLayout
     private void ShapeTees()
     {
         var lines = Routes.Select(r => (Conductor: r.Key, Line: new TeeShape.Line(r.Key.A, r.Key.B, r.Key.Edges[0], r.Key.Edges[^1], r.Value))).ToList();
-        TeeShape.Straighten(lines.Select(l => l.Line).ToList(), _skeleton, Positions, _extent);
+        TeeShape.Straighten(lines.Select(l => l.Line).ToList(), _skeleton, Positions, id => _extent(id).Box);
         foreach (var (conductor, line) in lines) Routes[conductor] = line.Route;
     }
 
@@ -664,6 +670,7 @@ internal sealed class RiserLayout
         double Along(Pt p) => level ? p.X : p.Y;
         double Across(Pt p) => level ? p.Y : p.X;
         var line = Across(a);
+        var body = part.Ids.Max(id => _extent(id).Body);
         double low = Math.Min(Along(a), Along(b)), high = Math.Max(Along(a), Along(b));
 
         var blocked = new List<(double Low, double High)>();
@@ -686,6 +693,9 @@ internal sealed class RiserLayout
                 double from = Math.Min(Across(points[p - 1]), Across(points[p])), to = Math.Max(Across(points[p - 1]), Across(points[p]));
                 if (Math.Abs(Along(points[p - 1]) - Along(points[p])) < 0.01 && from < line + thickness / 2 && to > line - thickness / 2)
                     blocked.Add((Along(points[p]), Along(points[p])));
+                // A line alongside may pass the actuator, which can face the other way, but not the body.
+                else if (to - from < 0.01 && Math.Abs(from - line) < body + 1)
+                    blocked.Add((Math.Min(Along(points[p - 1]), Along(points[p])), Math.Max(Along(points[p - 1]), Along(points[p]))));
             }
         }
 
