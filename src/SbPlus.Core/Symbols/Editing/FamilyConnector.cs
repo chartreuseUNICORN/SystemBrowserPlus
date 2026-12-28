@@ -37,6 +37,9 @@ public interface IFamilySource
     /// <summary>Family and type of the selected component, or null.</summary>
     (string Family, string Type)? Selected { get; }
 
+    /// <summary>Whether the project measures lengths in metric units.</summary>
+    bool IsMetric { get; }
+
     /// <summary>Reads a family, placed or not. Null when it cannot be read; never throws.</summary>
     FamilyDetails? Read(string family, string? type = null);
 }

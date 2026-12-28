@@ -37,6 +37,8 @@ internal sealed class FamilySource(UIDocument uidoc) : IFamilySource
 
     public IReadOnlyList<string> Families => _families ??= Guard(ListFamilies, "Families") ?? [];
 
+    public bool IsMetric { get; } = uidoc.Document.DisplayUnitSystem == DisplayUnit.METRIC;
+
     public (string Family, string Type)? Selected => Guard<(string, string)?>(() =>
         uidoc.Selection.GetElementIds().Select(_doc.GetElement).OfType<FamilyInstance>()
             .Where(i => i.Symbol?.Family is not null && Usable(i).Count > 0)

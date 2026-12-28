@@ -8,7 +8,7 @@ namespace SbPlus.Core.Symbols.Editing;
 /// Everything the symbol window edits, without the window: the symbol, its connection points and the
 /// links of one family. Every change can be undone. The window shows this and calls it, and decides nothing.
 /// </summary>
-public sealed class SymbolSession
+public sealed partial class SymbolSession
 {
     private const double MaxSide = 90, MaxSize = 2000;
 
