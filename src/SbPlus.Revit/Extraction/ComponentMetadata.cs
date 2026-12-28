@@ -16,6 +16,13 @@ internal static class ComponentMetadata
 
         metadata ??= new();
         metadata[SymbolResolver.FamilyKey] = family.Name;
+        metadata[SymbolResolver.FamilyTypeKey] = ((FamilyInstance)element).Symbol.Name;
+        if (element.Category is { } category)
+        {
+            var (outline, fill) = ObjectStyles(category);
+            if (outline is not null) metadata[SymbolResolver.StyleOutlineKey] = outline;
+            if (fill is not null) metadata[SymbolResolver.StyleFillKey] = fill;
+        }
 
         // Undefined and non-MEP families carry no usable value; the family name decides then.
         var part = family.get_Parameter(BuiltInParameter.FAMILY_CONTENT_PART_TYPE)?.AsInteger();
@@ -31,6 +38,50 @@ internal static class ComponentMetadata
         if (TypeImageFile(element) is { } image)
             metadata[SymbolResolver.TypeImageKey] = image;
         return metadata;
+    }
+
+    /// <summary>
+    /// The colours of a category in Object Styles as "#RRGGBB": its line colour, and the colour its
+    /// material is shaded with. Null for what it does not have.
+    /// </summary>
+    internal static (string? Outline, string? Fill) ObjectStyles(Category category)
+    {
+        string? outline = null, fill = null;
+        try
+        {
+            if (category.LineColor is { IsValid: true } line) outline = Hex(line);
+            if (category.Material is { } material && ShadedColor(material) is { } shaded) fill = Hex(shaded);
+        }
+        catch (Exception ex)
+        {
+            // The symbol keeps its default colours.
+            DebugLog.Write("ComponentMetadata", $"Object style of {category.Name} not read: {ex.Message}");
+        }
+
+        return (outline, fill);
+
+        static string Hex(Color c) => $"#{c.Red:X2}{c.Green:X2}{c.Blue:X2}";
+    }
+
+    /// <summary>The shading colour, or the render colour when the material is set to use that for shading.</summary>
+    private static Color? ShadedColor(Material material)
+    {
+        if (material.UseRenderAppearanceForShading
+            && material.Document.GetElement(material.AppearanceAssetId) is AppearanceAssetElement appearance
+            && RenderColor(appearance) is { } render)
+            return render;
+        return material.Color is { IsValid: true } shading ? shading : null;
+    }
+
+    /// <summary>By version, which changes with every edit. Reading an asset is slow and a system has many components.</summary>
+    private static readonly Dictionary<Guid, Color?> RenderColors = [];
+
+    private static Color? RenderColor(AppearanceAssetElement appearance)
+    {
+        if (RenderColors.TryGetValue(appearance.VersionGuid, out var known)) return known;
+        var color = appearance.GetRenderingAsset().FindByName("generic_diffuse") is Autodesk.Revit.DB.Visual.AssetPropertyDoubleArray4d diffuse
+            && diffuse.GetValueAsColor() is { IsValid: true } render ? render : null;
+        return RenderColors[appearance.VersionGuid] = color;
     }
 
     /// <summary>

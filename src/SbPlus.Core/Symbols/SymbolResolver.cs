@@ -35,8 +35,22 @@ public static class SymbolResolver
     /// </summary>
     public const string AirSystemKey = "AirSystem";
 
+    /// <summary><see cref="SysNode.Metadata"/> key: the Revit family type name.</summary>
+    public const string FamilyTypeKey = "FamilyType";
+
+    /// <summary><see cref="SysNode.Metadata"/> key: line colour of the category in Object Styles, "#RRGGBB".</summary>
+    public const string StyleOutlineKey = "StyleOutline";
+
+    /// <summary><see cref="SysNode.Metadata"/> key: colour of the category's material in Object Styles, "#RRGGBB".</summary>
+    public const string StyleFillKey = "StyleFill";
+
+    /// <summary>The user's link between this component's family and a symbol, or null.</summary>
+    internal static FamilyLink? LinkOf(SysNode node, SymbolCatalog catalog) =>
+        Meta(node, FamilyKey) is { } family ? catalog.Links.Find(family, Meta(node, FamilyTypeKey)) : null;
+
     /// <summary>Whether a metadata key only serves the drawing and means nothing to the user.</summary>
-    public static bool IsInternal(string key) => key is TypeImageKey or WideConnectorKey or AirSystemKey;
+    public static bool IsInternal(string key) => key is TypeImageKey or WideConnectorKey or AirSystemKey
+        or FamilyTypeKey or StyleOutlineKey or StyleFillKey;
 
     public static ComponentStyle Resolve(SysNode node, DisciplineSettings settings, SymbolCatalog? catalog = null)
     {
@@ -44,7 +58,8 @@ public static class SymbolResolver
         ArgumentNullException.ThrowIfNull(settings);
         catalog ??= SymbolCatalog.BuiltIn;
 
-        string? symbol = null;
+        // The family link names one family, so it says more than a rule that matches part of a name.
+        var symbol = LinkOf(node, catalog)?.Symbol is { } linked && catalog.Contains(linked) ? linked : null;
         SnapMode? snap = null;
         double? runIn = null;
         foreach (var rule in settings.ComponentRules)

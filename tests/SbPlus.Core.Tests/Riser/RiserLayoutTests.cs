@@ -13,12 +13,20 @@ namespace SbPlus.Core.Tests.Riser;
 
 public class RiserLayoutTests
 {
-    public static TheoryData<string> Systems => new()
-    {
-        "one loop", "primary/secondary", "reverse return", "direct", "reverse", "equal", "loop off a loop", "floor and ceiling",
-    };
+    internal static readonly string[] SystemNames =
+        ["one loop", "primary/secondary", "reverse return", "direct", "reverse", "equal", "loop off a loop", "floor and ceiling"];
 
-    private static Plant Get(string name) => name switch
+    public static TheoryData<string> Systems
+    {
+        get
+        {
+            var data = new TheoryData<string>();
+            foreach (var name in SystemNames) data.Add(name);
+            return data;
+        }
+    }
+
+    internal static Plant Get(string name) => name switch
     {
         "one loop" => Plant.OneLoop(),
         "primary/secondary" => Plant.PrimarySecondary(),

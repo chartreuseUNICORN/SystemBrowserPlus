@@ -8,9 +8,9 @@ public sealed class SymbolCatalog
 {
     private readonly Dictionary<string, SymbolGlyph?> _glyphs = new(StringComparer.OrdinalIgnoreCase);
 
-    public static SymbolCatalog BuiltIn { get; } = new(new Dictionary<string, SymbolGlyph>(), []);
+    public static SymbolCatalog BuiltIn { get; } = new(new Dictionary<string, SymbolGlyph>(), [], FamilyLinks.None);
 
-    private SymbolCatalog(IReadOnlyDictionary<string, SymbolGlyph> custom, IReadOnlyList<string> problems)
+    private SymbolCatalog(IReadOnlyDictionary<string, SymbolGlyph> custom, IReadOnlyList<string> problems, FamilyLinks links)
     {
         foreach (var kind in Enum.GetValues<SymbolKind>())
             _glyphs[kind.ToString()] = SymbolLibrary.Get(kind);
@@ -18,7 +18,11 @@ public sealed class SymbolCatalog
             _glyphs[name] = glyph;
         CustomNames = custom.Keys.OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
         Problems = problems;
+        Links = links;
     }
+
+    /// <summary>Which families use which symbol and how their connectors reach it.</summary>
+    public FamilyLinks Links { get; }
 
     /// <summary>Names of the symbols that came from files.</summary>
     public IReadOnlyList<string> CustomNames { get; }
@@ -52,7 +56,7 @@ public sealed class SymbolCatalog
         }
         catch (Exception ex) // This runs when Revit starts, so nothing in the folder may stop it.
         {
-            return new SymbolCatalog(custom, [$"{folder}: {ex.Message}"]);
+            return new SymbolCatalog(custom, [$"{folder}: {ex.Message}"], FamilyLinks.None);
         }
 
         foreach (var file in files.Order(StringComparer.OrdinalIgnoreCase))
@@ -70,6 +74,18 @@ public sealed class SymbolCatalog
             }
         }
 
-        return new SymbolCatalog(custom, problems);
+        var links = FamilyLinks.None;
+        try
+        {
+            if (Directory.Exists(folder)) links = FamilyLinks.Load(folder);
+        }
+        catch (Exception ex)
+        {
+            problems.Add($"{FamilyLinks.FileName}: {ex.Message}");
+        }
+
+        problems.AddRange(links.Mistakes(name => custom.TryGetValue(name, out var own) ? own : BuiltIn.Get(name))
+            .Select(m => $"{FamilyLinks.FileName}: {m}"));
+        return new SymbolCatalog(custom, problems, links);
     }
 }

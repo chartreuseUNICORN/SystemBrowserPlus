@@ -42,7 +42,9 @@ public readonly record struct GlyphImage(string? File, double Width, double Heig
 /// Which end of the fitting this is: true for the larger end of a transition or the duct side of
 /// a takeoff, false for the other end, null when the ends are alike.
 /// </param>
-public readonly record struct GlyphPort(double X, double Y, Side Side, PortFlow Flow = PortFlow.Any, string? Name = null, bool? Wide = null);
+/// <param name="System">Revit classification a line must have to use it, such as "SupplyHydronic"; null for any.</param>
+public readonly record struct GlyphPort(
+    double X, double Y, Side Side, PortFlow Flow = PortFlow.Any, string? Name = null, bool? Wide = null, string? System = null);
 
 /// <summary>
 /// A symbol centred on (0, 0) with Y pointing DOWN (screen/SVG/WPF convention; MSAGL geometry
@@ -76,6 +78,22 @@ public sealed record SymbolGlyph
     /// <summary>False for symbols that must stay upright even though they have fixed connection points.</summary>
     public bool CanRotate { get; init; } = true;
 
+    /// <summary>
+    /// Whether each connection point takes a single line. Lines that find none free then end on the
+    /// outline; otherwise lines share points.
+    /// </summary>
+    public bool OneLinePerPort { get; init; }
+
+    /// <summary>
+    /// Shape that lines run up to where no connection point takes them, as path data. Null uses the
+    /// paths and pictures. A picture with a transparent background needs it, because Core cannot read pictures.
+    /// </summary>
+    public string? Outline { get; init; }
+
+    /// <summary>The symbol's own colours, "#RRGGBB"; null follows the component.</summary>
+    public string? OutlineColor { get; init; }
+    public string? FillColor { get; init; }
+
     /// <summary>Only a symbol with fixed connection points has a reason to turn.</summary>
     internal bool Rotates => CanRotate && Ports.Count > 0;
 
@@ -91,6 +109,7 @@ public sealed record SymbolGlyph
         Ports = Ports.Select(p => p with { X = 0 - p.Y, Y = p.X, Side = (Side)(((int)p.Side + 1) % 4) }).ToList(),
         Texts = Texts.Select(t => t with { X = 0 - t.Y, Y = t.X }).ToList(),
         Images = Images.Select(i => i with { X = 0 - i.Y, Y = i.X }).ToList(),
+        Outline = Outline is null ? null : TurnData(Outline),
         Anchors = Anchors.ToDictionary(a => a.Key, a => (0 - a.Value.Y, a.Value.X)),
     };
 
