@@ -1582,9 +1582,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             if (graph is not null && ShowCriticalPath && !isElectrical)
                 graph = graph with { CriticalPath = await _criticalPathEvent.RaiseAsync(graph.SystemIds) };
 
-            // A riser drawing also shows levels, lengths and sizes, which the comparer leaves out.
+            // A drawing by floor also shows levels, lengths and sizes, which the comparer leaves out.
             if (quiet && graph is not null && _sourceGraph is not null
-                && !DeriveDisplayGraph(graph).IsRiser && !DeriveDisplayGraph(_sourceGraph).IsRiser
+                && !DeriveDisplayGraph(graph).IsByFloor && !DeriveDisplayGraph(_sourceGraph).IsByFloor
                 && SystemGraphComparer.DrawsTheSame(_sourceGraph, graph))
             {
                 AdoptWithoutRedraw(graph);
@@ -1645,14 +1645,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// <summary>What the current settings show of an extracted graph: the one-line reduction for
     /// electrical, then compaction. Every place that replaces the drawn graph must use this, or the
     /// element id map stops matching the drawing.</summary>
-    private (SystemGraph Reduced, SystemGraph Display, bool IsRiser) DeriveDisplayGraph(SystemGraph source)
+    private (SystemGraph Reduced, SystemGraph Display, bool IsByFloor) DeriveDisplayGraph(SystemGraph source)
     {
-        var ds = _userSettings?.GetDiscipline(source.Discipline);
-        var reduced = OneLineView.Apply(source, ds ?? new DisciplineSettings());
-        // The riser drawing shows equipment, branches and valves; plain pipe and elbows are always folded.
-        var isRiser = LayoutSelector.Resolve(reduced, ds ?? new DisciplineSettings()) == LayoutDirection.Riser;
-        var display = isRiser || ds?.CompactLayout == true ? GraphCompactor.Compact(reduced) : reduced;
-        return (reduced, display, isRiser);
+        var ds = _userSettings?.GetDiscipline(source.Discipline) ?? new DisciplineSettings();
+        var reduced = OneLineView.Apply(source, ds);
+        return (reduced, LayoutSelector.Fold(reduced, ds), LayoutSelector.IsByFloor(LayoutSelector.Resolve(reduced, ds)));
     }
 
     /// <summary>Derives the display graph from <see cref="_sourceGraph"/> (compacting it when the
@@ -1704,6 +1701,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         MsaglGraphUpdated?.Invoke(null);
         StatusMessage = status;
     }
+
+    /// <summary>The graph that is drawn, after folding.</summary>
+    public SystemGraph? DisplayedGraph => _currentGraph;
 
     public string? GetNodeTooltip(string nodeId)
     {

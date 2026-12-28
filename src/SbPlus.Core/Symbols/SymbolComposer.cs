@@ -47,6 +47,7 @@ public static class SymbolComposer
 
             if (glyph is null)
             {
+                if (node.Kind == NodeKind.Junction) DrawAsBox(msagl, node, ds);
                 msagl.UserData = new SymbolPlacement { Component = node, Symbol = nameof(SymbolKind.Plain), Snap = style.Snap, RunIn = style.RunIn };
                 continue;
             }
@@ -113,6 +114,23 @@ public static class SymbolComposer
 
         if (oneLine is not null) oneLine.Boards = boards;
         return true;
+    }
+
+    /// <summary>
+    /// A junction without a symbol would be a black dot without a label, the mark of a branch point.
+    /// As a component of its own it gets the labelled box of any other fitting.
+    /// </summary>
+    private static void DrawAsBox(Node drawn, SysNode node, DisciplineSettings settings)
+    {
+        var config = EffectiveConfigResolver.Resolve(NodeKind.InlineComponent, node.Category, settings);
+        var (outline, width) = (drawn.Attr.Color, drawn.Attr.LineWidth);
+        drawn.Label.FontSize = Label.DefaultFontSize;
+        drawn.Label.FontColor = Color.Black;
+        drawn.LabelText = LabelResolver.Resolve(node, config.Label);
+        MsaglGraphAdapter.ApplyNodeStyle(drawn, config);
+        if (outline != MsaglGraphAdapter.CriticalPathColor) return;
+        drawn.Attr.Color = outline;
+        drawn.Attr.LineWidth = width;
     }
 
     private static Color? ColorOf(string? own, SysNode node, string styleKey) =>

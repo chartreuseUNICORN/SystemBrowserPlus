@@ -142,7 +142,7 @@ public static class MsaglGraphAdapter
                 : LayoutDirection.SugiyamaLeftToRight,
         };
 
-    private static void ApplyNodeStyle(Node msaglNode, NodeSymbolConfig config)
+    internal static void ApplyNodeStyle(Node msaglNode, NodeSymbolConfig config)
     {
         msaglNode.Attr.Shape = MapShape(config.Shape);
         msaglNode.Attr.FillColor = ToMsaglColor(config.FillColor);

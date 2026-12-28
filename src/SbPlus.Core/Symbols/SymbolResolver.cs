@@ -9,7 +9,8 @@ public readonly record struct ComponentStyle(string Symbol, SnapMode Snap, doubl
 
 /// <summary>
 /// Picks the symbol, snap mode and run-in for a node: user rules first, then the
-/// built-in map from part type, family/type name, role and category. The shape set for a category
+/// built-in map from part type, family/type name, role and category. What none of these recognise is
+/// drawn as a labelled box, in every discipline, and never as some other component. The shape set for a category
 /// only shapes components without a symbol; a rule with the symbol Plain takes a symbol away.
 /// </summary>
 public static class SymbolResolver
@@ -143,7 +144,9 @@ public static class SymbolResolver
         if (Has(text, "transition", "reducer", "increaser")) return SymbolKind.Reducer;
         if (Has(text, "union", "coupling", "flange")) return SymbolKind.Union;
         if (Has(text, "wye", "lateral") || TeeWord.IsMatch(text)) return SymbolKind.Tee;
-        return node.Kind == NodeKind.Junction ? SymbolKind.Junction : SymbolKind.Union;
+        // A pipe or duct with branches has no family and is a point on its line. A fitting that nothing
+        // is known about gets a box, not the symbol of another fitting.
+        return node.Kind == NodeKind.Junction && Meta(node, FamilyKey) is null ? SymbolKind.Junction : SymbolKind.Plain;
     }
 
     private static SymbolKind PipeAccessory(SysNode node, string text)
@@ -201,7 +204,7 @@ public static class SymbolResolver
 
         if (!Has(text, "supply") && Has(text, "return", "exhaust", "extract", "grille"))
             return SymbolKind.ReturnGrille;
-        return SymbolKind.SupplyDiffuser;
+        return Has(text, "supply", "diffuser", "register") ? SymbolKind.SupplyDiffuser : SymbolKind.Plain;
     }
 
     private static SymbolKind EquipmentSymbol(SysNode node, string text)
@@ -216,7 +219,8 @@ public static class SymbolResolver
                 "heat recovery", "energy recovery", "unit heater", "unit ventilator", "furnace")
             || AirUnitWord.IsMatch(text))
             return SymbolKind.AirHandler;
-        if (Has(text, "tank", "separator", "vessel")) return SymbolKind.Tank;
+        // The flush tank of a water closet is part of the fixture.
+        if (Has(text, "tank", "separator", "vessel") && !Has(text, "flush")) return SymbolKind.Tank;
         if (Has(text, "coil")) return SymbolKind.Coil;
         if (FanWord.IsMatch(text)) return SymbolKind.Fan;
         return Has(node.Category ?? "", "Mechanical") ? SymbolKind.Equipment : SymbolKind.Plain;

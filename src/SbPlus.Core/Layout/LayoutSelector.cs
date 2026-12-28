@@ -63,6 +63,21 @@ public static class LayoutSelector
     }
 
     /// <summary>
+    /// Whether a drawing is arranged by building level. Such a drawing shows equipment, branches and
+    /// valves: plain pipe and elbows are always folded into its lines, or they fill the floors. It
+    /// also shows levels, so it is out of date when only those change.
+    /// </summary>
+    public static bool IsByFloor(LayoutDirection direction) =>
+        direction is LayoutDirection.Riser or LayoutDirection.PlumbingRiser;
+
+    /// <summary>The graph a drawing is made from: folded when the drawing or the user asks for it.</summary>
+    public static SystemGraph Fold(SystemGraph graph, DisciplineSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return settings.CompactLayout || IsByFloor(Resolve(graph, settings)) ? GraphCompactor.Compact(graph) : graph;
+    }
+
+    /// <summary>
     /// Whether levels say enough about a plumbing graph to draw it by floor: with one level it is a
     /// plan, and with most nodes on no level it would be a few of them on a grid and a heap beside it.
     /// Hydronic graphs never qualify, whatever else was merged into them.

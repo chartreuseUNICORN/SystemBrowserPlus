@@ -50,6 +50,10 @@ The drawing is used when all of these hold:
 - at least half the nodes have a `LevelElevation`;
 - the settings "Riser layout" and component symbols are on. With either off, the chosen layout direction applies.
 
+Plain pipe, elbows and other two-ended fittings are folded into the lines, as in every drawing by floor
+(`LayoutSelector.Fold`, `IsByFloor`), whatever "Compact layout" says. Without that, a building sanitary system came out
+85 times as wide as high.
+
 It does not depend on "Auto process layout", which is a hydronic setting. It is not offered in the layout direction
 list, because it cannot be drawn for an arbitrary system; a settings file that names it gets left to right.
 
@@ -113,12 +117,12 @@ For a level's connected component (over same-level edges only):
   fixture on a branch *past* the second riser is not dragged back between them.
 
 Spacings are desired minimums. The gap between two adjacent columns is
-`max(RiserSpacing /* 220 */, (occupants + 1) * step)`, where `occupants` is the busiest level's
-count for that gap and `step = max(BranchSpacing, widest node box + MinClearance)`. Each gap is
-then swept left to right in desired-position order, every node taking `max(previous + step,
-desired)` capped so the slots still to come all fit before the next column. Two consequences worth
-stating: **no two boxes on a level can overlap**, ever, by construction; and when boxes are wide,
-`step` dominates and `InlineSpacing`/`BranchSpacing` only decide *order*, not distance.
+`max(RiserSpacing /* 220 */, slots)`, where `slots` is the sum of the slots on the level that needs most, plus half
+a slot for each of the two columns, and the slot of a box is `max(BranchSpacing, its own width + MinClearance)`. Each
+gap is then swept left to right in desired-position order, every node half its own slot and half the previous one away
+from the previous node, or further out at its desired position, capped so the slots still to come all fit before the
+next column. Two consequences worth stating: **no two boxes on a level can overlap**, ever, by construction; and one
+long label widens its own slot and no other.
 
 ### 5. Floors
 
@@ -167,7 +171,7 @@ riser A and `FB2` off riser B, neither dragged between them.
    riser are not drawn. This is an orthogonal grid of levels and columns.
 2. **A riser can jog at a pipe.** The columns are straight, and so is the line between tees. A pipe symbol has one
    connection point at each end, though, so the line goes around it where the pipe lies flat or has a third connection.
-   Compact mode folds most pipes away.
+   Folding takes most pipes away.
 3. **No shaft grouping.** Risers in one shaft are drawn in discovery order. Nothing keeps a hot and cold pair together.
 4. **The level is the extractor's.** Without a level in Revit it is the highest one at or below the component, which
    suits sanitary piping but can be wrong for an overhead main.

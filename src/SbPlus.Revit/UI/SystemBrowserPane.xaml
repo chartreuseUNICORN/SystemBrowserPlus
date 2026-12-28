@@ -45,6 +45,10 @@
                         Content="Load" Margin="0,0,4,4"
                         ToolTip="Load systems from document" />
 
+                <Button Click="OnFitClick"
+                        Content="Fit" Margin="0,0,4,4"
+                        ToolTip="Zoom to fit: show the whole drawing" />
+
                 <ToggleButton x:Name="InspectToggle"
                               IsChecked="{Binding IsInspectMode, Mode=OneWay}"
                               Command="{Binding ToggleInspectModeCommand}"

@@ -188,9 +188,6 @@ public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : 
         var nodesById = new Dictionary<string, SysNode>(StringComparer.Ordinal);
         foreach (var node in graph.Nodes) nodesById.TryAdd(node.Id, node);
 
-        double maxWidth = sizes.Values.Select(s => s.Width).DefaultIfEmpty(0).Max();
-        double step = Math.Max(_options.BranchSpacing, maxWidth + _options.MinClearance);
-
         var discovery = DiscoveryOrder(graph, adjacency, levelOf, nodesById);
         var stackOf = BuildStacks(graph, levelOf, discovery, out int columnCount);
 
@@ -389,15 +386,21 @@ public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : 
             }
         }
 
-        // Gap widths: wide enough for the busiest level's occupants, plus one step of clearance
-        // before the next column.
-        var counts = new int[Math.Max(columnCount, 1)];
-        foreach (var group in occupants.GroupBy(o => (o.GapIndex, o.LevelIndex)))
-            counts[group.Key.GapIndex] = Math.Max(counts[group.Key.GapIndex], group.Count());
+        // Gap widths: wide enough for the occupants of the level that needs most.
+        // Each takes the room of its own box, so one long label widens its own slot and no other.
+        double Slot(double boxWidth) => Math.Max(_options.BranchSpacing, boxWidth + _options.MinClearance);
+
+        var columnSlot = Enumerable.Repeat(Slot(0), Math.Max(columnCount, 1)).ToArray();
+        foreach (var (nodeId, column) in columnOf)
+            columnSlot[column] = Math.Max(columnSlot[column], Slot(sizes[nodeId].Width));
 
         var x = new double[Math.Max(columnCount, 1)];
+        var busiest = new double[Math.Max(columnCount, 1)];
+        foreach (var group in occupants.GroupBy(o => (o.GapIndex, o.LevelIndex)))
+            busiest[group.Key.GapIndex] = Math.Max(busiest[group.Key.GapIndex], group.Sum(o => Slot(sizes[o.NodeId].Width)));
+
         for (int c = 1; c < columnCount; c++)
-            x[c] = x[c - 1] + Math.Max(_options.RiserSpacing, (counts[c - 1] + 1) * step);
+            x[c] = x[c - 1] + Math.Max(_options.RiserSpacing, busiest[c - 1] + (columnSlot[c - 1] + columnSlot[c]) / 2);
 
         foreach (var (nodeId, column) in columnOf)
             placements.Add(BoxAt(nodeId, x[column], levelOf[nodeId] * rowStep));
@@ -423,18 +426,18 @@ public sealed class PlumbingRiserLayout(PlumbingRiserOptions? options = null) : 
                 .ThenBy(t => t.Occupant.NodeId, StringComparer.Ordinal)
                 .ToList();
 
-            double cursor = left;
-            for (int i = 0; i < ordered.Count; i++)
+            // Each box may reach at most far enough that those still to come fit before the next
+            // column: with the gap sized for the level that needs most, nothing is pushed onto it.
+            double cursor = left, before = columnSlot[gap];
+            double toCome = ordered.Sum(t => Slot(sizes[t.Occupant.NodeId].Width));
+            foreach (var (occupant, desired) in ordered)
             {
-                // Each slot may reach at most far enough that the slots still to come, one step
-                // apart each, all fit before the next column: with the gap sized for the busiest
-                // level nothing can ever be pushed onto that column.
-                double ceiling = last
-                    ? double.MaxValue
-                    : left + (counts[gap] - ordered.Count + 1 + i) * step;
-
-                cursor = Math.Min(Math.Max(cursor + step, ordered[i].Desired), ceiling);
-                placements.Add(BoxAt(ordered[i].Occupant.NodeId, cursor, ordered[i].Occupant.LevelIndex * rowStep));
+                double slot = Slot(sizes[occupant.NodeId].Width);
+                double ceiling = last ? double.MaxValue : x[gap + 1] - columnSlot[gap + 1] / 2 - toCome + slot / 2;
+                cursor = Math.Min(Math.Max(cursor + (before + slot) / 2, desired), ceiling);
+                placements.Add(BoxAt(occupant.NodeId, cursor, occupant.LevelIndex * rowStep));
+                toCome -= slot;
+                before = slot;
             }
         }
 

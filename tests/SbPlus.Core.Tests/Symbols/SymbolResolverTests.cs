@@ -33,7 +33,8 @@ public class SymbolResolverTests
     [InlineData("Tee - Generic", SymbolKind.Tee)]
     [InlineData("M_Elbow", SymbolKind.Elbow)]
     [InlineData("SteelTee", SymbolKind.Tee)]
-    [InlineData("Steelwork", SymbolKind.Union)]
+    [InlineData("Steelwork", SymbolKind.Plain)]
+    [InlineData("P-Trap - PVC", SymbolKind.Plain)]
     public void Fittings_WithoutPartType_FollowTheName(string family, SymbolKind expected) =>
         Assert.Equal(expected, SymbolResolver.BuiltIn(Node(NodeKind.InlineComponent, "Pipe Fittings", family)));
 
@@ -90,6 +91,31 @@ public class SymbolResolverTests
     [InlineData("Smoke Detector - Duct", SymbolKind.Accessory)]
     public void DuctAccessories_FollowTheFamilyName(string family, SymbolKind expected) =>
         Assert.Equal(expected, SymbolResolver.BuiltIn(Node(NodeKind.Apparatus, "Duct Accessories", family)));
+
+    [Theory]
+    [InlineData(NodeKind.Junction, "Pipe Fittings", "Manifold", "MultiPort")]
+    [InlineData(NodeKind.InlineComponent, "Duct Fittings", "Special Piece", null)]
+    [InlineData(NodeKind.Terminal, "Air Terminals", "Displacement Unit", null)]
+    [InlineData(NodeKind.Equipment, "Plumbing Fixtures", "Water Closet - Flush Tank", null)]
+    [InlineData(NodeKind.Equipment, "Plumbing Fixtures", "Lavatory - Wall", null)]
+    public void AComponentNothingIsKnownAbout_IsNotDrawnAsAnother(NodeKind kind, string category, string family, string? partType) =>
+        Assert.Equal(SymbolKind.Plain, SymbolResolver.BuiltIn(Node(kind, category, family, partType)));
+
+    [Fact]
+    public void AJunctionWithoutASymbol_IsALabelledBox()
+    {
+        var node = Node(NodeKind.Junction, "Pipe Fittings", "Manifold", "MultiPort");
+        var system = new SystemGraph { SystemTypeName = "DCW", Discipline = Discipline.Piping, Nodes = [node], Edges = [] };
+        var graph = MsaglGraphAdapter.ToDrawingGraph(system, new DisciplineSettings());
+
+        SymbolComposer.Attach(graph, system, new DisciplineSettings());
+
+        var drawn = graph.FindNode("n");
+        Assert.Equal(Microsoft.Msagl.Drawing.Shape.Box, drawn.Attr.Shape);
+        Assert.Equal("(1)", drawn.LabelText);
+        Assert.True(drawn.Label.FontSize > 5);
+        Assert.NotEqual(drawn.Attr.FillColor, drawn.Label.FontColor);
+    }
 
     [Fact]
     public void TapJunction_IsADot_EvenThoughItsCategoryIsPipes()

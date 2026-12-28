@@ -193,6 +193,20 @@ public class PlumbingRiserLayoutTests
     }
 
     [Fact]
+    public void ALongLabel_WidensItsOwnPlaceOnly()
+    {
+        var graph = PlumbingArchetypes.TwoRisersSecondStartsOnLevelTwo();
+        var sizes = Sizes(graph);
+        double Width() => new PlumbingRiserLayout().Place(graph, sizes).Nodes is var n ? n.Max(p => p.X) - n.Min(p => p.X) : 0;
+        var before = Width();
+
+        sizes["FA3"] = (600, 40);
+
+        AssertNoOverlap(new PlumbingRiserLayout().Place(graph, sizes), sizes);
+        Assert.InRange(Width(), before, before + 600);
+    }
+
+    [Fact]
     public void MissingLevelMetadata_IsInferredFromTheNeighbours()
     {
         var full = Run(PlumbingArchetypes.OneRiserThreeLevels());

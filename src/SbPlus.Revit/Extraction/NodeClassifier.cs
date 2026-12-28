@@ -25,6 +25,8 @@ public static class NodeClassifier
             BuiltInCategory.OST_DuctCurves => NodeKind.Segment,
             BuiltInCategory.OST_FlexDuctCurves when connectedConnectorCount >= 3 => NodeKind.Junction,
             BuiltInCategory.OST_FlexDuctCurves => NodeKind.Segment,
+            BuiltInCategory.OST_FlexPipeCurves when connectedConnectorCount >= 3 => NodeKind.Junction,
+            BuiltInCategory.OST_FlexPipeCurves => NodeKind.Segment,
             BuiltInCategory.OST_PipeAccessory => NodeKind.Apparatus,
             BuiltInCategory.OST_DuctAccessory => NodeKind.Apparatus,
             BuiltInCategory.OST_PipeFitting when connectedConnectorCount >= 3 => NodeKind.Junction,
@@ -46,6 +48,8 @@ public static class NodeClassifier
             BuiltInCategory.OST_DuctCurves => false,
             BuiltInCategory.OST_FlexDuctCurves when connectedConnectorCount >= 3 => true,
             BuiltInCategory.OST_FlexDuctCurves => false,
+            BuiltInCategory.OST_FlexPipeCurves when connectedConnectorCount >= 3 => true,
+            BuiltInCategory.OST_FlexPipeCurves => false,
             BuiltInCategory.OST_PipeFitting when connectedConnectorCount <= 2 => false,
             BuiltInCategory.OST_DuctFitting when connectedConnectorCount <= 2 => false,
             BuiltInCategory.OST_PipeAccessory => false,
@@ -68,7 +72,8 @@ public static class NodeClassifier
         var catId = element.Category?.BuiltInCategory ?? BuiltInCategory.INVALID;
         return catId is BuiltInCategory.OST_PipeCurves
             or BuiltInCategory.OST_DuctCurves
-            or BuiltInCategory.OST_FlexDuctCurves;
+            or BuiltInCategory.OST_FlexDuctCurves
+            or BuiltInCategory.OST_FlexPipeCurves;
     }
 
     public static bool ShouldSkip(Element element)
