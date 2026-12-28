@@ -680,6 +680,170 @@ public sealed class SymbolDrawingTests : IDisposable
         Assert.Null(session.FillAt(20, -10));
     }
 
+    private SymbolSession Blank(params (SketchPoint A, SketchPoint B)[] lines)
+    {
+        var session = Session();
+        session.NewBlank();
+        foreach (var (a, b) in lines) session.AddLine(a, b);
+        return session;
+    }
+
+    /// <summary>Saves and opens it, and checks that it has the same shapes and looks the same. Coordinates start at the new centre.</summary>
+    private static void Reopen(SymbolSession session, string name = "")
+    {
+        var before = session.Glyph;
+        var count = session.Shapes.Count;
+        session.Save(WritePng);
+        session.Open(session.Name);
+        Assert.True(count == session.Shapes.Count, $"{name}: {count} shapes became {session.Shapes.Count}\n{PaintedSymbol.Data(before)}");
+        // Everything written anew, so that what is painted comes from the fills as they were understood.
+        session.Move(Ids(session), 4, 0);
+        session.Move(Ids(session), -4, 0);
+        PaintedSymbol.AssertSame(before, session.Glyph, session.Origin, name);
+    }
+
+    [Fact]
+    public void LinesThatAFillSharesAPartOf_AreOneLineAfterReopening()
+    {
+        var session = Blank((P(-45, 0), P(45, 0)), (P(0, -30), P(0, 30)));
+        session.Fill(-20, -15, GlyphFill.None);
+        Reopen(session);
+        var upright = session.Shapes.OfType<SketchLine>().Single(l => l.Start.X == 0 && l.End.X == 0).Id;
+        session.Move([upright], 15, 0);
+        // The hole ends at the line all the way down.
+        Assert.Equal((GlyphFill.None, GlyphFill.None, GlyphFill.Body), (session.FillAt(12, -28), session.FillAt(12, -2), session.FillAt(18, -15)));
+        Assert.Equal((' ', ' '), (PaintedSymbol.ColorAt(session.Glyph, 12, -28), PaintedSymbol.ColorAt(session.Glyph, 12, -2)));
+
+        session = Blank((P(-45, -30), P(45, 30)), (P(-45, 30), P(45, -30)));
+        session.Fill(0, -20, GlyphFill.None);
+        Reopen(session);
+
+        session = Blank();
+        session.AddCircle(P(45, 30), 10);
+        session.Fill(42, 27, GlyphFill.None);
+        Reopen(session);
+
+        session = Blank((P(-10, -30), P(-10, 10)), (P(-10, 0), P(45, 0)));
+        session.Fill(-30, 0, GlyphFill.Solid);
+        Reopen(session);
+
+        // An arc that goes on inside the fill.
+        session = Blank();
+        session.AddArc(P(-45, 0), P(20, 0), P(0, -25));
+        session.AddLine(P(-20, -30), P(-20, 30));
+        session.Fill(30, 0, GlyphFill.Solid);
+        Reopen(session);
+    }
+
+    [Fact]
+    public void ALineInsideAFilledPath_EnclosesNothing_AndStopsLinesWhereItIsDrawn()
+    {
+        const string box = "M -20 -10 L 20 -10 L 20 10 L -20 10 Z";
+        var session = Opened($$"""{ "data": "{{box}} M -28 0 L 28 0", "fill": "Body" }""");
+        Assert.Equal(5, session.Shapes.Count);
+        var before = session.Glyph;
+        Assert.Equal(' ', PaintedSymbol.ColorAt(before, 25, 3));
+        Reopen(session);
+        SymbolGlyph Of(params GlyphPath[] paths) => new() { Width = 60, Height = 40, Paths = paths };
+        var apart = Of(new GlyphPath(box, GlyphFill.Body), new GlyphPath("M -28 0 L 28 0"));
+        foreach (var side in new[] { Side.Left, Side.Right, Side.Top, Side.Bottom })
+        {
+            foreach (var along in new[] { -9.0, 0, 7 })
+            {
+                var at = side switch { Side.Left => (-30, along), Side.Right => (30, along), Side.Top => (along, -20), _ => (along, 20.0) };
+                var place = new Attachment(at.Item1, at.Item2, side);
+                Assert.Equal(GlyphOutline.Reach(apart, 0, place), GlyphOutline.Reach(before, 0, place));
+            }
+        }
+    }
+
+    [Fact]
+    public void AStretchedCircle_KeepsAFillAcrossIt()
+    {
+        var session = Empty();
+        session.AddCircle(P(0, 0), 10);
+        session.AddLine(P(0, -10), P(0, 10));
+        session.Fill(-5, 0, GlyphFill.Solid);
+        Reopen(session);
+        session.Resize(40, 20, false);
+        Assert.Equal(3, session.Shapes.Count);
+        Reopen(session);
+        session.Move(session.Shapes.Where(s => s is SketchArc).Select(s => s.Id).ToList(), 5, 0);
+        Assert.Equal((GlyphFill.Solid, null), (session.FillAt(-10, 0), session.FillAt(-18, 0)));
+    }
+
+    [Fact]
+    public void EmptyingAroundAnEmptyCircle_LeavesItEmpty()
+    {
+        var session = Blank();
+        session.AddCircle(P(-20, 0), 8);
+        session.AddLine(P(0, -30), P(0, 30));
+        session.Fill(-20, 1, GlyphFill.None);
+        session.Fill(-40, 1, GlyphFill.None);
+        Assert.Equal((GlyphFill.None, GlyphFill.None, GlyphFill.Body), (session.FillAt(-20, 1), session.FillAt(-40, 1), session.FillAt(20, 1)));
+        Assert.Equal((' ', ' ', 'b'), (PaintedSymbol.ColorAt(session.Glyph, -20, 1), PaintedSymbol.ColorAt(session.Glyph, -40, 1), PaintedSymbol.ColorAt(session.Glyph, 20, 1)));
+        Reopen(session);
+    }
+
+    [Fact]
+    public void AHoleThatLeavesItsFill_PaintsNothing()
+    {
+        char Color(SymbolSession s, double x, double y) => PaintedSymbol.ColorAt(s.Glyph, x - s.Origin.X, y - s.Origin.Y);
+        var session = Blank();
+        var circle = session.AddCircle(P(0, 0), 8);
+        session.Fill(0, 1, GlyphFill.None);
+        session.Move([circle], 20, 0);
+        Assert.Equal((' ', 'b'), (Color(session, 20, 1), Color(session, 0, 1)));
+        session.Move([circle], 25, 0);
+        Assert.Equal((' ', 'b'), (Color(session, 50, 1), Color(session, 0, 1)));
+        Reopen(session);
+
+        session = Blank();
+        circle = session.AddCircle(P(0, 0), 8);
+        session.Fill(0, 1, GlyphFill.None);
+        session.MoveGrip(session.Grips([circle])[1], 80, 0);
+        Assert.Equal((' ', ' ', 'b'), (Color(session, 60, 1), Color(session, 0, 50), Color(session, 0, 1)));
+        Reopen(session);
+    }
+
+    [Fact]
+    public void WhatIsDrawnAndFilledOnce_ReopensWithTheSameShapes()
+    {
+        var random = new Random(Rounds); // Other drawings when it runs longer.
+        for (var round = 0; round < Rounds * 2; round++)
+        {
+            var session = Blank();
+            SketchPoint Any() => P(random.Next(-15, 16) * 3, random.Next(-10, 11) * 3);
+            var steps = new List<string>();
+            for (var i = random.Next(1, 5); i > 0; i--)
+            {
+                SketchPoint a = Any(), b = Any(), c = Any();
+                var kind = random.Next(6);
+                try
+                {
+                    if (kind == 0) session.AddCircle(a, random.Next(2, 7) * 3);
+                    else if (kind == 1) session.AddArc(a, b, c);
+                    else if (kind == 2) session.AddLine(P(a.X, -30), P(a.X, 30));
+                    else if (kind == 3) session.AddLine(P(-45, a.Y), P(45, a.Y));
+                    else session.AddLine(a, b);
+                    steps.Add($"{kind} {a} {b} {c}");
+                }
+                catch (FormatException)
+                {
+                    // Too short, or no arc.
+                }
+            }
+
+            // Lines on top of each other may become one.
+            var curves = session.Shapes.Select(s => Curve.Of(s)!).ToList();
+            if (curves.Any(a => curves.Any(b => !ReferenceEquals(a, b) && a.Covers(b)))) continue;
+            var at = P(random.Next(-44, 44) + 0.4, random.Next(-29, 29) + 0.7);
+            var fill = (GlyphFill)random.Next(3);
+            session.Fill(at.X, at.Y, fill);
+            Reopen(session, $"round {round}, {string.Join(", ", steps)}, {fill} at {at}");
+        }
+    }
+
     private static readonly int Rounds = int.TryParse(Environment.GetEnvironmentVariable("SBPLUS_ROUNDS"), out var rounds) ? rounds : 25;
 
     [Fact]

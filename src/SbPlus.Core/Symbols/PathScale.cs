@@ -17,8 +17,9 @@ internal static class PathScale
             if (command == "Z") continue;
             if (command == "A")
             {
+                // An arc that only moves keeps its radii to the last digit, on which its centre can depend.
                 var (rx, ry, angle) = Ellipse(Number(i), Number(i + 1), Number(i + 2), sx, sy);
-                result.AddRange([Text(rx), Text(ry), Text(angle), words[i + 3], words[i + 4]]);
+                result.AddRange(sx == 1 && sy == 1 ? words.Skip(i).Take(5) : [Text(rx), Text(ry), Text(angle), words[i + 3], words[i + 4]]);
                 i += 5;
             }
 

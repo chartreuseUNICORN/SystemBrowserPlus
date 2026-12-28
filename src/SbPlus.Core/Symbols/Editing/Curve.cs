@@ -216,8 +216,8 @@ internal sealed class Curve
     }
 
     /// <summary>Whether all of another one runs along this one.</summary>
-    public bool Covers(Curve other) =>
-        Enumerable.Range(0, 9).All(i => DistanceTo(other.At(i / 8.0)) <= Near / 2)
+    public bool Covers(Curve other, double tolerance = Near / 2) =>
+        Enumerable.Range(0, 9).All(i => DistanceTo(other.At(i / 8.0)) <= tolerance)
         && (IsClosed || !other.IsClosed);
 
     /// <summary>Where two of them meet: ends that touch the other one, crossings and touching circles.</summary>

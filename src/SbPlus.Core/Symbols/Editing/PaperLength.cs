@@ -42,11 +42,13 @@ public static class PaperLength
         var match = Length.Match(text.Replace(CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator, "."));
         if (!match.Success) return false;
 
-        var value = Number("whole") + Number("decimal");
+        if (Number("whole") is not { } whole || Number("decimal") is not { } value
+            || Number("over") is not { } over || Number("under") is not { } under) return false;
+        value += whole;
         if (match.Groups["under"].Success)
         {
-            if (Number("under") == 0) return false;
-            value += Number("over") / Number("under");
+            if (under == 0) return false;
+            value += over / under;
         }
 
         var scale = match.Groups["unit"].Value.ToLowerInvariant() switch
@@ -61,7 +63,9 @@ public static class PaperLength
         units = result;
         return true;
 
-        double Number(string group) => match.Groups[group] is { Success: true } g ? double.Parse(g.Value, CultureInfo.InvariantCulture) : 0;
+        // 0 for a part that is not there, null for more digits than a number can have, which .NET Framework does not read.
+        double? Number(string group) => match.Groups[group] is not { Success: true } g ? 0
+            : double.TryParse(g.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number) ? number : null;
     }
 
     private static readonly Regex Length = new(

@@ -62,6 +62,14 @@ public class PaperLengthTests
         Assert.False(PaperLength.TryParse(text!, false, out _)));
 
     [Fact]
+    public void ANumberThatIsTooLong_IsNotRead()
+    {
+        var digits = new string('9', 400);
+        foreach (var text in new[] { digits, digits + "/2", "1/" + digits, "1 1/" + digits, digits + "." + digits })
+            Assert.False(PaperLength.TryParse(text, false, out _), text.Substring(0, 5));
+    }
+
+    [Fact]
     public void TheDecimalSignOfTheUser_IsTakenAndWritten() => InCulture("de-DE", () =>
     {
         Assert.True(PaperLength.TryParse("2,54 cm", false, out var units));

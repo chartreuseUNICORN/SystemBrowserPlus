@@ -1,4 +1,5 @@
 using System.Globalization;
+using SbPlus.Core.Serialization;
 
 namespace SbPlus.Core.Symbols.Editing;
 
@@ -66,12 +67,14 @@ internal sealed class SketchDrawing
 
         var lines = read.SelectMany(r => r.Runs).SelectMany(r => r.Shapes).ToDictionary(s => s.Shape.Id, s => s.Shape);
         var pathOf = read.SelectMany((r, i) => r.Runs.SelectMany(run => run.Shapes).Select(s => (s.Shape.Id, Path: i))).ToDictionary(s => s.Id, s => s.Path);
-        var under = OnOtherLines(lines, pathOf, [.. pathOf.Where(p => read[p.Value].Path.Fill != GlyphFill.None).Select(p => p.Key)]);
+        var borrowed = read.Where(r => r.Path.Fill != GlyphFill.None).SelectMany(r => Borrowed(r.Runs)).ToList();
+        var under = OnOtherLines(lines, pathOf, [.. pathOf.Where(p => read[p.Value].Path.Fill != GlyphFill.None).Select(p => p.Key)],
+            [.. borrowed.SelectMany(r => r.Shapes).Select(s => s.Shape.Id)]);
         var parts = new List<Part>();
         foreach (var (path, runs) in read)
         {
             var isFilled = path.Fill != GlyphFill.None;
-            var loops = isFilled ? runs.Where(r => r.Shapes.Count > 0).Select(r => LoopOf(r, under, lines)).ToList() : [];
+            var loops = isFilled ? runs.Where(r => !borrowed.Contains(r)).Select(r => LoopOf(r, under, lines)).ToList() : [];
             parts.Add(new Part(loops.Count > 0 ? path.Fill : GlyphFill.None, loops,
                 runs.SelectMany(r => r.Shapes).Select(s => s.Shape.Id).Where(id => !under.ContainsKey(id)).ToList(), path));
         }
@@ -84,6 +87,26 @@ internal sealed class SketchDrawing
     /// <summary>One stroke of a path without lifting the pen.</summary>
     /// <param name="IsOpen">Whether it does not come back to its start.</param>
     private sealed record Run(List<(SketchShape Shape, bool Forward)> Shapes, bool IsOpen);
+
+    /// <summary>
+    /// Runs of a filled path that enclose nothing, as <see cref="BorrowedData"/> writes them: a single line, or an arc or
+    /// circle there and back.
+    /// </summary>
+    private static IEnumerable<Run> Borrowed(List<Run> runs)
+    {
+        for (var i = 0; i < runs.Count; i++)
+        {
+            if (runs[i].Shapes is not [var (shape, forward)]) continue;
+            if (shape is SketchLine) yield return runs[i];
+            else if (i + 1 < runs.Count && runs[i + 1].Shapes is [var (back, backForward)] && back.GetType() == shape.GetType()
+                && Curve.Of(shape)! is var a && Curve.Of(back)! is var b && a.Covers(b) && b.Covers(a)
+                && (a.IsClosed ? forward != backForward : a.Direction(0.5) is var (x, y) && b.Direction(0.5) is var (u, v) && x * u + y * v < 0))
+            {
+                yield return runs[i];
+                yield return runs[++i];
+            }
+        }
+    }
 
     private static List<Run> ReadRuns(GlyphPath path, Func<int> newId)
     {
@@ -175,10 +198,11 @@ internal sealed class SketchDrawing
     /// </summary>
     /// <remarks>
     /// A longer line that is drawn later is another thing that happens to touch, such as the bar of a check valve.
-    /// <see cref="WithOwnLines"/> therefore puts the lines a fill borrows a part of below it.
+    /// A line that a fill borrows a part of is therefore written into the path of the fill as well: <see cref="BorrowedData"/>.
     /// </remarks>
+    /// <param name="borrowed">Those lines. Each stands for the same line elsewhere.</param>
     /// <returns>The id of the line that stands for each of them.</returns>
-    private static Dictionary<int, int> OnOtherLines(Dictionary<int, SketchShape> lines, Dictionary<int, int> pathOf, HashSet<int> edges)
+    private static Dictionary<int, int> OnOtherLines(Dictionary<int, SketchShape> lines, Dictionary<int, int> pathOf, HashSet<int> edges, HashSet<int> borrowed)
     {
         var curves = lines.ToDictionary(l => l.Key, l => (Curve: Curve.Of(l.Value)!, Box: Curve.Of(l.Value)!.Box()));
         var under = new Dictionary<int, int>();
@@ -186,11 +210,21 @@ internal sealed class SketchDrawing
         {
             foreach (var (other, (curve, box)) in curves)
             {
-                if (other == edge || !box.Contains(new SketchPoint(curves[edge].Box.Left, curves[edge].Box.Top), Curve.Near)
-                    || !curve.Covers(curves[edge].Curve)) continue;
+                // One that the path itself names is meant, also when rounding moved a huge arc a little.
+                var tolerance = borrowed.Contains(other) && pathOf[other] == pathOf[edge] ? 5 * Curve.Near : Curve.Near / 2;
+                if (other == edge || !box.Contains(new SketchPoint(curves[edge].Box.Left, curves[edge].Box.Top), 2 * tolerance)
+                    || !curve.Covers(curves[edge].Curve, tolerance)) continue;
+                if (!curves[edge].Curve.Covers(curve))
+                {
+                    if (borrowed.Contains(other) ? pathOf[other] != pathOf[edge] : pathOf[other] > pathOf[edge]) continue;
+                }
+                else if (borrowed.Contains(edge) != borrowed.Contains(other))
+                {
+                    if (borrowed.Contains(other)) continue;
+                }
                 // Of two that are the same, the first one stays.
-                var isLonger = !curves[edge].Curve.Covers(curve);
-                if (isLonger ? pathOf[other] > pathOf[edge] : other > edge && edges.Contains(other)) continue;
+                else if (other > edge && edges.Contains(other)) continue;
+
                 under[edge] = other;
                 break;
             }
@@ -253,8 +287,10 @@ internal sealed class SketchDrawing
     public IReadOnlyList<GlyphPath> Paths()
     {
         var paths = new List<GlyphPath>();
-        foreach (var part in Parts)
+        var placeOf = Parts.SelectMany((p, i) => p.Shapes.Select(id => (Id: id, Place: i))).ToDictionary(s => s.Id, s => s.Place);
+        for (var i = 0; i < Parts.Count; i++)
         {
+            var part = Parts[i];
             if (part.Source is { } source)
             {
                 paths.Add(Origin == default
@@ -266,8 +302,14 @@ internal sealed class SketchDrawing
             var left = part.Shapes.ToList();
             if (part.Fill != GlyphFill.None && part.Loops.Count > 0)
             {
-                paths.Add(new GlyphPath(string.Join(" ", part.Loops.Select(LoopData)), part.Fill));
-                left.RemoveAll(id => part.Loops.Any(l => l.Pieces.Any(p => p.Shape == id && IsWhole(p))));
+                var pieces = part.Loops.SelectMany(l => l.Pieces).ToList();
+                // A circle that a longer loop goes round on its way is read as arcs.
+                var whole = new HashSet<int>(part.Loops.SelectMany(l => l.Pieces.Where(p => IsWhole(p) && (l.Pieces.Count == 1 || _lines[p.Shape] is not SketchCircle)))
+                    .Select(p => p.Shape));
+                left.RemoveAll(whole.Contains);
+                // Only those that are drawn later: they would show through a fill that covers them.
+                var borrowed = pieces.Select(p => p.Shape).Distinct().Where(id => !whole.Contains(id) && placeOf[id] >= i);
+                paths.Add(new GlyphPath(string.Join(" ", part.Loops.Select(LoopData).Concat(borrowed.Select(BorrowedData))), part.Fill));
             }
 
             if (left.Count > 0) paths.Add(new GlyphPath(ChainData(left.Select(id => _lines[id]).ToList())));
@@ -307,16 +349,33 @@ internal sealed class SketchDrawing
             var curve = Curve.Of(_lines[piece.Shape])!;
             var (from, to) = Span(curve, piece);
             var turn = curve.Turn * (to - from);
-            // An arc cannot say that it goes all the way round.
-            if (Math.Abs(turn) > 2 * Math.PI - 1e-3)
-                data += ArcData(piece.Shape, turn / 2, curve.At((from + to) / 2)) + ArcData(piece.Shape, turn / 2, piece.To);
-            else data += ArcData(piece.Shape, turn, piece.To);
+            // An arc cannot say that it goes all the way round. A part of another shape is cut up further where rounding would
+            // move it off that shape; reading puts it together again.
+            var isAlone = curve.IsClosed ? loop.Pieces.Count == 1 : IsWhole(piece);
+            var count = Math.Abs(turn) > 2 * Math.PI - 1e-3 ? isAlone ? 2 : 4 : !isAlone && IsNearHalf(turn) ? 2 : 1;
+            for (var k = 1; k <= count; k++)
+                data += ArcData(piece.Shape, turn / count, k == 1 ? piece.From : curve.At(from + (to - from) * (k - 1) / count),
+                    k == count ? piece.To : curve.At(from + (to - from) * k / count));
         }
 
         return loop.IsOpen ? data : data + " Z";
     }
 
-    private string ArcData(int shape, double turn, SketchPoint to)
+    /// <summary>
+    /// A line whose part is the edge of a fill, for the path of that fill. Reading knows by it that the two belong together.
+    /// It encloses nothing, however fills are counted: an arc goes there and back, each time with the pen lifted before.
+    /// </summary>
+    private string BorrowedData(int id)
+    {
+        var curve = Curve.Of(_lines[id])!;
+        var there = LoopData(new Loop([new EdgePiece(id, true, curve.Start, curve.End)], IsOpen: true));
+        return curve.IsLine ? there : there + " " + LoopData(new Loop([new EdgePiece(id, false, curve.End, curve.Start)], IsOpen: true));
+    }
+
+    /// <summary>Whether an arc is so near half a circle that rounding its ends and radius moves its centre a lot.</summary>
+    private static bool IsNearHalf(double turn) => Math.Abs(Math.Cos(turn / 2)) < 0.2;
+
+    private string ArcData(int shape, double turn, SketchPoint from, SketchPoint to)
     {
         var (rx, ry, degrees) = _lines[shape] switch
         {
@@ -324,8 +383,18 @@ internal sealed class SketchDrawing
             SketchCircle circle => (circle.Radius, circle.Radius, 0),
             _ => throw new InvalidOperationException("A line has no radius."),
         };
+        var radii = PathScale.Text(rx) + " " + PathScale.Text(ry);
+        if (_lines[shape] is SketchArc && rx == ry && IsNearHalf(turn))
+        {
+            // The radius that keeps the centre with the ends as they are written, in more digits when it needs them.
+            double cx = Math.Round(to.X - Origin.X, 4) - Math.Round(from.X - Origin.X, 4), cy = Math.Round(to.Y - Origin.Y, 4) - Math.Round(from.Y - Origin.Y, 4);
+            var high = rx * Math.Cos(turn / 2);
+            var radius = NumberText.Invariant($"{Math.Round(Math.Sqrt(high * high + (cx * cx + cy * cy) / 4), 8)}");
+            radii = radius + " " + radius;
+        }
+
         // From half a circle on, as other programs write it.
-        return $" A {PathScale.Text(rx)} {PathScale.Text(ry)} {PathScale.Text(degrees)} {(Math.Abs(turn) > Math.PI - 1e-6 ? 1 : 0)} {(turn > 0 ? 1 : 0)} {At(to)}";
+        return $" A {radii} {PathScale.Text(degrees)} {(Math.Abs(turn) > Math.PI - 1e-6 ? 1 : 0)} {(turn > 0 ? 1 : 0)} {At(to)}";
     }
 
     /// <summary>Where a piece starts and ends on its curve. On a circle the end can be up to one round further.</summary>
@@ -368,9 +437,10 @@ internal sealed class SketchDrawing
             for (var i = 0; i < shapes.Count; i++)
             {
                 if (shapes[i] is SketchCircle) continue;
-                var curve = Curve.Of(shapes[i])!;
-                if (!IsSame(curve.Start, end) && !IsSame(curve.End, end)) continue;
-                var piece = Piece(shapes[i], IsSame(curve.Start, end));
+                // Without a curve, which would be made for every shape and every step.
+                var (a, b) = SketchEdit.EndsOf(shapes[i])!.Value;
+                if (!IsSame(a, end) && !IsSame(b, end)) continue;
+                var piece = Piece(shapes[i], IsSame(a, end));
                 shapes.RemoveAt(i);
                 return piece;
             }
@@ -459,7 +529,12 @@ internal sealed class SketchDrawing
 
             var followed = part.Loops.ToDictionary(l => l, l => Followed(l, lines));
             var kept = Without(part, l => followed[l] is null, _lines);
-            parts.Add(kept with { Loops = kept.Loops.Select(l => followed[l]!).ToList() });
+            var next = kept with { Loops = kept.Loops.Select(l => followed[l]!).ToList() };
+            // A hole that sticks out of its fill would be painted there. It goes, with what was in it.
+            var isOut = kept.Loops.Where(l => part.Loops.Any(o => IsInside(l, o, _lines)) && !next.Loops.Any(o => IsInside(followed[l]!, o, lines))).ToList();
+            if (isOut.Count > 0)
+                next = next with { Loops = kept.Loops.Where(l => !isOut.Any(h => ReferenceEquals(l, h) || IsInside(l, h, _lines))).Select(l => followed[l]!).ToList() };
+            parts.Add(next);
         }
 
         return With(parts, lines, Texts.Select(t => changed.TryGetValue(t.Id, out var text) ? (SketchText)text : t).ToList());
@@ -476,6 +551,19 @@ internal sealed class SketchDrawing
         var around = gone.Select(l => Polygon(l, lines)).ToList();
         var kept = part.Loops.Where(l => !gone.Contains(l) && !around.Any(a => Contains(a, InsideOf(Polygon(l, lines))))).ToList();
         return part with { Loops = kept, Fill = kept.Count == 0 ? GlyphFill.None : part.Fill, Source = null };
+    }
+
+    /// <summary>Whether one loop lies in another one, where the two may share edges.</summary>
+    private static bool IsInside(Loop loop, Loop other, Dictionary<int, SketchShape> lines)
+    {
+        if (ReferenceEquals(loop, other)) return false;
+        return PointsOf(loop).All(p => IsIn(other, p) || IsAlong(other, p)) && !PointsOf(other).Any(p => IsIn(loop, p) && !IsAlong(loop, p));
+
+        List<SketchPoint> PointsOf(Loop l) => l.Pieces.SelectMany(p => Curve.Of(lines[p.Shape])! is { IsLine: false } curve && Span(curve, p) is var (from, to)
+            ? curve.Points(from, to)
+            : Enumerable.Range(0, 17).Select(i => new SketchPoint(p.From.X + (p.To.X - p.From.X) * i / 16, p.From.Y + (p.To.Y - p.From.Y) * i / 16))).ToList();
+        bool IsIn(Loop l, SketchPoint p) => Contains(Polygon(l, lines), p);
+        bool IsAlong(Loop l, SketchPoint p) => l.Pieces.Any(e => Curve.Of(lines[e.Shape])!.DistanceTo(p) <= 2 * Curve.Near);
     }
 
     /// <summary>The loop along the shapes as they are now, or null when they no longer meet.</summary>
@@ -553,7 +641,8 @@ internal sealed class SketchDrawing
         {
             Shapes = p.Shapes.SelectMany(id => halves.TryGetValue(id, out var half) ? new[] { id, half } : [id]).ToList(),
             Loops = p.Loops.Select(l => l with { Pieces = l.Pieces.SelectMany(Halved).Select(e => e with { From = Moved(e.From), To = Moved(e.To) }).ToList() }).ToList(),
-            Source = p.Source is not { } s ? null : new GlyphPath(
+            // The fill now runs along two arcs, which the old text does not know.
+            Source = p.Source is not { } s || p.Loops.Any(l => l.Pieces.Any(e => halves.ContainsKey(e.Shape))) ? null : new GlyphPath(
                 PathScale.Apply(s.Data, sx, sy, s.X * sx + Origin.X * (1 - sx), s.Y * sy + Origin.Y * (1 - sy)), s.Fill),
         }).ToList();
         return With(parts, lines, Texts.Select(t => t with { At = Moved(t.At) }).ToList(), next);
@@ -659,29 +748,23 @@ internal sealed class SketchDrawing
         return With(WithOwnLines(parts, place));
     }
 
-    /// <summary>
-    /// Gives a new fill the lines along its edge, so that they are written once. Lines it borrows a part of go below it, by
-    /// which <see cref="OnOtherLines"/> knows them again.
-    /// </summary>
+    /// <summary>Gives a new fill the lines along its edge, so that they are written once.</summary>
     private List<Part> WithOwnLines(List<Part> parts, int place)
     {
-        var below = new List<int>();
-        foreach (var piece in parts[place].Loops[0].Pieces)
+        foreach (var id in parts[place].Loops[0].Pieces.Where(IsWhole).Select(p => p.Shape).Distinct())
         {
-            var id = piece.Shape;
             var from = parts.FindIndex(p => p.Shapes.Contains(id));
-            if (from < 0 || from == place || parts[from].Loops.Any(l => l.Pieces.Any(p => p.Shape == id))) continue;
-            var isWhole = IsWhole(piece);
-            if (!isWhole && from < place) continue;
-            // A fill in between could hide the line at its new place, and so could this one when the line goes on inside it.
+            if (from < 0 || parts[from].Loops.Any(l => l.Pieces.Any(p => p.Shape == id))) continue;
+            // A fill in between could hide the line at its new place.
             var between = parts.Skip(Math.Min(from, place) + 1).Take(Math.Abs(from - place) - 1);
-            if (between.Any(p => Covers(p, id)) || !isWhole && Covers(parts[place], id)) continue;
+            if (between.Any(p => Covers(p, id))) continue;
             parts[from] = parts[from] with { Shapes = parts[from].Shapes.Where(s => s != id).ToList(), Source = null };
-            if (isWhole) parts[place] = parts[place] with { Shapes = [.. parts[place].Shapes, id] };
-            else below.Add(id);
+            parts[place] = parts[place] with { Shapes = [.. parts[place].Shapes, id] };
+            // Another fill that borrows a part of it may now come before it.
+            for (var i = 0; i < parts.Count; i++)
+                if (parts[i].Loops.Any(l => l.Pieces.Any(p => p.Shape == id && !IsWhole(p)))) parts[i] = parts[i] with { Source = null };
         }
 
-        if (below.Count > 0) parts.Insert(place, new Part(GlyphFill.None, [], below));
         parts.RemoveAll(p => p.Shapes.Count == 0 && p.Loops.Count == 0 && p.Source is null);
         return parts;
     }
@@ -710,7 +793,11 @@ internal sealed class SketchDrawing
         var winding = part.Loops.Sum(l => Winding(Polygon(l, _lines), p));
         if (winding * Math.Sign(Area(Polygon(loop, _lines))) > 0)
             loop = loop with { Pieces = loop.Pieces.Reverse().Select(e => new EdgePiece(e.Shape, !e.Forward, e.To, e.From)).ToList() };
-        return part with { Loops = [.. part.Loops, loop], Source = null };
+        // What was left out inside it is so already, and leaving it out twice would paint it.
+        var around = Polygon(loop, _lines);
+        var inside = InsideOf(around);
+        var others = part.Loops.Where(l => Polygon(l, _lines) is var other && (!Contains(around, InsideOf(other)) || Contains(other, inside)));
+        return part with { Loops = [.. others, loop], Source = null };
     }
 
     private bool IsSame(Loop a, Loop b)
