@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SbPlus.Core.Layout;
@@ -419,11 +418,7 @@ public sealed partial class SymbolEditorViewModel
     private void NewBlank(string? scope)
     {
         var family = FamilyFor(scope);
-        Start(session =>
-        {
-            session.NewBlank();
-            NameAfter(session, family);
-        }, null, family is not null);
+        Start(session => session.NewBlank(family), null, family is not null);
     }
 
     [RelayCommand]
@@ -435,21 +430,6 @@ public sealed partial class SymbolEditorViewModel
     }
 
     private string? FamilyFor(string? scope) => scope == ForLibrary ? null : _familyName;
-
-    /// <summary>Names a new symbol after its family, with a number when that name is taken.</summary>
-    private void NameAfter(SymbolSession session, string? family)
-    {
-        if (family is null) return;
-        var clean = Regex.Replace(family, "[<>:\"/\\\\|?*\\x00-\\x1F]", "-").Trim().TrimEnd('.', ' ');
-        if (clean.Length == 0) return;
-        for (var i = 1; i < 20; i++)
-        {
-            var name = i == 1 ? clean : $"{clean} {i}";
-            if (_settings.Symbols.Contains(name)) continue;
-            session.Name = name;
-            if (session.Problem is null) return;
-        }
-    }
 
     // --- The page to pick a symbol to copy or to use
 
@@ -513,11 +493,7 @@ public sealed partial class SymbolEditorViewModel
         }
 
         var family = FamilyFor(_pickerScope);
-        Start(session =>
-        {
-            session.Open(name); // as a copy
-            NameAfter(session, family);
-        }, null, family is not null);
+        Start(session => session.Open(name, copyName: family), null, family is not null);
     }
 
     private bool CanAcceptPick() => SelectedPick is not null;

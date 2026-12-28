@@ -20,6 +20,7 @@ using SbPlus.Core.Riser;
 using SbPlus.Core.Serialization;
 using SbPlus.Core.Settings;
 using SbPlus.Core.Symbols;
+using SbPlus.Core.Symbols.Editing;
 using SbPlus.Revit.App;
 using SbPlus.Revit.Inspection;
 using SbPlus.Revit.Settings;
@@ -200,8 +201,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return result;
         });
 
-    private readonly AsyncRequestExternalEvent<string, string?> _captureToSheetEvent =
-        new((app, pngPath) =>
+    /// <summary>Pixels of a sheet image per unit of the drawing. 96 units are an inch on paper.</summary>
+    private const int SheetScale = 4;
+
+    /// <summary>Places a picture at the size it was drawn. Returns what to tell the user, or null.</summary>
+    private readonly AsyncRequestExternalEvent<(string PngPath, double WidthFeet, double HeightFeet), string?> _captureToSheetEvent =
+        new((app, picture) =>
         {
             var uidoc = app.ActiveUIDocument;
             if (uidoc is null) return "No active document";
@@ -214,16 +219,22 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             using var tx = new Transaction(doc, "SB+ Capture to Sheet");
             tx.Start();
 
-            var options = new ImageTypeOptions(pngPath, false, ImageTypeSource.Import);
+            var options = new ImageTypeOptions(picture.PngPath, false, ImageTypeSource.Import);
             var imgType = ImageType.Create(doc, options);
 
             var placement = new ImagePlacementOptions(
                 new XYZ(1.0, 1.0, 0.0),
                 BoxPlacement.Center);
-            ImageInstance.Create(doc, sheet, imgType.Id, placement);
+            var image = ImageInstance.Create(doc, sheet, imgType.Id, placement);
+            // Revit goes by the resolution it reads in the file, which says nothing of the size on paper.
+            image.LockProportions = true;
+            image.Width = picture.WidthFeet;
 
+            var paper = sheet.Outline;
             tx.Commit();
-            return null;
+            return picture.WidthFeet > paper.Max.U - paper.Min.U || picture.HeightFeet > paper.Max.V - paper.Min.V
+                ? "Image placed at full size, which is larger than the sheet. Drag a corner to make it fit; symbols then get smaller too."
+                : null;
         });
 
     private static readonly Dictionary<Discipline, IInspectDataProvider> InspectProviders = new();
@@ -843,7 +854,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (MsaglGraph is null) return;
 
         byte[]? bytes = null;
-        CaptureClean(() => bytes = CaptureGraphFunc?.Invoke(4));
+        CaptureClean(() => bytes = CaptureGraphFunc?.Invoke(SheetScale));
         if (bytes is null)
         {
             StatusMessage = "No graph to capture.";
@@ -853,16 +864,20 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var tempPath = Path.Combine(Path.GetTempPath(), $"SbPlus_{DateTime.Now:yyyyMMdd_HHmmss}.png");
         File.WriteAllBytes(tempPath, bytes);
 
+        var frame = System.Windows.Media.Imaging.BitmapFrame.Create(new MemoryStream(bytes));
+
         StatusMessage = "Inserting on sheet…";
         try
         {
-            var error = await _captureToSheetEvent.RaiseAsync(tempPath);
-            StatusMessage = error ?? $"Image placed on sheet";
+            var message = await _captureToSheetEvent.RaiseAsync((tempPath, FeetOf(frame.PixelWidth), FeetOf(frame.PixelHeight)));
+            StatusMessage = message ?? "Image placed on sheet at full size";
         }
         catch (Exception ex)
         {
             StatusMessage = $"Sheet capture failed: {ex.Message}";
         }
+
+        static double FeetOf(int pixels) => pixels / (double)SheetScale / PaperLength.UnitsPerInch / 12;
     }
 
     [RelayCommand]

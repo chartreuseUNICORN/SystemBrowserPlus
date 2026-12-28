@@ -65,6 +65,18 @@ public sealed class SymbolSessionTests : IDisposable
     }
 
     [Fact]
+    public void ANewSymbol_IsNamedAfterItsFamily_WithoutAnUndoStep()
+    {
+        var session = Opened();
+        session.NewBlank("Acme: 2/3");
+        Assert.Equal(("Acme- 2-3", false), (session.Name, session.CanUndo));
+        session.NewBlank("Unit");
+        Assert.Equal("Unit 2", session.Name);
+        session.Open("Pump", "Unit");
+        Assert.Equal(("Unit 2", false), (session.Name, session.CanUndo));
+    }
+
+    [Fact]
     public void EveryBuiltInSymbol_CanBeCopiedAndSaved()
     {
         var session = Session();

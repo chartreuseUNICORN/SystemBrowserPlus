@@ -74,7 +74,7 @@ public sealed partial class SymbolSession
         _folder = folder;
         _catalog = catalog;
         _links = LinksOnDisk();
-        _state = _unchanged = Blank();
+        _state = _unchanged = Blank("Symbol");
     }
 
     /// <summary>Raised after every change, undo included.</summary>
@@ -117,9 +117,10 @@ public sealed partial class SymbolSession
 
     // --- Starting points. Each one replaces the symbol, clears undo and is not itself a change to save, except a copy or a picture.
     /// <summary>Opens one of the user's symbols, or a built-in one as a copy under a free name.</summary>
+    /// <param name="copyName">What the copy is named after, else the built-in symbol.</param>
     /// <exception cref="FormatException">The symbol does not exist, has no drawing to start from, or its file has a mistake.</exception>
     /// <exception cref="JsonException">Its file is not valid JSON.</exception>
-    public void Open(string name)
+    public void Open(string name, string? copyName = null)
     {
         ArgumentNullException.ThrowIfNull(name);
         if (NameProblem(name) is null && File.Exists(PathOf(name + ".json")))
@@ -131,11 +132,11 @@ public sealed partial class SymbolSession
         }
 
         var builtIn = _catalog.Get(name) ?? throw new FormatException($"There is no drawing named \"{name}\" to start from.");
-        StartNew(new State(FreeName(name), WithNamedPorts(builtIn with { OneLinePerPort = true })), opened: null, isChange: true);
+        StartNew(new State(FreeName(copyName ?? name), WithNamedPorts(builtIn with { OneLinePerPort = true })), opened: null, isChange: true);
     }
 
     /// <summary>A plain frame of 90 by 60 under a free name.</summary>
-    public void NewBlank() => StartNew(Blank(), opened: null, isChange: false);
+    public void NewBlank(string? name = null) => StartNew(Blank(name ?? "Symbol"), opened: null, isChange: false);
 
     /// <summary>A new symbol from a picture. The longest side becomes 90; suggested options are applied.</summary>
     public void NewFromPicture(string name, PixelImage picture, bool isJpeg)
@@ -580,7 +581,7 @@ public sealed partial class SymbolSession
         RaiseChanged();
     }
 
-    private State Blank() => new(FreeName("Symbol"), new SymbolGlyph
+    private State Blank(string name) => new(FreeName(name), new SymbolGlyph
     {
         Width = 90, Height = 60, OneLinePerPort = true,
         Paths = [new GlyphPath("M -45 -30 L 45 -30 L 45 30 L -45 30 Z", GlyphFill.Body)],

@@ -469,12 +469,32 @@ the file picker are untried.
 - [ ] Electrical families without pipe or duct connectors show no connectors: a circuit is not tied to one, so a link
       would do nothing.
 
-### 36. Symbol editor, step 3: drawing tools
+### 36. Symbol window, families first and drawing tools: live check (human, ~30 min, in 2024 and 2025)
 
-Line, arc, circle, fill, text and parameter labels (`{Mark}`, already in the file format), snaps and align commands.
-Symbols are drawn 1:1 at the size they print: 96 units are 1 inch, shown in the project's length units, with rulers and
-dimensions. `_captureToSheetEvent` in `SystemBrowserViewModel` sets no size, so To Sheet has to place the drawing at
-true size, and say so when it is larger than the sheet.
+None of this has run on Windows yet. Check in the light and the dark theme.
+
+Families
+- [ ] The title bar is #222933 with white text on Windows 11, and dark on Windows 10.
+- [ ] With a component selected, its family is picked, scrolled into view and its symbol is open. Search works, and typing
+      in it does not switch tools. Cancel on the unsaved question puts the list back.
+- [ ] For a family without a symbol, try drawing, a picture, a copy and an existing symbol, then save: the name under the
+      family changes and the drawing in the pane uses it. Automatic asks, then takes it away. Repeat for one type.
+- [ ] Modify tab: Symbol Editor shows only while a component with connectors is selected, "Show in SystemBrowser+" only
+      while the selection has a system. Neither comes back after changing between selections.
+- [ ] Right-click a component in the pane, choose "Edit symbol of ...": the window opens with its family and type. After a
+      save the pane redraws. A right-click on a pipe or on nothing shows no menu.
+
+Drawing
+- [ ] Draw a chain of lines, and end it with Enter, Esc, a double click, a right-click and by closing it. Undo in mid-chain.
+- [ ] While drawing type `3/4`, Tab, `45`, Enter. Type a radius for a circle, then a wrong value: it says why.
+- [ ] Click a dimension: Enter applies, Esc cancels, a click elsewhere applies. The focus returns to the drawing.
+- [ ] Move shapes and drag grips; Esc or Alt+Tab in mid-drag. Each drag is one undo step.
+- [ ] Window selection both ways, Ctrl+click, arrow keys, Delete, every align button, fills and text with `{Mark}`.
+- [ ] The wheel zooms at the cursor, the middle button pans, a double click fits. Drawing past the edge does not move the
+      view. Rulers and grid look right at 125% and 150% display scaling.
+- [ ] Select an edge port by its arrow, turn it by the grip at the tip, move it by the dot.
+- [ ] Lengths are metric in a metric project, and follow Windows without a project.
+- [ ] To Sheet places the drawing at full size: a symbol of 1 inch measures 1 inch on the sheet. A large one says so.
 
 ## Recently completed
 

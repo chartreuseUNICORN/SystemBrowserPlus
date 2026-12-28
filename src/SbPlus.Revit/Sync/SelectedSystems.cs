@@ -19,6 +19,14 @@ public static class SelectedSystems
     public static bool Any(Document doc, IEnumerable<ElementId> elementIds) =>
         elementIds.Any(id => doc.GetElement(id) is { } element && Memberships(element).Any());
 
+    /// <summary>
+    /// Whether a component with connectors is selected, in a system or not. Doors and furniture are families
+    /// too, but no schematic draws them.
+    /// </summary>
+    public static bool AnyFamily(Document doc, IEnumerable<ElementId> elementIds) =>
+        !doc.IsFamilyDocument && elementIds.Any(id =>
+            doc.GetElement(id) is FamilyInstance instance && ConnectorsOf(instance, instance) is { IsEmpty: false });
+
     public static SystemChoice? Read(UIDocument uidoc) =>
         SystemChoice.From(uidoc.Selection.GetElementIds()
             .Select(id => uidoc.Document.GetElement(id))
