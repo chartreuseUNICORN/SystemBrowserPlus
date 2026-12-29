@@ -12,7 +12,7 @@ public sealed record UserSettings
 
     /// <summary>
     /// Experimental: a symbol that a family carries itself goes before the symbol folder. See
-    /// <see cref="Symbols.FamilySymbol"/>. Nothing reads this yet.
+    /// <see cref="Symbols.EmbeddedSymbol"/>.
     /// </summary>
     public bool UseFamilySymbols { get; init; }
 

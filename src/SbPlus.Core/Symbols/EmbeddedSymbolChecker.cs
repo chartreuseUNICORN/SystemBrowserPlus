@@ -4,12 +4,12 @@ using SbPlus.Core.Model;
 
 namespace SbPlus.Core.Symbols;
 
-public enum FamilySymbolState
+public enum EmbeddedSymbolState
 {
     /// <summary>The family carries no symbol.</summary>
     None,
 
-    /// <summary>There is a symbol to draw. <see cref="FamilySymbolCheck.Problems"/> can still name links that were left out.</summary>
+    /// <summary>There is a symbol to draw. <see cref="EmbeddedSymbolCheck.Problems"/> can still name links that were left out.</summary>
     Usable,
 
     /// <summary>Not to be drawn.</summary>
@@ -19,15 +19,15 @@ public enum FamilySymbolState
     TooNew,
 }
 
-/// <param name="Symbol">Set only when the state is <see cref="FamilySymbolState.Usable"/>.</param>
+/// <param name="Symbol">Set only when the state is <see cref="EmbeddedSymbolState.Usable"/>.</param>
 /// <param name="Problems">What was left out and why, to show to the user.</param>
-public sealed record FamilySymbolCheck(FamilySymbolState State, FamilySymbol? Symbol, IReadOnlyList<string> Problems);
+public sealed record EmbeddedSymbolCheck(EmbeddedSymbolState State, EmbeddedSymbol? Symbol, IReadOnlyList<string> Problems);
 
 /// <summary>
 /// Reads the symbol text of a family. A family can come from anyone and other tools can change its parameters, so
 /// nothing in the text is trusted, and no text makes this throw.
 /// </summary>
-public static class FamilySymbolChecker
+public static class EmbeddedSymbolChecker
 {
     /// <summary>In drawing units, far outside any symbol. Bigger numbers would break the drawing.</summary>
     private const double MaxPosition = 100_000;
@@ -37,21 +37,21 @@ public static class FamilySymbolChecker
     /// The connectors the family has now, with their system classification, to report links that lost theirs.
     /// Null when they are not known.
     /// </param>
-    public static FamilySymbolCheck Check(string? text, IReadOnlyList<(EdgeEndpoint End, string? System)>? connectors = null)
+    public static EmbeddedSymbolCheck Check(string? text, IReadOnlyList<(EdgeEndpoint End, string? System)>? connectors = null)
     {
-        if (string.IsNullOrWhiteSpace(text)) return new(FamilySymbolState.None, null, []);
-        if (text!.Length > FamilySymbol.MaxLength)
-            return Broken($"the symbol is too large: {text.Length} characters, and {FamilySymbol.MaxLength} is the most");
+        if (string.IsNullOrWhiteSpace(text)) return new(EmbeddedSymbolState.None, null, []);
+        if (text!.Length > EmbeddedSymbol.MaxLength)
+            return Broken($"the symbol is too large: {text.Length} characters, and {EmbeddedSymbol.MaxLength} is the most");
 
         try
         {
             // The version comes first: a newer format may have fields that are unknown here.
             if (VersionOf(text) is not { } version) return Broken("the text has no version");
-            if (version > FamilySymbol.Version)
-                return new(FamilySymbolState.TooNew, null, ["the symbol was made with a newer version of SystemBrowser+; update the add-in to see it"]);
+            if (version > EmbeddedSymbol.Version)
+                return new(EmbeddedSymbolState.TooNew, null, ["the symbol was made with a newer version of SystemBrowser+; update the add-in to see it"]);
             if (version < 1) return Broken($"version {version} does not exist");
 
-            var data = JsonSerializer.Deserialize<FamilySymbol.Dto>(text, FamilySymbol.Options)!;
+            var data = JsonSerializer.Deserialize<EmbeddedSymbol.Dto>(text, EmbeddedSymbol.Options)!;
             if (string.IsNullOrWhiteSpace(data.Name)) return Broken("the symbol has no name");
             if (data.Symbol.ValueKind != JsonValueKind.Object) return Broken("the text has no symbol");
             if (HasPictures(data.Symbol))
@@ -62,9 +62,9 @@ public static class FamilySymbolChecker
 
             var problems = new List<string>();
             var links = Links(data.Connectors ?? [], glyph, problems);
-            var symbol = new FamilySymbol(data.Name!, glyph, links);
+            var symbol = new EmbeddedSymbol(data.Name!, glyph, links);
             if (connectors is not null) problems.AddRange(Lost(symbol, connectors));
-            return new(FamilySymbolState.Usable, symbol, problems);
+            return new(EmbeddedSymbolState.Usable, symbol, problems);
         }
         catch (Exception ex) when (ex is JsonException or FormatException or ArgumentException or InvalidOperationException)
         {
@@ -72,11 +72,11 @@ public static class FamilySymbolChecker
         }
     }
 
-    private static FamilySymbolCheck Broken(string problem) => new(FamilySymbolState.Broken, null, [problem]);
+    private static EmbeddedSymbolCheck Broken(string problem) => new(EmbeddedSymbolState.Broken, null, [problem]);
 
     private static int? VersionOf(string text)
     {
-        var root = JsonSerializer.Deserialize<JsonElement>(text, FamilySymbol.Options);
+        var root = JsonSerializer.Deserialize<JsonElement>(text, EmbeddedSymbol.Options);
         if (root.ValueKind != JsonValueKind.Object) return null;
         foreach (var field in root.EnumerateObject())
         {
@@ -110,7 +110,7 @@ public static class FamilySymbolChecker
             ConnectorLink? link;
             try
             {
-                link = entries[i].Deserialize<ConnectorLink>(FamilySymbol.Options);
+                link = entries[i].Deserialize<ConnectorLink>(EmbeddedSymbol.Options);
             }
             catch (JsonException ex)
             {
@@ -133,7 +133,7 @@ public static class FamilySymbolChecker
     }
 
     /// <summary>The links that no connector of the family uses any more.</summary>
-    private static IEnumerable<string> Lost(FamilySymbol symbol, IReadOnlyList<(EdgeEndpoint End, string? System)> connectors)
+    private static IEnumerable<string> Lost(EmbeddedSymbol symbol, IReadOnlyList<(EdgeEndpoint End, string? System)> connectors)
     {
         foreach (var link in symbol.Connectors)
         {

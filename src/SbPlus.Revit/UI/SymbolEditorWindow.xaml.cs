@@ -60,6 +60,9 @@ public partial class SymbolEditorWindow : Window, ISymbolEditorDialogs
         AddHandler(KeyUpEvent, key, handledEventsToo: true);
     }
 
+    /// <summary>Whether a symbol was saved into a family of the project.</summary>
+    internal bool HasChangedFamilies => _viewModel.HasChangedFamilies;
+
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);

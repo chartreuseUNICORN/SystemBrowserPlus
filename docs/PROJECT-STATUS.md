@@ -541,6 +541,11 @@ Revit must stay open through all of this, and `Debug_*.log` must have no `UNHAND
 - Turn the wheel and drag over the empty panel.
 - With two projects open, draw a system, switch project, untick it, and close the project it came from.
 
+### 39. Symbols inside families: evaluation (human, ~20 min, in 2024 or 2025)
+
+Experimental, off by default. The steps are under "Evaluation" in `docs/design/family-symbols.md`. Only in new projects with a
+copied family, because the families get a trial parameter.
+
 ## Recently completed
 
 - Compact layout: `GraphCompactor` chain/parallel-run folding, settings + flyout checkbox, `ProcessLoop`/

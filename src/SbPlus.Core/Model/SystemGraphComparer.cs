@@ -42,9 +42,9 @@ public static class SystemGraphComparer
     public static SystemGraph KeepStart(SystemGraph drawn, SystemGraph fresh) =>
         drawn.RootNodeId == fresh.RootNodeId ? fresh : fresh with { RootNodeId = drawn.RootNodeId };
 
-    private static (string, long, NodeKind, string?, string?, NodeRole, string?, string?, string?, string?, string?) NodeKey(SysNode n) =>
+    private static (string, long, NodeKind, string?, string?, NodeRole, string?, string?, string?, string?, string?, string?) NodeKey(SysNode n) =>
         (n.Id, n.ElementId, n.Kind, n.Name, n.Category, n.Role, Text(n.Metadata, SymbolResolver.FamilyKey),
-            Text(n.Metadata, SymbolResolver.PartTypeKey), Text(n.Metadata, SymbolResolver.TypeImageKey),
+            Text(n.Metadata, SymbolResolver.PartTypeKey), Text(n.Metadata, SymbolResolver.TypeImageKey), Text(n.Metadata, SymbolResolver.EmbeddedSymbolKey),
             Text(n.Metadata, PipeData.Level), Text(n.Metadata, PipeData.LevelElevation));
 
     private static (string, double) LevelKey(LevelInfo level) => (level.Name, level.Elevation);

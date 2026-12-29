@@ -8,10 +8,10 @@ namespace SbPlus.Core.Symbols;
 
 /// <summary>
 /// The symbol a family carries inside itself, as text in a hidden parameter of its types: a symbol file without
-/// pictures and the links between the family's connectors and its ports. Read it with <see cref="FamilySymbolChecker"/>.
+/// pictures and the links between the family's connectors and its ports. Read it with <see cref="EmbeddedSymbolChecker"/>.
 /// Design: <c>docs/design/family-symbols.md</c>.
 /// </summary>
-public sealed record FamilySymbol(string Name, SymbolGlyph Glyph, IReadOnlyList<ConnectorLink> Connectors)
+public sealed record EmbeddedSymbol(string Name, SymbolGlyph Glyph, IReadOnlyList<ConnectorLink> Connectors)
 {
     /// <summary>The version this add-in writes. Raise it when an older add-in would misread the text.</summary>
     public const int Version = 1;

@@ -13,7 +13,7 @@ public sealed class DuctExtractor(LevelResolver levels) : ISystemExtractor
 
     public SystemGraph Extract(MEPSystem system, Document doc, IReadOnlyDictionary<long, NodeRole>? roles = null)
     {
-        ComponentMetadata.ForgetColors();
+        ComponentMetadata.Forget();
         var builder = new SystemGraphBuilder();
         builder.SetSystemType(system.Name ?? "Unnamed", Discipline.Duct).AddSystemId(system.Id.Value);
         if (system is MechanicalSystem mechanicalSystem)

@@ -42,6 +42,10 @@ public sealed partial class SystemBrowserViewModel
             ? family as string
             : null;
 
+    /// <summary>The symbols for a graph: with the setting on, those its families carry go before the user's own.</summary>
+    private SymbolCatalog SymbolsFor(SystemGraph graph) =>
+        _userSettings?.UseFamilySymbols == true ? Symbols.WithEmbedded(graph) : Symbols;
+
     /// <summary>How the open drawing shows a family, or null when it is not in there.</summary>
     /// <param name="model">The model the family is from. The drawing can be of another one.</param>
     /// <param name="type">Null for any type.</param>
