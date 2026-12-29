@@ -13,6 +13,9 @@ public sealed class SettingsStore
 
     public UserSettings Current { get; private set; } = new();
 
+    /// <summary>What could not be read in the settings file.</summary>
+    public IReadOnlyList<string> Problems { get; private set; } = [];
+
     /// <summary>Built-in symbols plus those in <see cref="SymbolFolder"/>.</summary>
     public SymbolCatalog Symbols { get; private set; } = SymbolCatalog.BuiltIn;
 
@@ -65,8 +68,9 @@ public sealed class SettingsStore
             if (File.Exists(SettingsPath))
             {
                 var json = File.ReadAllText(SettingsPath);
-                Current = SettingsSerializer.Deserialize(json);
+                Current = SettingsSerializer.Deserialize(json, out var problems);
                 DebugLog.Write("SettingsStore", $"Loaded settings from {SettingsPath}");
+                if (problems.Count > 0) ReportProblems(problems);
             }
             else
             {
@@ -77,9 +81,29 @@ public sealed class SettingsStore
         {
             DebugLog.Write("SettingsStore", $"Failed to load settings: {ex.Message}");
             Current = new();
+            ReportProblems([$"The file cannot be read, so all defaults are used: {ex.Message}"]);
         }
 
         LoadSymbols();
+    }
+
+    /// <summary>The next save replaces the file, so what could not be read is kept in a copy.</summary>
+    private void ReportProblems(IReadOnlyList<string> problems)
+    {
+        var copy = SettingsPath + ".bak";
+        try
+        {
+            File.Copy(SettingsPath, copy, overwrite: true);
+            Problems = problems.Select(p => $"Settings file: {p}").Append($"The settings file as it was: {copy}").ToList();
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("SettingsStore", $"Failed to copy the settings file: {ex.Message}");
+            Problems = problems.Select(p => $"Settings file: {p}").ToList();
+        }
+
+        foreach (var problem in Problems)
+            DebugLog.Write("SettingsStore", problem);
     }
 
     public void Save()
@@ -100,6 +124,7 @@ public sealed class SettingsStore
     public void Update(UserSettings updated)
     {
         Current = updated;
+        Problems = [];
         Save();
         LoadSymbols();
         SettingsChanged?.Invoke();

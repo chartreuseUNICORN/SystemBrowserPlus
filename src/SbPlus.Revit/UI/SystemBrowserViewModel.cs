@@ -932,9 +932,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             SymbolFolder = string.IsNullOrWhiteSpace(SymbolFolder) ? null : SymbolFolder.Trim(),
         };
 
-        if (_currentGraph is not null)
+        if (_settingsDiscipline is { } discipline)
         {
-            var discipline = _currentGraph.Discipline;
             var ds = _userSettings.GetDiscipline(discipline);
             var overrides = new Dictionary<string, CategorySymbolConfig>(ds.CategoryOverrides);
 
@@ -1028,15 +1027,28 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (rule is not null) ComponentRules.Remove(rule);
     }
 
+    /// <summary>The discipline whose settings are in the flyout. Apply writes them there. Null for none.</summary>
+    private Discipline? _settingsDiscipline;
+
     private void PopulateCategorySettings()
     {
-        CategorySettings.Clear();
-        // Set even when no graph is shown, because Apply writes it back either way.
+        // Set even when no graph is shown, because Apply writes them back either way.
         SymbolFolder = _userSettings?.SymbolFolder ?? "";
-        SymbolProblems = string.Join("\n", Symbols.Problems);
+        SelectedColorScheme = _userSettings?.ColorScheme ?? ColorSchemeMode.InheritFromRevit;
+        PopulateDisciplineSettings();
+    }
+
+    /// <summary>Fills in what belongs to the discipline of the drawing.</summary>
+    private void PopulateDisciplineSettings()
+    {
+        CategorySettings.Clear();
+        _settingsDiscipline = null;
+        var fileProblems = Symbols.Problems.Concat(_settingsStore?.Problems ?? []).ToList();
+        SymbolProblems = string.Join("\n", fileProblems);
         if (_currentGraph is null || _userSettings is null) return;
 
         var discipline = _currentGraph.Discipline;
+        _settingsDiscipline = discipline;
         var ds = _userSettings.GetDiscipline(discipline);
         SelectedLayoutDirection = ds.Layout;
         AutoProcessLayout = ds.AutoProcessLayout;
@@ -1050,7 +1062,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         RunInLength = ds.RunInLength;
         ComponentRules = new(ds.ComponentRules.Select(r => ComponentRuleItemViewModel.From(r, Symbols)));
         ShownFittings = string.Join(Environment.NewLine, ds.ShownFittings ?? SbPlus.Core.Layout.ShownFittings.DefaultFor(discipline));
-        SymbolProblems = string.Join("\n", Symbols.Problems.Concat(ds.ComponentRules
+        SymbolProblems = string.Join("\n", fileProblems.Concat(ds.ComponentRules
             .Where(r => r.Symbol is not null && !Symbols.Contains(r.Symbol))
             .Select(r => $"Rule \"{r.Match}\": there is no symbol called {r.Symbol}")));
         IsElectricalGraph = discipline == Discipline.Electrical;
@@ -1065,7 +1077,6 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             .Concat(Symbols.CustomNames).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         SelectedBreaker = ds.OneLine.Breaker;
         BreakerLabel = ds.OneLine.BreakerLabel;
-        SelectedColorScheme = _userSettings.ColorScheme;
 
         // Categories come from the SOURCE graph: in compact mode the pipe/fitting nodes are
         // folded into edges, but their overrides still drive how those runs are labelled.
@@ -1796,6 +1807,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         Adopt(_sourceGraph with { RootNodeId = _extractedRoot });
         (var reduced, _currentGraph, _) = DeriveDisplayGraph(_sourceGraph);
         FilterInsertableTypes(); // another discipline takes other components
+        if (IsSettingsOpen && _settingsDiscipline != _currentGraph.Discipline) PopulateDisciplineSettings();
 
         _elementIdMap = ElementIdMap.Build(_currentGraph);
         ResetInspect();
