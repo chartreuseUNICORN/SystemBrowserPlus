@@ -1,3 +1,4 @@
+using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
 
 namespace SbPlus.Core.Editing;
@@ -70,12 +71,14 @@ public static class DropResolver
 
     /// <summary>
     /// Whether a node is a component that a line runs through, such as a valve, a damper or an inline
-    /// pump. Fittings are left out: they belong to the shape of the line and can't be moved along it.
+    /// pump, or a fitting that stays visible (<see cref="ShownFittings"/>). Other fittings belong to the
+    /// shape of the line. Whether it is straight enough to move is only known in the model.
     /// </summary>
     public static bool IsInline(SystemGraph source, string nodeId)
     {
         if (source.Discipline == Discipline.Electrical
-            || source.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { Kind: NodeKind.Apparatus or NodeKind.Equipment })
+            || source.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { } node
+            || !(node.Kind is NodeKind.Apparatus or NodeKind.Equipment || ShownFittings.IsShown(node)))
             return false;
 
         var joined = source.Edges.Where(e => e.SourceId == nodeId || e.TargetId == nodeId).ToList();

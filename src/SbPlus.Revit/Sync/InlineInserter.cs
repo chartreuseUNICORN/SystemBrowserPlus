@@ -40,9 +40,12 @@ public static partial class InlineInserter
 
     public static List<InsertableType> ListTypes(Document doc)
     {
+        // Of the fittings only unions run straight through at one size; the others shape the line.
         // Equipment is offered only when its family is made to break into a line; most is not inline.
         return Symbols(doc, BuiltInCategory.OST_PipeAccessory, Discipline.Piping, _ => true)
             .Concat(Symbols(doc, BuiltInCategory.OST_DuctAccessory, Discipline.Duct, _ => true))
+            .Concat(Symbols(doc, BuiltInCategory.OST_PipeFitting, Discipline.Piping, p => p == PartType.Union))
+            .Concat(Symbols(doc, BuiltInCategory.OST_DuctFitting, Discipline.Duct, p => p == PartType.Union))
             .Concat(Symbols(doc, BuiltInCategory.OST_MechanicalEquipment, null, p => p == PartType.BreaksInto))
             .OrderBy(t => t.Display, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -149,7 +152,7 @@ public static partial class InlineInserter
             if (placement.PieceIndex != guess.PieceIndex)
                 FitToLine(doc, instance, line);
 
-            before = new NetworkSnapshot([line], DomainOf(line));
+            before = new NetworkSnapshot([instance, line], DomainOf(line));
             systemId = line.MEPSystem?.Id;
             var along = (piece.End - piece.Start).Normalize();
             var center = piece.Start + along * placement.OffsetInPiece;
@@ -161,7 +164,7 @@ public static partial class InlineInserter
             Commit(tx);
         }
 
-        EnsureSystem(doc, DomainOf(request.Discipline), [.. halves.Select(h => new LineInSystem(h, systemId))], instanceId);
+        EnsureSystem(doc, DomainOf(request.Discipline), before, [.. halves.Select(h => new LineInSystem(h, systemId))], instanceId);
         CheckNetwork(doc, before, halves);
 
         var message = $"Inserted {typeName}.";
@@ -178,15 +181,9 @@ public static partial class InlineInserter
     {
         if (before.FirstChange(doc, lines) is { } changed)
             throw new InsertRefusedException($"Revit would have changed something connected to it ({Describe(doc, changed)}).");
-        if (!before.SystemsKept(doc) || !lines.All(id => SharesSystem(doc.GetElement(id), before.Domain)))
+        if (!before.SystemsKept(doc) || !lines.All(id => before.SharesSystem(doc.GetElement(id))))
             throw new InsertRefusedException("Revit would have split a system or merged two.");
     }
-
-    /// <summary>Whether an element is in the same system as whatever it is joined to.</summary>
-    private static bool SharesSystem(Element element, Domain domain) =>
-        RunMeasurer.Connectors(element, domain).All(c =>
-            c.MEPSystem?.Id is not { } system
-            || RunMeasurer.Neighbours(c).All(n => n.MEPSystem?.Id is not { } other || other == system));
 
     // ---- placing -------------------------------------------------------------------------------
 
@@ -434,7 +431,7 @@ public static partial class InlineInserter
     /// connected. IsWellConnected does not notice, so membership is checked on the elements. Each
     /// repair is its own transaction because Revit settles systems on commit.
     /// </summary>
-    private static void EnsureSystem(Document doc, Domain domain, IReadOnlyList<LineInSystem> all, ElementId? instanceId = null)
+    private static void EnsureSystem(Document doc, Domain domain, NetworkSnapshot before, IReadOnlyList<LineInSystem> all, ElementId? instanceId = null)
     {
         var lines = all.Where(l => l.Before is not null).ToList();
         if (lines.Count == 0 || InSystem()) return;
@@ -458,9 +455,9 @@ public static partial class InlineInserter
 
         using (var tx = Begin(doc, "Reassign system type"))
         {
-            foreach (var (id, before) in lines)
+            foreach (var (id, system) in lines)
             {
-                if (doc.GetElement(before)?.GetTypeId() is not { } systemType) continue;
+                if (doc.GetElement(system)?.GetTypeId() is not { } systemType) continue;
                 switch (doc.GetElement(id))
                 {
                     case Pipe { MEPSystem: null } pipe: pipe.SetSystemType(systemType); break;
@@ -484,7 +481,7 @@ public static partial class InlineInserter
             return systems.All(ids => ids is [not null])
                 && systems.Select(ids => ids[0]).Distinct().Count() == systems.Count
                 && (instanceId is null || SystemsOf(instanceId).All(id => id is not null))
-                && lines.All(l => SharesSystem(doc.GetElement(l.Id), domain));
+                && lines.All(l => before.SharesSystem(doc.GetElement(l.Id)));
         }
 
         IEnumerable<ElementId?> SystemsOf(ElementId id) =>

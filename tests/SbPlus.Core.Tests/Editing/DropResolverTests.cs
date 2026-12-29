@@ -3,6 +3,7 @@ using Microsoft.Msagl.Drawing;
 using SbPlus.Core.Editing;
 using SbPlus.Core.Layout;
 using SbPlus.Core.Model;
+using SbPlus.Core.Settings;
 using Xunit;
 using Point = Microsoft.Msagl.Core.Geometry.Point;
 
@@ -91,6 +92,20 @@ public class DropResolverTests
             var graph = RunResolverTests.Graph(edges);
             return graph with { Nodes = graph.Nodes.Select(n => n.Id == "V" ? n with { Kind = kind } : n).ToList() };
         }
+    }
+
+    [Fact]
+    public void IsInline_TakesFittingsThatStayVisible_AndNoOthers()
+    {
+        var graph = RunResolverTests.Graph("s1-V V-s2");
+        graph = graph with
+        {
+            Nodes = graph.Nodes.Select(n => n.Id == "V" ? n with { Kind = NodeKind.InlineComponent, Name = "Sight Glass" } : n).ToList(),
+        };
+        Assert.False(DropResolver.IsInline(graph, "V"));
+
+        var marked = ShownFittings.Mark(graph, new DisciplineSettings { ShownFittings = ["Sight Glass"] });
+        Assert.True(DropResolver.IsInline(marked, "V"));
     }
 
     [Fact]

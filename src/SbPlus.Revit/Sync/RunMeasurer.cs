@@ -44,7 +44,7 @@ internal sealed class RunMeasurer(Domain domain)
                 var from = Tap(element, stops[i].TapConnectorId);
                 var to = Tap(element, stops[i + 1].TapConnectorId);
                 if (from is null || to is null) return null;
-                Add(pieces, i, element, from.Origin, to.Origin, HalfWidth(from), HalfWidth(to));
+                Add(pieces, i, element, from.Origin, to.Origin);
                 continue;
             }
 
@@ -122,18 +122,15 @@ internal sealed class RunMeasurer(Domain domain)
 
         var measurer = new RunMeasurer(domain);
         double Along(XYZ p) => (p - axis.GetEndPoint(0)).DotProduct(axis.Direction);
-        (double At, double Taken)[] ends = [(0, 0), (axis.Length, 0)];
-        var stops = measurer.Taps(line).Select(t => (At: Along(t.Origin), Taken: HalfWidth(t))).Concat(ends)
-            .OrderBy(s => s.At).ToList();
+        var stops = measurer.Taps(line).Select(t => Along(t.Origin)).Concat([0, axis.Length]).Order().ToList();
         var at = Along(point);
         for (var i = 1; i < stops.Count; i++)
         {
-            if (at < stops[i - 1].At - Tolerance || at > stops[i].At + Tolerance) continue;
-            if (stops[i].At - stops[i - 1].At < Tolerance) continue;
+            if (at < stops[i - 1] - Tolerance || at > stops[i] + Tolerance) continue;
+            if (stops[i] - stops[i - 1] < Tolerance) continue;
             var pieces = new List<MeasuredPiece>();
             var origin = axis.GetEndPoint(0);
-            Add(pieces, 0, line, origin + axis.Direction * stops[i - 1].At, origin + axis.Direction * stops[i].At,
-                stops[i - 1].Taken, stops[i].Taken);
+            measurer.Add(pieces, 0, line, origin + axis.Direction * stops[i - 1], origin + axis.Direction * stops[i]);
             return pieces[0];
         }
 
@@ -171,8 +168,29 @@ internal sealed class RunMeasurer(Domain domain)
         if (end.ConnectorType != ConnectorType.End) return;
         var tap = Taps(element).OrderBy(t => t.Origin.DistanceTo(end.Origin)).FirstOrDefault();
         if (tap is null) return;
-        if (reverse) Add(pieces, nodeIndex, element, tap.Origin, end.Origin, takenAtStart: HalfWidth(tap));
-        else Add(pieces, nodeIndex, element, end.Origin, tap.Origin, takenAtEnd: HalfWidth(tap));
+        if (reverse) Add(pieces, nodeIndex, element, tap.Origin, end.Origin);
+        else Add(pieces, nodeIndex, element, end.Origin, tap.Origin);
+    }
+
+    /// <summary>
+    /// How far branches at or beyond each end of a stretch reach into it. All of them count, because
+    /// branches of different sizes can leave from opposite sides at one spot.
+    /// </summary>
+    private (double AtStart, double AtEnd) Taken(Element element, XYZ start, XYZ end)
+    {
+        var length = start.DistanceTo(end);
+        if (length < Tolerance) return (0, 0);
+
+        var direction = (end - start) / length;
+        var (atStart, atEnd) = (0.0, 0.0);
+        foreach (var tap in Taps(element))
+        {
+            var at = (tap.Origin - start).DotProduct(direction);
+            if (at <= Tolerance) atStart = Math.Max(atStart, at + HalfWidth(tap));
+            else if (at >= length - Tolerance) atEnd = Math.Max(atEnd, length - at + HalfWidth(tap));
+        }
+
+        return (atStart, atEnd);
     }
 
     private static XYZ OnAxis(Element element, XYZ point) =>
@@ -187,14 +205,13 @@ internal sealed class RunMeasurer(Domain domain)
         return branch.Shape == ConnectorProfileType.Round ? branch.Radius : Math.Max(branch.Width, branch.Height) / 2;
     }
 
-    private static void Add(
-        List<MeasuredPiece> pieces, int nodeIndex, Element element, XYZ start, XYZ end,
-        double takenAtStart = 0, double takenAtEnd = 0)
+    private void Add(List<MeasuredPiece> pieces, int nodeIndex, Element element, XYZ start, XYZ end)
     {
         // A tap's connector sits on the pipe wall, and a pipe or duct can only be split on its centreline.
         (start, end) = (OnAxis(element, start), OnAxis(element, end));
         var canSplit = element is Pipe { IsPlaceholder: false } or Duct { IsPlaceholder: false }
             && element.Location is LocationCurve { Curve: Line };
+        var (takenAtStart, takenAtEnd) = canSplit ? Taken(element, start, end) : (0, 0);
         pieces.Add(new MeasuredPiece(
             new RunPiece(nodeIndex, start.DistanceTo(end), canSplit)
             {

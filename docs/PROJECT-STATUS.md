@@ -314,14 +314,17 @@ Move, swap and remove (`InlineInserter.Edit.cs`) keep the element with its param
 the lines beside it when no branch is in between; otherwise the gap is closed (one half is deleted, the other extended) and
 the component is put into the new line. Refused, with the reason: another model is active than the one drawn; no room; a
 neighbour or a system would change, split or merge; a component also joined to something of another discipline (a coil's
-hot water pipes), or on a circuit when it is removed; the two sides differ in type, size, insulation or lining; branches
-tapped into both sides (remove, or move past them); something placed on the deleted half; a swap across categories. Tags
-and dimensions lost with a deleted half are counted in the status line. **Not run in Revit.** Task, on a copy of the model: slide a valve along its pipe, move one to another line and
+hot water pipes), or on a circuit when it is removed; the two sides differ in type, size, insulation, lining, pipe segment, phase, workset or design option; something mounted on a
+line that would move or be left past its end; branches
+tapped into both sides (remove, or move past them); something placed on the deleted half; a swap across categories. Tags,
+dimensions and anything else lost with a deleted half are listed in the status line. Fittings that stay visible
+(`ShownFittings`) can be edited like valves; one whose ends are not in line, such as a trap, is refused. **Not run in Revit.** Task, on a copy of the model: slide a valve along its pipe, move one to another line and
 another level, swap a valve for one of another length, remove one; the same with a damper; one undo each; then a component
 against a fitting, on a tapped line, and with a tag, which should stay on it.
 Also: a model and its copy both open, where an edit must be refused after switching to the other; remove a duct coil with
 its pipes connected (refused); remove a pump on a circuit (refused) and slide it (stays on the circuit); swap a valve with
-under 1 in. of pipe beside it (stays put); move a valve between risers that flow opposite ways; a tag on the shorter half.
+under 1 in. of pipe beside it (stays put); move a valve between risers that flow opposite ways; a tag on the shorter half;
+move, remove and swap a union, and try a trap (refused).
 Done when: each case behaves as the design says.
 
 ### 35. Large systems and components without a symbol: live check (human, ~5 min)
