@@ -14,7 +14,7 @@ namespace SbPlus.Revit.Sync;
 /// The families of a project for the symbol window. Connectors are read the way extraction reads them,
 /// so that a saved link finds its connector in the graph. Nothing it does changes the model.
 /// </summary>
-internal sealed class FamilySource(UIDocument uidoc) : IFamilySource
+internal sealed partial class FamilySource(UIDocument uidoc) : IFamilySource
 {
     /// <summary>Families of these categories are made to be connected, so they are listed unseen.</summary>
     private static readonly HashSet<BuiltInCategory> ConnectedCategories =
@@ -82,22 +82,15 @@ internal sealed class FamilySource(UIDocument uidoc) : IFamilySource
 
     private FamilyDetails? ReadFamily(string name, string? typeName)
     {
-        // A name can occur in several categories. Prefer the one that is listed.
-        using var families = new FilteredElementCollector(_doc);
-        var family = families.OfClass(typeof(Family)).Cast<Family>()
-            .Where(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(f => f.FamilyCategory is { } c && ConnectedCategories.Contains(c.BuiltInCategory))
-            .FirstOrDefault();
-        if (family is null) return null;
+        if (Find(name) is not { } family) return null;
 
-        var types = family.GetFamilySymbolIds().Select(_doc.GetElement).OfType<FamilySymbol>()
-            .OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        var types = TypesOf(family);
         var asked = types.FirstOrDefault(s => s.Name.Equals(typeName, StringComparison.OrdinalIgnoreCase));
         var placed = Placed(family, types);
 
         if (Connectors() is not { } read) return null;
 
-        ComponentMetadata.ForgetColors();
+        ComponentMetadata.Forget();
         var (outline, fill) = family.FamilyCategory is { } category ? ComponentMetadata.ObjectStyles(category) : (null, null);
         return new FamilyDetails(
             family.Name, read.Type, types.Select(s => s.Name).ToList(), read.Connectors, placed.Count, outline, fill);
@@ -118,6 +111,20 @@ internal sealed class FamilySource(UIDocument uidoc) : IFamilySource
             return Guard<(string?, List<FamilyConnector>)?>(() => ReadFamilyDocument(family, asked?.Name), $"document of {name}");
         }
     }
+
+    /// <summary>A name can occur in several categories. Prefers the one that is listed.</summary>
+    private Family? Find(string name)
+    {
+        using var families = new FilteredElementCollector(_doc);
+        return families.OfClass(typeof(Family)).Cast<Family>()
+            .Where(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(f => f.FamilyCategory is { } c && ConnectedCategories.Contains(c.BuiltInCategory))
+            .FirstOrDefault();
+    }
+
+    private List<FamilySymbol> TypesOf(Family family) =>
+        family.GetFamilySymbolIds().Select(_doc.GetElement).OfType<FamilySymbol>()
+            .OrderBy(s => s.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
 
     private List<FamilyInstance> Placed(Family family, List<FamilySymbol> types)
     {

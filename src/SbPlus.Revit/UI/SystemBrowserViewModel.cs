@@ -341,6 +341,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// <summary>Blank means the per-user default folder.</summary>
     [ObservableProperty] private string _symbolFolder = "";
     [ObservableProperty] private string _symbolProblems = "";
+    [ObservableProperty] private bool _useFamilySymbols;
     [ObservableProperty] private ObservableCollection<ComponentRuleItemViewModel> _componentRules = [];
     /// <summary>One fitting per line.</summary>
     [ObservableProperty] private string _shownFittings = "";
@@ -933,6 +934,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         {
             ColorScheme = SelectedColorScheme,
             SymbolFolder = string.IsNullOrWhiteSpace(SymbolFolder) ? null : SymbolFolder.Trim(),
+            UseFamilySymbols = UseFamilySymbols,
         };
 
         if (_settingsDiscipline is { } discipline)
@@ -990,7 +992,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             updated = updated with { Disciplines = disciplines };
         }
 
+        var readsFamilies = updated.UseFamilySymbols != _userSettings.UseFamilySymbols;
         _settingsStore.Update(updated);
+        // Extraction reads what families carry, so the graph has to be read again.
+        if (readsFamilies) _ = RefreshAsync();
 
         var isDark = _themeService?.ShouldUseDarkMode(SelectedColorScheme) ?? false;
         ThemeChanged?.Invoke(isDark);
@@ -1037,6 +1042,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         // Set even when no graph is shown, because Apply writes them back either way.
         SymbolFolder = _userSettings?.SymbolFolder ?? "";
+        UseFamilySymbols = _userSettings?.UseFamilySymbols ?? false;
         SelectedColorScheme = _userSettings?.ColorScheme ?? ColorSchemeMode.InheritFromRevit;
         PopulateDisciplineSettings();
     }
@@ -1046,7 +1052,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         CategorySettings.Clear();
         _settingsDiscipline = null;
-        var fileProblems = Symbols.Problems.Concat(_settingsStore?.Problems ?? []).ToList();
+        var fileProblems = (_sourceGraph is { } drawn ? SymbolsFor(drawn) : Symbols).Problems.Concat(_settingsStore?.Problems ?? []).ToList();
         SymbolProblems = string.Join("\n", fileProblems);
         if (_currentGraph is null || _userSettings is null) return;
 
@@ -1799,7 +1805,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         _extractedRoot = extracted.RootNodeId;
         _sourceGraph = LayoutSelector.Prepare(
-            extracted, _userSettings?.GetDiscipline(extracted.Discipline) ?? new DisciplineSettings(), _settingsStore?.Symbols);
+            extracted, _userSettings?.GetDiscipline(extracted.Discipline) ?? new DisciplineSettings(), SymbolsFor(extracted));
     }
 
     /// <summary>What the current settings show of an extracted graph: the one-line reduction for
@@ -1809,7 +1815,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         var ds = _userSettings?.GetDiscipline(source.Discipline) ?? new DisciplineSettings();
         var reduced = OneLineView.Apply(source, ds);
-        return (reduced, LayoutSelector.Fold(reduced, ds, _settingsStore?.Symbols), LayoutSelector.IsByFloor(LayoutSelector.Resolve(reduced, ds)));
+        return (reduced, LayoutSelector.Fold(reduced, ds, SymbolsFor(source)), LayoutSelector.IsByFloor(LayoutSelector.Resolve(reduced, ds)));
     }
 
     /// <summary>Derives the display graph from <see cref="_sourceGraph"/> (compacting it when the
@@ -1835,7 +1841,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         _lastKnownSelection = [];
         MarkedSelection = null;
         var drawing = MsaglGraphAdapter.ToDrawingGraph(_currentGraph, ds);
-        SymbolComposer.Attach(drawing, _currentGraph, ds, _settingsStore?.Symbols);
+        SymbolComposer.Attach(drawing, _currentGraph, ds, SymbolsFor(_sourceGraph));
         MsaglGraph = drawing;
         DebugLog.Write("VM", $"DisplayGraph: MSAGL graph created — {MsaglGraph.NodeCount} nodes, {MsaglGraph.EdgeCount} edges");
         LogEffectiveFormats(_currentGraph);

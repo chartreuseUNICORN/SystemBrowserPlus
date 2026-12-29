@@ -20,6 +20,12 @@
       "project": "src/SbPlus.Revit/SbPlus.Revit.csproj",
       "configuration": "Debug.R{rv}"
     },
+    "probe-family-parameters": {
+      "assemblyPath": "src/SbPlus.Revit/bin/Debug.R{rv}/SbPlus.Revit.dll",
+      "fullClassName": "SbPlus.Revit.App.FamilyParameterProbeCommand",
+      "project": "src/SbPlus.Revit/SbPlus.Revit.csproj",
+      "configuration": "Debug.R{rv}"
+    },
     "toggle-pane": {
       "assemblyPath": "src/SbPlus.Revit/bin/Debug.R{rv}/SbPlus.Revit.dll",
       "fullClassName": "SbPlus.Revit.App.TogglePaneCommand",

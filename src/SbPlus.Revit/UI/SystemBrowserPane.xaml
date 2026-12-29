@@ -271,6 +271,8 @@
                                 <TextBox Text="{Binding SymbolFolder}" AutomationProperties.Name="Your symbol folder"
                                          ToolTip="Blank uses your own profile. Point it at a network folder to share symbols. Apply also reloads changed files." />
                             </DockPanel>
+                            <CheckBox Content="Use symbols inside families (experimental)" IsChecked="{Binding UseFamilySymbols}" Margin="0,2,0,2"
+                                      ToolTip="A symbol that a family carries goes before your symbol folder. The Symbol Editor gets a button to save a symbol to its family." />
                             <TextBlock Text="{Binding SymbolProblems}" TextWrapping="Wrap"
                                        Visibility="{Binding SymbolProblems, Converter={StaticResource StringToVisibility}}"
                                        Foreground="{DynamicResource SbErrorText}" Margin="0,0,0,8" />

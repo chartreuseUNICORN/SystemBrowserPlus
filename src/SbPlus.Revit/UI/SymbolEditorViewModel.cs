@@ -145,7 +145,8 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     public string? Problem => IsEmpty ? null : _session.Problem;
 
     /// <summary>What saving does that the user may not expect, or null.</summary>
-    public string? Notice => IsEmpty ? null : _session.Notice;
+    public string? Notice => IsEmpty ? null
+        : (_session.Notice, CarriedNotice) is ({ } own, { } carried) ? $"{own} {carried}" : _session.Notice ?? CarriedNotice;
 
     [RelayCommand(CanExecute = nameof(CanUndo))]
     private void Undo()
@@ -257,6 +258,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     private void Refresh()
     {
         ForgetMeasurements();
+        if (_session.IsDirty) _savedToFamily = null;
         if (IsDragging)
         {
             // The rest follows when the mouse is released: it includes a look at the disk.
@@ -296,6 +298,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         UndoCommand.NotifyCanExecuteChanged();
         RedoCommand.NotifyCanExecuteChanged();
         SaveCommand.NotifyCanExecuteChanged();
+        SaveToFamilyCommand.NotifyCanExecuteChanged();
         AlignCommand.NotifyCanExecuteChanged();
     }
 
@@ -631,6 +634,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
         _source is null ? "Open a project to link the connectors of its families to this symbol."
         : _families.Count == 0 ? "This project has no families with connectors."
         : _familyName is null ? "Pick a family on the left to link its connectors to its symbol."
+        : IsEmpty && _carried is not null ? $"{_familyName} carries its symbol. Choose Change this symbol on the Symbol tab to see and change its links."
         : IsEmpty ? $"{_familyName} has no symbol of its own yet. Give it one on the Symbol tab first."
         : _isUnreadable ? $"The connectors of {_familyName} could not be read."
         : _family!.Connectors.Count == 0 ? $"{_familyName} has no connectors."
@@ -712,6 +716,7 @@ public sealed partial class SymbolEditorViewModel : ObservableObject
     {
         get
         {
+            if (_savedToFamily is not null) return _savedToFamily;
             if (IsEmpty) return "";
             var unsaved = _session.IsDirty ? " \u00B7 not saved" : "";
             if (Tab == 0 || _family is null) return Count(Ports.Count, "edge port") + unsaved;

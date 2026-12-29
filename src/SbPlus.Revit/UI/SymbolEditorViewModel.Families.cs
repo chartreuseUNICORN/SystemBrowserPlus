@@ -134,6 +134,7 @@ public sealed partial class SymbolEditorViewModel
     private void OpenFamily(string family, string? type, bool thisTypeOnly)
     {
         Message = null;
+        _savedToFamily = null;
         using (Busy()) _family = _source!.Read(family, type);
         _isUnreadable = _family is null;
         _family ??= new FamilyDetails(family, type, type is null ? [] : [type], [], 0);
@@ -144,7 +145,13 @@ public sealed partial class SymbolEditorViewModel
         Types = [AllTypes, .. _family.Types];
 
         var symbol = Links.Find(family, _thisTypeOnly ? _family.Type : null)?.Symbol;
-        if (symbol is null)
+        ReadCarried();
+        if (symbol is null && _carried is { } carried)
+        {
+            ShowEmpty($"{WhoText} carries its symbol, {carried.Name}, inside the family. It is drawn in every project that has this family.");
+            ShowCarried(carried);
+        }
+        else if (symbol is null)
         {
             var drawn = _drawnSymbol?.Invoke(family, _thisTypeOnly ? _family.Type : null);
             var glyph = drawn is null ? null : _settings.Symbols.Get(drawn.Symbol);
@@ -195,7 +202,8 @@ public sealed partial class SymbolEditorViewModel
     [RelayCommand]
     private void CopyShown()
     {
-        if (_shownBuiltIn is { } name) StartCopy(name, _familyName);
+        if (_carried is { } carried && _shownBuiltIn is null) StartFromCarried(carried);
+        else if (_shownBuiltIn is { } name) StartCopy(name, _familyName);
     }
 
     /// <param name="symbol">What the family is drawn with all the same.</param>
@@ -212,10 +220,11 @@ public sealed partial class SymbolEditorViewModel
 
     /// <summary>Puts another symbol in the window. False, with a message and nothing changed, when it cannot be opened.</summary>
     /// <param name="name">The symbol on disk that is opened, if any.</param>
-    private bool Begin(Action<SymbolSession> open, string? name = null, string? emptyText = null, bool leaveFamily = false)
+    private bool Begin(
+        Action<SymbolSession> open, string? name = null, string? emptyText = null, bool leaveFamily = false, SymbolCatalog? catalog = null)
     {
         // A new session, because the last save changed the catalog.
-        var session = new SymbolSession(_settings.SymbolFolder, _settings.Symbols);
+        var session = new SymbolSession(_settings.SymbolFolder, catalog ?? _settings.Symbols);
         Message = null;
         try
         {
@@ -241,6 +250,7 @@ public sealed partial class SymbolEditorViewModel
         {
             (_family, _familyName, _thisTypeOnly, _isUnreadable) = (null, null, false, false);
             Types = [AllTypes];
+            ReadCarried();
         }
 
         SelectedPort = -1;
@@ -252,9 +262,9 @@ public sealed partial class SymbolEditorViewModel
     }
 
     /// <summary>Opens a symbol for the picked family, or for no family, after asking about unsaved changes.</summary>
-    private bool Start(Action<SymbolSession> open, string? name, bool forFamily)
+    private bool Start(Action<SymbolSession> open, string? name, bool forFamily, SymbolCatalog? catalog = null)
     {
-        if (!ConfirmLeave() || !Begin(open, name, leaveFamily: !forFamily)) return false;
+        if (!ConfirmLeave() || !Begin(open, name, leaveFamily: !forFamily, catalog: catalog)) return false;
         if (_family is not null) Do(_session.AssignFamily);
         ShowSelected();
         return true;
@@ -528,10 +538,11 @@ public sealed partial class SymbolEditorViewModel
     }
 
     private SymbolDrawing? DrawingOf(string symbol) =>
-        _settings.Symbols.Get(symbol) is { } glyph
-            ? new SymbolDrawing(glyph, glyph.Images.Select(i => i.File is { } file ? GlyphDrawing.LoadImage(file) : null).ToList(),
-                ToColor(glyph.OutlineColor ?? _family?.OutlineColor, Color.Black), ToColor(glyph.FillColor ?? _family?.FillColor, Color.White))
-            : null;
+        _settings.Symbols.Get(symbol) is { } glyph ? DrawingOf(glyph) : null;
+
+    private SymbolDrawing DrawingOf(SymbolGlyph glyph) =>
+        new(glyph, glyph.Images.Select(i => i.File is { } file ? GlyphDrawing.LoadImage(file) : null).ToList(),
+            ToColor(glyph.OutlineColor ?? _family?.OutlineColor, Color.Black), ToColor(glyph.FillColor ?? _family?.FillColor, Color.White));
 
     [RelayCommand]
     private void PickBuiltIn(string? scope)

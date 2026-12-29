@@ -42,4 +42,15 @@ public interface IFamilySource
 
     /// <summary>Reads a family, placed or not. Null when it cannot be read; never throws.</summary>
     FamilyDetails? Read(string family, string? type = null);
+
+    /// <summary>The text of the symbol a family type carries, or null; without a type, of the first one that carries any.</summary>
+    string? ReadEmbedded(string family, string? type);
+
+    /// <summary>
+    /// Puts symbols into a family of the project, as one step to undo. No other parameter of the project's types changes.
+    /// </summary>
+    /// <param name="textFor">The text for a type, or null to leave that type as it is.</param>
+    /// <returns>How many types carry a symbol from this now.</returns>
+    /// <exception cref="InvalidOperationException">It could not be done, and nothing has changed.</exception>
+    int Embed(string family, Func<string, string?> textFor);
 }

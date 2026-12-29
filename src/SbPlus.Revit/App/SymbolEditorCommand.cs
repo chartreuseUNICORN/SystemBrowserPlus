@@ -40,6 +40,8 @@ public class SymbolEditorCommand : IExternalCommand
                 : null);
         _ = new WindowInteropHelper(window) { Owner = app.MainWindowHandle };
         window.ShowDialog();
+        // What a family carries is read with the systems.
+        if (window.HasChangedFamilies) SystemBrowserPlusApp.ViewModel?.RefreshCommand.Execute(null);
         return true;
     }
 }

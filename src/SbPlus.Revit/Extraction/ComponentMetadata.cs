@@ -24,6 +24,9 @@ internal static class ComponentMetadata
             if (fill is not null) metadata[SymbolResolver.StyleFillKey] = fill;
         }
 
+        if (EmbeddedSymbolOf(((FamilyInstance)element).Symbol) is { } symbol)
+            metadata[SymbolResolver.EmbeddedSymbolKey] = symbol;
+
         // Undefined and non-MEP families carry no usable value; the family name decides then.
         var part = family.get_Parameter(BuiltInParameter.FAMILY_CONTENT_PART_TYPE)?.AsInteger();
         if (part is { } value && Enum.IsDefined(typeof(PartType), value) && (PartType)value != PartType.Undefined)
@@ -79,8 +82,23 @@ internal static class ComponentMetadata
     /// </summary>
     private static readonly Dictionary<(Document, ElementId), Color?> RenderColors = [];
 
-    /// <summary>Called when an extraction starts, so that it sees the materials as they are now.</summary>
-    public static void ForgetColors() => RenderColors.Clear();
+    /// <summary>Like the colours: long texts, and mostly few types with many components.</summary>
+    private static readonly Dictionary<(Document, ElementId), string?> EmbeddedSymbols = [];
+
+    /// <summary>Called when an extraction starts, so that it sees materials and types as they are now.</summary>
+    public static void Forget()
+    {
+        RenderColors.Clear();
+        EmbeddedSymbols.Clear();
+    }
+
+    /// <summary>The symbol the family type carries, or null. Not looked for unless the setting is on.</summary>
+    private static string? EmbeddedSymbolOf(FamilySymbol type)
+    {
+        if (SystemBrowserPlusApp.Settings?.Current.UseFamilySymbols != true) return null;
+        var key = (type.Document, type.Id);
+        return EmbeddedSymbols.TryGetValue(key, out var known) ? known : EmbeddedSymbols[key] = EmbeddedSymbolParameter.Read(type);
+    }
 
     private static Color? RenderColor(AppearanceAssetElement appearance)
     {

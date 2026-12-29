@@ -46,13 +46,16 @@ public static class SymbolResolver
     /// <summary><see cref="SysNode.Metadata"/> key: colour of the category's material in Object Styles, "#RRGGBB".</summary>
     public const string StyleFillKey = "StyleFill";
 
+    /// <summary><see cref="SysNode.Metadata"/> key: the text of the <see cref="EmbeddedSymbol"/> its family type carries.</summary>
+    public const string EmbeddedSymbolKey = "EmbeddedSymbol";
+
     /// <summary>The user's link between this component's family and a symbol, or null.</summary>
     internal static FamilyLink? LinkOf(SysNode node, SymbolCatalog catalog) =>
         Meta(node, FamilyKey) is { } family ? catalog.Links.Find(family, Meta(node, FamilyTypeKey)) : null;
 
     /// <summary>Whether a metadata key only serves the drawing and means nothing to the user.</summary>
     public static bool IsInternal(string key) => key is TypeImageKey or WideConnectorKey or AirSystemKey
-        or FamilyTypeKey or StyleOutlineKey or StyleFillKey or ShownFittings.Key;
+        or FamilyTypeKey or StyleOutlineKey or StyleFillKey or EmbeddedSymbolKey or ShownFittings.Key;
 
     public static ComponentStyle Resolve(SysNode node, DisciplineSettings settings, SymbolCatalog? catalog = null)
     {
