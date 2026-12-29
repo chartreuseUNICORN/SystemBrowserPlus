@@ -297,6 +297,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     /// <summary>The model <see cref="_sourceGraph"/> was read from. Edits go there or nowhere.</summary>
     private Document? _sourceDocument;
 
+    /// <summary>How often the shown model was closed, to notice that during a read.</summary>
+    private int _closings;
+
     /// <summary>An insert's outcome, put back after the redraw it causes has written its own status.</summary>
     private string? _statusAfterRefresh;
     private bool _runPreviewInFlight;
@@ -932,9 +935,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             SymbolFolder = string.IsNullOrWhiteSpace(SymbolFolder) ? null : SymbolFolder.Trim(),
         };
 
-        if (_currentGraph is not null)
+        if (_settingsDiscipline is { } discipline)
         {
-            var discipline = _currentGraph.Discipline;
             var ds = _userSettings.GetDiscipline(discipline);
             var overrides = new Dictionary<string, CategorySymbolConfig>(ds.CategoryOverrides);
 
@@ -1028,15 +1030,28 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (rule is not null) ComponentRules.Remove(rule);
     }
 
+    /// <summary>The discipline whose settings are in the flyout. Apply writes them there. Null for none.</summary>
+    private Discipline? _settingsDiscipline;
+
     private void PopulateCategorySettings()
     {
-        CategorySettings.Clear();
-        // Set even when no graph is shown, because Apply writes it back either way.
+        // Set even when no graph is shown, because Apply writes them back either way.
         SymbolFolder = _userSettings?.SymbolFolder ?? "";
-        SymbolProblems = string.Join("\n", Symbols.Problems);
+        SelectedColorScheme = _userSettings?.ColorScheme ?? ColorSchemeMode.InheritFromRevit;
+        PopulateDisciplineSettings();
+    }
+
+    /// <summary>Fills in what belongs to the discipline of the drawing.</summary>
+    private void PopulateDisciplineSettings()
+    {
+        CategorySettings.Clear();
+        _settingsDiscipline = null;
+        var fileProblems = Symbols.Problems.Concat(_settingsStore?.Problems ?? []).ToList();
+        SymbolProblems = string.Join("\n", fileProblems);
         if (_currentGraph is null || _userSettings is null) return;
 
         var discipline = _currentGraph.Discipline;
+        _settingsDiscipline = discipline;
         var ds = _userSettings.GetDiscipline(discipline);
         SelectedLayoutDirection = ds.Layout;
         AutoProcessLayout = ds.AutoProcessLayout;
@@ -1050,7 +1065,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         RunInLength = ds.RunInLength;
         ComponentRules = new(ds.ComponentRules.Select(r => ComponentRuleItemViewModel.From(r, Symbols)));
         ShownFittings = string.Join(Environment.NewLine, ds.ShownFittings ?? SbPlus.Core.Layout.ShownFittings.DefaultFor(discipline));
-        SymbolProblems = string.Join("\n", Symbols.Problems.Concat(ds.ComponentRules
+        SymbolProblems = string.Join("\n", fileProblems.Concat(ds.ComponentRules
             .Where(r => r.Symbol is not null && !Symbols.Contains(r.Symbol))
             .Select(r => $"Rule \"{r.Match}\": there is no symbol called {r.Symbol}")));
         IsElectricalGraph = discipline == Discipline.Electrical;
@@ -1065,7 +1080,6 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             .Concat(Symbols.CustomNames).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         SelectedBreaker = ds.OneLine.Breaker;
         BreakerLabel = ds.OneLine.BreakerLabel;
-        SelectedColorScheme = _userSettings.ColorScheme;
 
         // Categories come from the SOURCE graph: in compact mode the pipe/fitting nodes are
         // folded into edges, but their overrides still drive how those runs are labelled.
@@ -1225,11 +1239,23 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     public DropCandidate? ResolveDropOnNode(string nodeId) =>
         _sourceGraph is null ? null : DropResolver.OnNode(_sourceGraph, nodeId);
 
+    /// <summary>
+    /// The model behind the drawing. Take it when an edit starts, at the press of the button or when a menu
+    /// opens, and hand it back with the edit: node ids are element ids, and those repeat across models.
+    /// </summary>
+    public Document? DrawnModel => _sourceDocument;
+
+    private Task RefuseReplaced()
+    {
+        StatusMessage = "Nothing changed: the drawing was replaced before the edit was finished. Start it again.";
+        return Task.CompletedTask;
+    }
+
     /// <summary>Selects a run in Revit, so the user can tell parallel runs apart before choosing.</summary>
-    public async Task PreviewRunAsync(ConductorRun run)
+    public async Task PreviewRunAsync(Document? model, ConductorRun run)
     {
         // The selection event holds one request at a time; skipping a hover is harmless.
-        if (_runPreviewInFlight) return;
+        if (_runPreviewInFlight || !IsDrawn(model)) return;
         _runPreviewInFlight = true;
         try
         {
@@ -1243,25 +1269,28 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
     }
 
-    public Task InsertAsync(InsertableType type, DropCandidate drop)
+    /// <param name="model">The <see cref="DrawnModel"/> the edit was started in, as for the other edits.</param>
+    public Task InsertAsync(Document? model, InsertableType type, DropCandidate drop)
     {
-        if (_sourceGraph is not { } graph || _sourceDocument is not { } document || StopsOf(drop.Run) is not { } stops) return Task.CompletedTask;
+        if (!IsDrawn(model) || _sourceGraph is not { } graph || StopsOf(drop.Run) is not { } stops) return RefuseReplaced();
         return ChangeModelAsync($"Inserting {type.Display}…",
-            () => _insertEvent.RaiseAsync(new InsertRequest(document, stops, drop.At, type.TypeId, graph.Discipline)));
+            () => _insertEvent.RaiseAsync(new InsertRequest(model!, stops, drop.At, type.TypeId, graph.Discipline)));
     }
 
     /// <summary>Whether a drawn component can be moved, swapped or removed; see <see cref="DropResolver.IsInline"/>.</summary>
     public bool CanEditComponent(string nodeId) =>
         IsInsertOpen && _sourceGraph is not null && DropResolver.IsInline(_sourceGraph, nodeId);
 
-    public Task MoveComponentAsync(string nodeId, DropCandidate drop) =>
-        StopsOf(drop.Run) is { } stops ? EditComponentAsync(nodeId, "Moving", new ComponentEdit.Move(stops, drop.At)) : Task.CompletedTask;
+    public Task MoveComponentAsync(Document? model, string nodeId, DropCandidate drop) =>
+        IsDrawn(model) && StopsOf(drop.Run) is { } stops
+            ? EditComponentAsync(model, nodeId, "Moving", new ComponentEdit.Move(stops, drop.At))
+            : RefuseReplaced();
 
-    public Task SwapComponentAsync(string nodeId, InsertableType type) =>
-        EditComponentAsync(nodeId, "Swapping", new ComponentEdit.Swap(type.TypeId));
+    public Task SwapComponentAsync(Document? model, string nodeId, InsertableType type) =>
+        EditComponentAsync(model, nodeId, "Swapping", new ComponentEdit.Swap(type.TypeId));
 
-    public Task RemoveComponentAsync(string nodeId) =>
-        EditComponentAsync(nodeId, "Removing", new ComponentEdit.Remove());
+    public Task RemoveComponentAsync(Document? model, string nodeId) =>
+        EditComponentAsync(model, nodeId, "Removing", new ComponentEdit.Remove());
 
     /// <summary>What to call a drawn component in a menu.</summary>
     public string ComponentName(string nodeId)
@@ -1270,13 +1299,13 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         return node?.Metadata.GetValueOrDefault("Family") as string ?? node?.Name ?? "component";
     }
 
-    private Task EditComponentAsync(string nodeId, string doing, ComponentEdit edit)
+    private Task EditComponentAsync(Document? model, string nodeId, string doing, ComponentEdit edit)
     {
-        if (_sourceGraph is not { } graph || _sourceDocument is not { } document
+        if (!IsDrawn(model) || _sourceGraph is not { } graph
             || graph.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { } node)
-            return Task.CompletedTask;
+            return RefuseReplaced();
         return ChangeModelAsync($"{doing} {ComponentName(nodeId)}…",
-            () => _editEvent.RaiseAsync(new EditRequest(document, node.ElementId, edit, graph.Discipline)));
+            () => _editEvent.RaiseAsync(new EditRequest(model!, node.ElementId, edit, graph.Discipline)));
     }
 
     /// <summary>Runs one edit at a time and reports what came of it. The redraw follows from Revit's own
@@ -1663,6 +1692,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var label = $"{ids.Count} systems";
         var note = _showNote;
         _showNote = "";
+        var closings = _closings;
 
         _revitRequestInFlight = true;
         if (!quiet)
@@ -1676,17 +1706,19 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             var extracted = isElectrical
                 ? await _extractPanelsEvent.RaiseAsync(ids)
                 : await _extractSystemsEvent.RaiseAsync(ids);
-            if (extracted is { Document.IsValidObject: false })
-            {
-                ClearGraph("Document closed"); // while its systems were on the way
-                return;
-            }
-
             var graph = extracted?.Graph;
 
             DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
             if (graph is not null && ShowCriticalPath && !isElectrical)
                 graph = graph with { CriticalPath = await _criticalPathEvent.RaiseAsync(graph.SystemIds) };
+
+            // The model can be closed during any of the reads above, and what they returned is then of no use.
+            if (closings != _closings || extracted is { Document.IsValidObject: false })
+            {
+                AdoptDocument(null);
+                ClearGraph("Document closed");
+                return;
+            }
 
             // A drawing by floor also shows levels, lengths and sizes, which the comparer leaves out.
             if (quiet && graph is not null && _sourceGraph is not null
@@ -1796,6 +1828,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         Adopt(_sourceGraph with { RootNodeId = _extractedRoot });
         (var reduced, _currentGraph, _) = DeriveDisplayGraph(_sourceGraph);
         FilterInsertableTypes(); // another discipline takes other components
+        if (IsSettingsOpen && _settingsDiscipline != _currentGraph.Discipline) PopulateDisciplineSettings();
 
         _elementIdMap = ElementIdMap.Build(_currentGraph);
         ResetInspect();
@@ -1946,6 +1979,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         DebugLog.Write("VM", "OnDocumentClosing: clearing all state");
         IsSettingsOpen = false;
         CategorySettings.Clear();
+        _closings++;
         AdoptDocument(null);
         _modelChangeTimer?.Stop();
         _modelChangePending = false;

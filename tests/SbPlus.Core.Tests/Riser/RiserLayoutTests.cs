@@ -576,4 +576,67 @@ public class RiserLayoutTests
             Assert.True((end.X - center.X) * outX - (end.Y - center.Y) * outY < -1, $"P-{i} points at its exchanger");
         }
     }
+
+    public static TheoryData<string, string> OwnSymbols
+    {
+        get
+        {
+            var data = new TheoryData<string, string>();
+            foreach (var system in new[] { "chilled water", "boiler pumps", "primary/secondary", "floor and ceiling" })
+                foreach (var flow in new[] { "forward", "reversed", "unknown" }) data.Add(system, flow);
+            return data;
+        }
+    }
+
+    /// <summary>A symbol file may leave the flow out. A pump, check valve or strainer drawn with it points like the built-in one.</summary>
+    [Theory, MemberData(nameof(OwnSymbols))]
+    public void OwnSymbolsWithoutAFlow_PointLikeTheBuiltInOnes(string system, string flow)
+    {
+        var graph = system switch
+        {
+            "chilled water" => ChilledWater.Read(),
+            "boiler pumps" => Plant.BoilerPumps(3, true, true).Build(),
+            _ => Get(system).Build(),
+        };
+        graph = WithDirectionalParts(graph);
+        if (flow != "unknown") graph = Plant.WithFlow(graph, _ => flow == "forward" ? FlowSense.Forward : FlowSense.Reverse);
+
+        var folder = Directory.CreateTempSubdirectory("sbplus").FullName;
+        try
+        {
+            SymbolKind[] kinds = [SymbolKind.Pump, SymbolKind.CheckValve, SymbolKind.Strainer];
+            foreach (var kind in kinds)
+            {
+                var glyph = SymbolLibrary.Get(kind)!;
+                File.WriteAllText(Path.Combine(folder, $"{kind}.json"),
+                    SymbolFile.Write(glyph with { Ports = glyph.Ports.Select(p => p with { Flow = PortFlow.Any }).ToList() }));
+            }
+
+            var catalog = SymbolCatalog.Load(folder);
+            Assert.Equal(kinds.Length, catalog.CustomNames.Count);
+            var (own, builtIn) = (Plant.Draw(graph, catalog), Plant.Draw(graph));
+            var parts = builtIn.Nodes.Where(n => kinds.Any(k => SymbolPlacement.Of(n)?.Symbol == k.ToString())).ToList();
+            Assert.Contains(parts, n => SymbolPlacement.Of(n)!.Symbol != nameof(SymbolKind.Pump));
+            Assert.All(parts, n => Assert.True(
+                SymbolPlacement.Of(n)!.QuarterTurns == SymbolPlacement.Of(own.FindNode(n.Id))!.QuarterTurns, $"{n.Id} points another way"));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    /// <summary>Puts a check valve or strainer in the place of every pipe that is a component of its own line.</summary>
+    private static SystemGraph WithDirectionalParts(SystemGraph graph)
+    {
+        var pipes = 0;
+        return graph with
+        {
+            Nodes = graph.Nodes.Select(n => n.Kind != NodeKind.Segment || pipes++ % 3 != 0 ? n : new SysNode
+            {
+                Id = n.Id, ElementId = n.ElementId, Kind = NodeKind.Apparatus, Name = n.Name, Category = "Pipe Accessories",
+                Metadata = new Dictionary<string, object?> { ["Family"] = pipes % 2 == 0 ? "Check Valve" : "Y Strainer" },
+            }).ToList(),
+        };
+    }
 }

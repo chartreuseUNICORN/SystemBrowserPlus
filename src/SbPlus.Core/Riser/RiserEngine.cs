@@ -199,7 +199,7 @@ internal static class RiserEngine
         var flow = EdgeFlow.Get(line);
         // On a symbol without a direction it only decides the side of an actuator: up, or down on return,
         // whatever is known of the flow, so that the drawing does not depend on it.
-        if (glyph.Ports.All(p => p.Flow == PortFlow.Any && p.Wide is null)) (flow, expected) = (FlowSense.Unknown, null);
+        if (!placement.HasDirection && glyph.Ports.All(p => p.Wide is null)) (flow, expected) = (FlowSense.Unknown, null);
         var forward = flow == FlowSense.Unknown
             ? expected ?? !isReturn == (b.X > a.X || (b.X == a.X && b.Y < a.Y))
             : (flow == FlowSense.Forward) == (line.SourceId == from);
@@ -304,7 +304,7 @@ internal static class RiserEngine
         foreach (var node in symbols)
         {
             var placement = SymbolPlacement.Of(node)!;
-            if (placement.Glyph is not { Rotates: true, Ports.Count: 2 } glyph || glyph.Ports.Any(p => p.Flow != PortFlow.Any || p.Wide is not null)
+            if (placement.Glyph is not { Rotates: true, Ports.Count: 2 } glyph || placement.HasDirection || glyph.Ports.Any(p => p.Wide is not null)
                 || skeleton.IsEquipment(node.Id) || skeleton.IsPump(node.Id)) continue;
 
             var now = InTheWay();

@@ -23,10 +23,10 @@ public partial class SystemBrowserPane
     /// <summary>The menu entry that opens the symbol of a component, or null for what is no family.</summary>
     private MenuItem? EditSymbolItem(string nodeId)
     {
-        if (_viewModel is not { } viewModel || viewModel.FamilyOf(nodeId) is not { } family) return null;
+        if (_viewModel is not { } viewModel || viewModel.SymbolTargetOf(nodeId) is not { } target) return null;
         // An underscore in a menu header would become an access key.
-        var edit = new MenuItem { Header = $"Edit symbol of {family.Replace("_", "__")}..." };
-        edit.Click += (_, _) => _ = viewModel.EditSymbolAsync(nodeId);
+        var edit = new MenuItem { Header = $"Edit symbol of {target.Family.Replace("_", "__")}..." };
+        edit.Click += (_, _) => _ = viewModel.EditSymbolAsync(target);
         return edit;
     }
 }

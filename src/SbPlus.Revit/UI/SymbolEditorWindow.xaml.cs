@@ -19,9 +19,9 @@ public partial class SymbolEditorWindow : Window, ISymbolEditorDialogs
 
     /// <param name="families">Null when no project is open.</param>
     /// <param name="open">Family and type to open; without it those of the selected component.</param>
-    /// <param name="drawnSymbol">The symbol a family and type have in the open drawing, or null.</param>
+    /// <param name="drawnSymbol">How the open drawing shows a family and type, or null.</param>
     public SymbolEditorWindow(SettingsStore settings, bool dark, IFamilySource? families, (string Family, string? Type)? open = null,
-        Func<string, string?, string?>? drawnSymbol = null)
+        Func<string, string?, DrawnFamily?>? drawnSymbol = null)
     {
         InitializeComponent();
         Width = Math.Min(Width, SystemParameters.WorkArea.Width);
