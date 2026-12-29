@@ -69,7 +69,9 @@ either, a plain frame is drawn.
 ```
 
 **Ports.** `side` is `Left`, `Right`, `Top` or `Bottom`. `at` is the position along that side, measured from its middle
-(default 0). `flow` is `Any` (default), `In` or `Out`, and turns the symbol to suit the direction of flow. For
+(default 0). `flow` is `Any` (default), `In` or `Out`, and turns the symbol to suit the direction of flow. In the
+riser drawing, pumps, check valves and strainers follow the flow even when `flow` is left out; draw them with the inlet
+on the left. For
 a tapered fitting, `wide` is `true` on the larger end (on a takeoff, the end on the duct) and `false` on the other. `name` must
 be unique within the symbol.
 
