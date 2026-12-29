@@ -86,17 +86,23 @@ public sealed partial class SymbolEditorViewModel
     [RelayCommand(CanExecute = nameof(CanSaveToFamily))]
     private void SaveToFamily()
     {
-        if (_familyName is not { } family || _source is null || !TrySave()) return;
+        if (InputRefused || _familyName is not { } family || _source is null) return;
+        if (!_dialogs.Confirm(
+                $"This is a trial. It adds a test parameter to {family} that stays in the family, and a released version of "
+                + "SystemBrowser+ will not read the symbol saved in it. Use only copies of families, in a test project.\n\n"
+                + $"Save the symbol to {family} in this project?")
+            || !TrySave()) return;
+        string? warning = null;
         try
         {
             using (Busy())
             {
-                var count = _source.Embed(family, type => _settings.Symbols.EmbeddedTextFor(_settings.SymbolFolder, family, type));
+                (var count, warning) = _source.Embed(family, type => _settings.Symbols.EmbeddedTextFor(_settings.SymbolFolder, family, type));
                 HasChangedFamilies = true;
                 _savedToFamily = $"Saved to {family}, {Count(count, "type")}";
             }
 
-            Message = null;
+            Message = warning;
         }
         catch (Exception ex) // The symbol itself is saved, and the project is as it was.
         {

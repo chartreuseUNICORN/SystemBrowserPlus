@@ -64,7 +64,7 @@
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="Save to family" Command="{Binding SaveToFamilyCommand}" Margin="8,0,0,0"
                             Visibility="{Binding UsesFamilySymbols, Mode=OneTime, Converter={StaticResource BoolToVisibility}}"
-                            ToolTip="Save, and also put the symbol and its links into the Revit family, so that they go with it to other projects" />
+                            ToolTip="Save, and also put the symbol and its links into the Revit family, so that they go with it to other projects. Trial: use only copies of families, a released version will not read them" />
                     <Button Content="Close" Click="OnCloseClick" Margin="8,0,0,0" />
                     <Button Content="Save" Command="{Binding SaveCommand}" Style="{StaticResource SbPrimaryButton}"
                             Margin="8,0,0,0" ToolTip="Save the symbol and its links (Ctrl+S)" />

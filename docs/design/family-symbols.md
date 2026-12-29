@@ -34,50 +34,61 @@ been tried in Revit yet (see "Evaluation" below). The full plan, with the reason
 - The parameter is `EmbeddedSymbolParameter`. **Its name and id are for the evaluation only** (`SBPlus_Symbol_Trial`), because
   Revit never lets a shared parameter change. A release needs a new id, and does not read families made with this one.
 - Revit takes a shared parameter only from the file in the user's settings, so that is set to a temporary file for a moment
-  and put back.
+  and put back. If Revit refuses that three times, the Symbol Editor says what to set.
+- "Save to family" refuses when the project has two families of that name, because links go by name.
 
 ## Evaluation (human, ~20 min, in 2024 or 2025)
 
-Use only new, unsaved projects and a copy of a family, never a real model: the families get the trial parameter.
+Use only new projects and a copy of a family, never a real model: the families get a trial parameter that a release will not
+read. Close your real models first.
 
 What it must answer: does a symbol come along with its family without any other step, and can the hidden parameter stay the
 way to carry it?
 
+Prepare
+1. Make three empty folders, **1**, **2** and **3**, and a folder for families. Note what "Your symbol folder" in the pane's
+   settings says now, so that you can put it back.
+2. New project from a mechanical template, **project A**. Load a copy of a pump or other equipment with pipe connectors, place
+   it and connect a few pipes. Show the system in the pane. In Edit Type, note the types and a few values.
+3. In the pane's settings set "Your symbol folder" to folder 1, tick "Use symbols inside families (experimental)" and Apply.
+
 Make a symbol
-1. New project from a mechanical template, **project A**. Load a pump or other equipment with pipe connectors, place it and
-   connect a few pipes. Show the system in the pane.
-2. In the pane's settings tick "Use symbols inside families (experimental)" and Apply.
-3. Symbol Editor, pick the family, draw a symbol with lines (not from a picture) and edge ports, link the connectors, and
-   press "Save to family".
+4. Symbol Editor, pick the family, draw a symbol with lines (not from a picture) and edge ports, link the connectors, and
+   press "Save to family". It warns that this is a trial; continue.
    - [ ] The footer says "Saved to ..., n types". After Close the pane draws the symbol with its lines on the right ports.
-   - [ ] Edit Type and the Family Editor do not show `SBPlus_Symbol_Trial`, and no other type value has changed.
+   - [ ] The family has the same types as before, no new ones, and the values you noted have not changed.
+   - [ ] Edit Type and the Family Editor do not show `SBPlus_Symbol_Trial`.
    - [ ] Manage > Shared Parameters still names your own file, or none, as before.
-   - [ ] One Undo takes the symbol out of the family, and Redo puts it back.
 
 Take it elsewhere
-4. In the settings, set "Your symbol folder" to a new, empty folder and Apply. From here the symbol can only come from the family.
-5. Project Browser, right-click the family, Save, and keep the `.rfa` in a temporary folder.
-6. **Project B**, new: load that `.rfa`, place it, connect pipes, show the system.
+5. In the settings, set "Your symbol folder" to folder 2 and Apply. From here the symbol can only come from the family.
+   - [ ] Project A still draws it.
+   - [ ] One Undo in A, and the pane goes back to the automatic symbol. Redo brings the symbol back.
+6. If RvtDevHarness is loaded, click "Allow Save/Sync" on its ribbon first, or it stops Revit from saving. Switch that back
+   when you are done. In the Project Browser right-click the family, Save, and keep the `.rfa` in the folder for families.
+7. **Project B**, new: load that `.rfa`, place it, connect pipes, show the system.
    - [ ] **The symbol is there, with its ports, and you did nothing else.**
-7. **Project C**, new: copy the component in A and paste it here. Connect it and show the system.
+8. **Project C**, new: copy the component in A and paste it here. Connect it and show the system.
    - [ ] The symbol is there.
 
 Live with it
-8. In B, duplicate the type and place the new type.
+9. In B, duplicate the type and place the new type.
    - [ ] It has the symbol too.
-9. In A, open the Symbol Editor for the family: it shows the carried symbol. "Change this symbol", change it visibly, "Save
-   to family", save the `.rfa` again and load it into B, once with "Overwrite the existing version" and once with "...and its
-   parameter values".
-   - [ ] Write down which of the two brings the new symbol. Revit may keep the old one with the first.
-10. Untick the setting and Apply, in B.
-   - [ ] The component is drawn as without any of this, and the Symbol Editor has no "Save to family".
-11. If you have both years: load an `.rfa` saved in 2024 into 2025.
-   - [ ] The symbol is there.
+10. In A, open the Symbol Editor for the family: it shows the carried symbol. "Change this symbol", change it visibly, "Save
+    to family", and save the `.rfa` again. Load it into B, once with "Overwrite the existing version" and once with "...and its
+    parameter values".
+    - [ ] Write down which of the two brings the new symbol. Revit may keep the old one with the first.
+11. In B, set "Your symbol folder" to folder 3, because step 10 also saved the symbol to folder 2. Untick the setting and Apply.
+    - [ ] The component gets its automatic symbol, and the Symbol Editor has no "Save to family".
+12. If you have both years: load an `.rfa` saved in 2024 into 2025, with folder 3 and the setting ticked.
+    - [ ] The symbol is there.
+
+Afterwards put "Your symbol folder" back to what you noted, untick the setting, Apply, and delete the test families.
 
 What this does not show: symbols with a picture, which are refused with a message; how long a text Revit keeps, which the probe
 below measures; changing a folder of families at once, which does not exist.
 
-If 6 or 7 fails, hidden shared parameters are out and the plan has to change. If only 9 does, the add-in can point out that a
+If 7 or 8 fails, hidden shared parameters are out and the plan has to change. If only 10 does, the add-in can point out that a
 family brought a newer symbol. Results that matter are in `%APPDATA%\SystemBrowserPlus\logs\Debug_*.log`, under
 "FamilySource" and "EmbeddedSymbol".
 

@@ -39,11 +39,13 @@ internal static class EmbeddedSymbolParameter
         if (manager.get_Parameter(Id) is { } known) return known;
 
         // Revit only takes a shared parameter from a file, and which file is a setting of the user.
-        var userFile = app.SharedParametersFilename;
+        RestoreUserFile(app);
+        var userFile = _borrowed?.User ?? app.SharedParametersFilename;
         var file = Path.Combine(Path.GetTempPath(), $"SystemBrowserPlus-{Guid.NewGuid():N}.txt");
         try
         {
             File.WriteAllText(file, "");
+            _borrowed = (file, userFile);
             app.SharedParametersFilename = file;
             using var options = new ExternalDefinitionCreationOptions(Name, SpecTypeId.String.MultilineText) { GUID = Id, Visible = false };
             var definition = (ExternalDefinition)app.OpenSharedParameterFile().Groups.Create("SystemBrowser+").Definitions.Create(options);
@@ -51,15 +53,49 @@ internal static class EmbeddedSymbolParameter
         }
         finally
         {
+            RestoreUserFile(app);
+        }
+    }
+
+    /// <summary>The temporary file that Revit points at and the user's own, until that one is back.</summary>
+    private static (string Temporary, string User)? _borrowed;
+
+    /// <summary>Puts the user's shared parameter file back, if that is still to be done. Never throws.</summary>
+    /// <returns>What the user has to do when Revit refuses, or null.</returns>
+    public static string? RestoreUserFile(Application app)
+    {
+        if (_borrowed is not { } borrowed) return null;
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
             try
             {
-                app.SharedParametersFilename = userFile;
-                File.Delete(file);
+                // Another file by now is the user's choice.
+                if (string.Equals(app.SharedParametersFilename, borrowed.Temporary, StringComparison.OrdinalIgnoreCase))
+                    app.SharedParametersFilename = borrowed.User;
+                _borrowed = null;
+                break;
             }
             catch (Exception ex)
             {
-                DebugLog.Write("EmbeddedSymbol", $"Shared parameter file \"{userFile}\" not put back: {ex.Message}");
+                DebugLog.Write("EmbeddedSymbol", $"Shared parameter file \"{borrowed.User}\" not put back, attempt {attempt}: {ex.Message}");
             }
         }
+
+        if (_borrowed is not null)
+        {
+            var own = string.IsNullOrEmpty(borrowed.User) ? "It named no file before." : $"Set it back to {borrowed.User}.";
+            return $"Revit still uses a temporary shared parameter file. Go to Manage > Shared Parameters. {own}";
+        }
+
+        try
+        {
+            File.Delete(borrowed.Temporary);
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("EmbeddedSymbol", $"{borrowed.Temporary} not deleted: {ex.Message}"); // Only a small file that stays behind.
+        }
+
+        return null;
     }
 }

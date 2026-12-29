@@ -14,9 +14,26 @@ internal sealed partial class FamilySource
                 .Select(EmbeddedSymbolParameter.Read).FirstOrDefault(t => t is not null)
             : null, $"symbol in {family}");
 
-    public int Embed(string family, Func<string, string?> textFor)
+    public (int Types, string? Warning) Embed(string family, Func<string, string?> textFor)
     {
-        var found = Find(family) ?? throw new InvalidOperationException($"{family} is not in the project any more.");
+        var app = uidoc.Application.Application;
+        int count;
+        try
+        {
+            count = EmbedIn(family, textFor);
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("FamilySource", $"Symbol not saved to {family}: {ex}");
+            throw new InvalidOperationException($"{ex.Message} {EmbeddedSymbolParameter.RestoreUserFile(app)}".TrimEnd(), ex);
+        }
+
+        return (count, EmbeddedSymbolParameter.RestoreUserFile(app));
+    }
+
+    private int EmbedIn(string family, Func<string, string?> textFor)
+    {
+        var found = Only(family);
         if (_doc.IsReadOnly || _doc.IsModifiable) throw new InvalidOperationException("The project cannot be changed now.");
         if (found.IsInPlace || !found.IsEditable) throw new InvalidOperationException($"Revit does not let {family} be edited.");
 
@@ -29,6 +46,35 @@ internal sealed partial class FamilySource
 
         using var quiet = new DialogSilencer(uidoc.Application);
         var editor = _doc.EditFamily(found);
+        try
+        {
+            return Load(editor, texts);
+        }
+        finally
+        {
+            // Must not hide whether the symbol was saved.
+            Guard(() => editor.Close(false), $"end of editing {family}");
+        }
+    }
+
+    /// <summary>The family with this name. Links go by name alone, so with two it is not clear which one is meant.</summary>
+    private Family Only(string name)
+    {
+        using var collector = new FilteredElementCollector(_doc);
+        var families = collector.OfClass(typeof(Family)).Cast<Family>()
+            .Where(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+        return families.Count switch
+        {
+            0 => throw new InvalidOperationException($"{name} is not in the project any more."),
+            1 => families[0],
+            _ => throw new InvalidOperationException(
+                $"The project has {families.Count} families named {name} ({string.Join(", ", families.Select(f => f.FamilyCategory?.Name ?? "no category"))}). Rename one of them first."),
+        };
+    }
+
+    /// <summary>Puts the texts into the open family and loads it into the project.</summary>
+    private int Load(Document editor, Dictionary<string, string> texts)
+    {
         // The changes to the project undo together. Without Assimilate they are taken back.
         using var group = new TransactionGroup(_doc, "Save symbol to family");
         group.Start();
@@ -57,15 +103,10 @@ internal sealed partial class FamilySource
             DebugLog.Write("FamilySource", $"Symbol saved to {kept.Count} type(s), longest text {texts.Values.Max(t => t.Length)}");
             return kept.Count;
         }
-        catch (Exception ex)
+        catch
         {
-            DebugLog.Write("FamilySource", $"Symbol not saved to {family}: {ex}");
             if (group.HasStarted() && !group.HasEnded()) group.RollBack();
-            throw new InvalidOperationException(ex.Message, ex);
-        }
-        finally
-        {
-            editor.Close(false);
+            throw;
         }
     }
 

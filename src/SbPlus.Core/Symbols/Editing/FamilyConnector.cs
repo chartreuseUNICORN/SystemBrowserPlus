@@ -50,7 +50,7 @@ public interface IFamilySource
     /// Puts symbols into a family of the project, as one step to undo. No other parameter of the project's types changes.
     /// </summary>
     /// <param name="textFor">The text for a type, or null to leave that type as it is.</param>
-    /// <returns>How many types carry a symbol from this now.</returns>
-    /// <exception cref="InvalidOperationException">It could not be done, and nothing has changed.</exception>
-    int Embed(string family, Func<string, string?> textFor);
+    /// <returns>How many types carry a symbol from this now, and what the user still has to put right, or null.</returns>
+    /// <exception cref="InvalidOperationException">It could not be done, and the project has not changed.</exception>
+    (int Types, string? Warning) Embed(string family, Func<string, string?> textFor);
 }
