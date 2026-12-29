@@ -35,7 +35,9 @@ public class SymbolEditorCommand : IExternalCommand
         if (open is null && families is not null)
             open = families.Selected ?? Sync.SelectedSystems.FirstFamily(app.ActiveUIDocument!.Document, app.ActiveUIDocument.Selection.GetElementIds());
         var window = new SymbolEditorWindow(settings, theme.ShouldUseDarkMode(settings.Current.ColorScheme), families, open,
-            SystemBrowserPlusApp.ViewModel is { } pane ? pane.DrawnSymbolOf : null);
+            SystemBrowserPlusApp.ViewModel is { } pane && app.ActiveUIDocument?.Document is { } model
+                ? (family, type) => pane.DrawnSymbolOf(model, family, type)
+                : null);
         _ = new WindowInteropHelper(window) { Owner = app.MainWindowHandle };
         window.ShowDialog();
         return true;

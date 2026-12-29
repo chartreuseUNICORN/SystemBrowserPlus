@@ -147,11 +147,14 @@ public sealed partial class SymbolEditorViewModel
         if (symbol is null)
         {
             var drawn = _drawnSymbol?.Invoke(family, _thisTypeOnly ? _family.Type : null);
-            var glyph = drawn is null ? null : _settings.Symbols.Get(drawn);
-            ShowEmpty(glyph is not null
-                    ? $"{WhoText} has no symbol of its own. In the open drawing it gets this one automatically: {drawn}."
-                    : $"{WhoText} has no symbol of its own. It gets one automatically, by the component rules in the settings and what it is.",
-                glyph is null ? null : drawn);
+            var glyph = drawn is null ? null : _settings.Symbols.Get(drawn.Symbol);
+            ShowEmpty($"{WhoText} has no symbol of its own. " + (drawn, glyph) switch
+            {
+                ({ IsFolded: true }, null) => "In the open drawing it is part of its line, until it gets one.",
+                ({ IsFolded: true }, _) => $"In the open drawing it is part of its line, until it gets one. You can start from this one: {drawn.Symbol}.",
+                (not null, not null) => $"In the open drawing it gets this one automatically: {drawn.Symbol}.",
+                _ => "It gets one automatically, by the component rules in the settings and what it is.",
+            }, glyph is null ? null : drawn?.Symbol);
         }
         else if (SymbolNames.FirstOrDefault(n => IgnoreCase.Equals(n, symbol)) is { } own)
         {
