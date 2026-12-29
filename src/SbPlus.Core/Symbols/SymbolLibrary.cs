@@ -31,8 +31,17 @@ public static class SymbolLibrary
         [SymbolKind.Cross] = Line(16, 16,
             [new(-8, 0, Side.Left), new(8, 0, Side.Right), new(0, 8, Side.Bottom), new(0, -8, Side.Top)],
             "M -8 0 L 8 0 M 0 -8 L 0 8 M -6 -4 L -6 4 M 6 -4 L 6 4 M -4 6 L 4 6 M -4 -6 L 4 -6"),
-        [SymbolKind.Union] = Line(16, 10, Inline(8), "M -8 0 L 8 0 M -1.5 -5 L -1.5 5 M 1.5 -5 L 1.5 5"),
+        // The nut between its two halves.
+        [SymbolKind.Union] = Line(16, 14, Inline(8), "M -8 0 L 8 0 M -3 -4.5 L -3 4.5 M 0 -7 L 0 7 M 3 -4.5 L 3 4.5"),
+        [SymbolKind.Coupling] = Line(16, 10, Inline(8), "M -8 0 L 8 0 M -1.5 -5 L -1.5 5 M 1.5 -5 L 1.5 5"),
         [SymbolKind.Cap] = Line(12, 12, [new(-6, 0, Side.Left)], "M -6 0 L 0 0 M 0 -6 A 6 6 0 0 1 0 6 Z"),
+        // The U that holds the water seal.
+        [SymbolKind.Trap] = Line(20, 18, Inline(10), "M -10 0 L -4.5 0 L -4.5 4.5 A 4.5 4.5 0 0 0 4.5 4.5 L 4.5 0 L 10 0"),
+        [SymbolKind.Cleanout] = new SymbolGlyph
+        {
+            Width = 18, Height = 18, Ports = Inline(9), HideDefaultLabel = true, Texts = [new("CO", Size: 9)],
+            Paths = [new(Circle(9), GlyphFill.Body)],
+        },
         [SymbolKind.Reducer] = new SymbolGlyph
         {
             Width = 16, Height = 14, IsLine = true, HideDefaultLabel = true,
@@ -68,7 +77,7 @@ public static class SymbolLibrary
             Paths = [new(Bowtie, GlyphFill.Body), new("M 0 0 L -7 12 L 7 12 Z", GlyphFill.Body)],
             Ports = [.. ValvePorts, new(0, 12, Side.Bottom)],
         },
-        [SymbolKind.Strainer] = Valve(26,
+        [SymbolKind.Strainer] = Directional(24, 26, 12,
             new GlyphPath("M -12 0 L 12 0 M -12 -5 L -12 5 M 12 -5 L 12 5 M -4 0 L 5 11 M 1 13 L 8.5 8")),
         [SymbolKind.FlowMeter] = Instrument("FM"),
         [SymbolKind.TemperatureInstrument] = Instrument("TI"),

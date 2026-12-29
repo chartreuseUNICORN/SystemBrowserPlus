@@ -1,13 +1,15 @@
 # Plumbing riser layout
 
-How domestic water, sanitary, vent and fire protection piping is drawn: every component on the row of its building
-level, risers as vertical columns. Hydronic systems have their own drawing with other rules, see `docs/riser-layout.md`.
+How domestic water, sanitary, vent and fire protection piping is drawn: every component on the floor of its building
+level, risers as vertical lines, and on each floor straight pipe with its branches turned off square, as in the duct
+drawing (`docs/design/duct-layout.md`). Hydronic systems have their own drawing with other rules, see `docs/riser-layout.md`.
 
-Code: `src/SbPlus.Core/Layout/Constructive/` (`PlumbingRiserLayout`, spacing in `PlumbingRiserOptions`), selection in
+Code: `src/SbPlus.Core/Layout/Constructive/` (`PlumbingRiserLayout`, spacing in
+`PlumbingRiserOptions`, straight or branch in `RunTree`), the start in `src/SbPlus.Core/Layout/SystemStart.cs`, selection in
 `src/SbPlus.Core/Layout/LayoutSelector.cs`. Tests: `tests/SbPlus.Core.Tests/Layout/Constructive/`.
 
 Every coordinate is computed from a rule and none is searched for, so the same graph always gives the same drawing.
-Y points up. The lowest level in `SystemGraph.Levels` has its row at `y = 0`, x grows to the right.
+Y points up and x grows to the right. The line of the lowest floor is at `y = 0`.
 
 ## How it is drawn
 
@@ -26,15 +28,16 @@ Another drawing with rules of its own needs only another `INodePlacer`, and a ca
 
 | Input | Used for |
 |---|---|
-| `SystemGraph.Levels` (id, name, elevation in feet) | the rows, and one floor line per level |
-| `SysNode.Metadata["LevelElevation"]` (`PipeData.LevelElevation`) | which row a node is on |
+| `SystemGraph.Levels` (id, name, elevation in feet) | the floors, one line per level |
+| `SysNode.Metadata["LevelElevation"]` (`PipeData.LevelElevation`) | which floor a node is on |
 | `SysNode.Metadata["Level"]` (`PipeData.Level`) | the same, when only the name is there |
-| `SysEdge` endpoints | finding risers, distances along a branch |
-| `SystemGraph.RootNodeId` | order of the risers from left to right |
-| `SystemGraph.Classifications` | selection only |
+| `SysEdge` endpoints | what is connected, and the connector directions at a tee: which way is straight on |
+| `SystemGraph.RootNodeId` | where the drawing starts |
+| flow direction (`EdgeFlow`) | finding that start |
+| `SystemGraph.Classifications` | selection; drain, vent or supply for the start |
 | size of each component with its label | every spacing |
 
-Not read: `LevelSource`, the elevation of a component within its level, flow direction, critical path.
+Not read: `LevelSource`, the elevation of a component within its level (except to choose between open ends), critical path.
 
 ## Rules
 
@@ -50,20 +53,24 @@ The drawing is used when all of these hold:
 - at least half the nodes have a `LevelElevation`;
 - the settings "Riser layout" and component symbols are on. With either off, the chosen layout direction applies.
 
+Plain pipe and two-ended fittings, except those that stay visible (rule 7), are folded into the lines, as in every drawing by floor
+(`LayoutSelector.Fold`, `IsByFloor`), whatever "Compact layout" says. Without that, a building sanitary system came out
+85 times as wide as high.
+
 It does not depend on "Auto process layout", which is a hydronic setting. It is not offered in the layout direction
 list, because it cannot be drawn for an arbitrary system; a settings file that names it gets left to right.
 
-### 2. The level grid
+### 2. Floors
 
-Levels are sorted ascending by elevation (they arrive that way; the layout does not rely on it).
-Level index `i` is drawn at `y = i * rowStep`, where
+Levels are sorted ascending by elevation. Each floor is as high as what stands on it needs:
 
 ```
-rowStep = max(LevelGap /* 120 */, tallest box in the graph + MinClearance /* 24 */)
+floor height = max(LevelGap /* 100 */, height of everything on the floor + MinClearance /* 24 */)
 ```
 
-— one uniform step for the whole drawing, because a building level is a straight line and a
-per-column row height would bend it.
+Its line runs below everything on it, not through it, so it cannot be mistaken for a pipe. It has its name at the left
+end and is also drawn for a level nothing stands on: a missing floor is a drafting error. It reaches past the drawing on
+both sides. Floors keep their height when a component is dragged, and only get longer or shorter.
 
 A node's level is, in order:
 
@@ -76,56 +83,48 @@ A node's level is, in order:
    order;
 4. nothing: the node goes to the stack beside the drawing (rule 6).
 
-### 3. Risers
+### 3. Where the drawing starts
 
-A **riser edge** is an edge whose two ends sit on different levels. A **riser stack** is a
-connected component of the sub-graph of riser edges plus the nodes they touch. Each stack gets
-one column x, and every node of that stack is drawn on it — that is what makes a riser a straight
-vertical line.
+At the outlet of a drain, the source of a supply and the open end of a vent. `SystemStart.Find` looks at open pipe ends,
+equipment that is not a fixture, and nodes all known flow runs out of (into, for a drain), in the largest connected part.
+Of these it takes, in this order:
 
-Columns run left to right in breadth-first discovery order from the root: `graph.RootNodeId` when
-it names a real node, otherwise the busiest node on the lowest occupied level (the building drain
-of a sanitary graph, the service entry of a supply one). Stacks the root cannot reach follow, in
-element-id order.
+1. the one all flow runs out of, or into for a drain; flow says nothing in a vent. In hot water a heater comes before a
+   pump, also when its return comes back to it;
+2. equipment: any for a supply; for a drain only below, and for a vent only above all other candidates, such as a pit or a
+   roof cap. Cold water can feed anything, so while its flow is unknown only a pump, tank, booster set, meter or backflow
+   preventer counts;
+3. for a vent, what is within 3 ft of the highest;
+4. the largest pipe, because a main is larger than a stub left open. Skipped when the size of any of them is missing;
+5. the lowest, or the highest for a vent.
 
-A stack can have several nodes on one level — a riser segment plus the tee that leaves it. Levels
-are exact, so they cannot be separated vertically; instead the **continuity node** (the one a
-riser edge reaches from both above and below, so the vertical line runs through it) keeps the
-column x and the rest stand side by side to its right, `InlineSpacing` (30, widened, see rule 4)
-apart, in element-id order. With no continuity node the lowest element id holds the column.
+Edit and Inspect look a drawn line up in the graph before folding. That graph gets the same start (`LayoutSelector.Prepare`),
+because a line ends at the start and must stand for the same pipe in both.
 
-### 4. Branches
+When none is found, the root the extractor gave stays. The pane opens around the start.
 
-Every node that is not on a riser is drawn on its own level, to the right of the riser it hangs
-off, ordered by hop distance along **same-level** edges. That ordering is the whole reason
-fixtures land at the far end: a fixture is always the last thing on a run.
+### 4. Straight pipe and branches
 
-For a level's connected component (over same-level edges only):
+`RunTree` reads the system outwards from the start, breadth first. Loops are cut where the search meets itself; the
+closing line is still drawn. At a tee the straight way on is the connector opposite the one it arrives by. Without
+connector directions it is guessed: the largest part of the system that stays on the floor.
 
-- **No riser in it** — a level island. It gets a column of its own to the right of every riser,
-  seeded by its busiest node, and the rest hang off that seed by hops. Nothing is dropped for
-  being unreachable from a riser.
-- **One riser** — every other node hangs off it: desired x = riser x + extras span +
-  `hop * BranchSpacing` (60).
-- **Two or more risers** — a node is drawn *between* two of them only when it is genuinely on the
-  run from one to the other, `d(A,n) + d(n,B) == d(A,B)`; those are spread evenly across the two
-  columns in run-distance order. Everything else hangs off its nearest riser as above, so a
-  fixture on a branch *past* the second riser is not dragged back between them.
+- The pipe along a floor runs to the right in one straight line, `RunGap` (30) between components.
+- Its branches turn off square, the first up and the second at the same component down. A branch is again a straight
+  pipe, with branches of its own to the left and right, and so on.
+- Whatever hangs on a component moves it along the pipe until there is `BranchGap` (14) around it.
 
-Spacings are desired minimums. The gap between two adjacent columns is
-`max(RiserSpacing /* 220 */, (occupants + 1) * step)`, where `occupants` is the busiest level's
-count for that gap and `step = max(BranchSpacing, widest node box + MinClearance)`. Each gap is
-then swept left to right in desired-position order, every node taking `max(previous + step,
-desired)` capped so the slots still to come all fit before the next column. Two consequences worth
-stating: **no two boxes on a level can overlap**, ever, by construction; and when boxes are wide,
-`step` dominates and `InlineSpacing`/`BranchSpacing` only decide *order*, not distance.
+### 5. Risers
 
-### 5. Floors
+A pipe between two floors is a vertical line at the component it leaves, and goes straight into the component on the
+other floor. What it reaches there is drawn as its own straight pipe, with a second branch at the riser to the left. A
+riser keeps its column free on every floor it passes, and what stands on a floor it reaches moves aside for it.
 
-Every level gets a line with its name at the left end, also a level nothing stands on: a missing floor is a drafting
-error. The line runs just below the row, not through it, so it cannot be mistaken for a pipe and components stand
-on it. It reaches past the drawing on both sides, and the names stay clear of the components. Floors keep their height
-when a component is dragged, and only get longer or shorter.
+A line bends only where a square one is impossible: when the pipe itself turns up or down (it does so past the
+component), when more lines go one way than a component has room for, and where a loop closes.
+
+Separate parts of a system stand beside each other. So does what hangs on more than 100 branches in a row
+(`RunTree.MaxDepth`); its line is still drawn.
 
 ### 6. Nodes without a level
 
@@ -133,50 +132,60 @@ They are stacked vertically to the right of the drawing, centred on it, in eleme
 
 Every ordering ends in element id and then node id, so reversing the node and edge lists changes nothing.
 
-## Examples
+### 7. Fittings that stay visible
 
-`PlumbingArchetypes.OneRiserThreeLevels()`: three levels, one domestic cold water riser, a tee per level feeding two
-fixtures through a short run each, service entry on level 1. The order is that of the real placement:
+This rule is the same for every drawing that folds, in every discipline (`ShownFittings`, applied by `LayoutSelector.Prepare`).
+A fitting with two connections stays when the user gave it a symbol, by a component rule or a family link, or when it is on
+the list "Fittings that stay visible" in the settings (`DisciplineSettings.ShownFittings`). Every other one is part of its
+line, also when nothing is known about it: only components that are not fittings become a labelled box for that reason.
+
+- An entry of the list is a Revit part type, part of a family or type name, or one of `Trap`, `Cleanout` and `Union`. Those
+  three are told by name: Revit has no part type for a trap or cleanout, and calls couplings unions.
+- By default the list has these three for piping and nothing for duct. A listed fitting without a symbol is a labelled box.
+- Tees, crosses and other fittings with three or more lines are junctions and are always drawn. Pipe, duct, flex pipe and
+  flex duct are never drawn by themselves.
+- A line ends at a visible fitting, for Edit and Inspect too, because the mark is on the graph they look in.
+- Drawings that do not fold, such as duct without "Compact layout", show every fitting as before.
+
+## Example
+
+One floor of a sanitary stack: the tee on the stack, three tees along the branch with a fixture each, and the last fixture
+at the end of the pipe.
 
 ```
-Level 3 ──  R3      T3      S3a     S3b     F3a     F3b   ────────
-Level 2 ──  R2      T2      S2a     S2b     F2a     F2b   ────────
-Level 1 ──  R1      SVC     T1      S1a     S1b     F1a     F1b
-            │
-        riser column (x = 0 on every level)
+             [LAV]   [LAV]   [LAV]
+               |       |       |
+     tee ─────tee─────tee─────tee───── [WC]
+      |
+──────┼──────────────────────────────────────  Level 2
+      |
 ```
-
-`R*` riser segments, `T*` the tee off the riser, `S*` the branch runs, `F*` the fixtures. The
-dashes are the floor lines. `TwoRisersSecondStartsOnLevelTwo()` adds a second
-riser fed from riser A's level-2 tee through a horizontal main `M2`:
-
-```
-Level 3 ──  RA3    TA3    FA3            RB3    TB3    FB3  ──
-Level 2 ──  RA2    TA2    FA2    M2      RB2    TB2    FB2  ──
-Level 1 ──  RA1    SVC    TA1    FA1                        ──
-            │                            │
-         riser A                      riser B (starts on level 2)
-```
-
-`TA2` and `M2` are on the run between the two columns and are spread across it; `FA2` hangs off
-riser A and `FB2` off riser B, neither dragged between them.
 
 ## Known limitations
 
 1. **No plumbing drafting conventions.** Vents above the fixture, stacks through the roof and the isometric (30 degree)
    riser are not drawn. This is an orthogonal grid of levels and columns.
-2. **A riser can jog at a pipe.** The columns are straight, and so is the line between tees. A pipe symbol has one
-   connection point at each end, though, so the line goes around it where the pipe lies flat or has a third connection.
-   Compact mode folds most pipes away.
-3. **No shaft grouping.** Risers in one shaft are drawn in discovery order. Nothing keeps a hot and cold pair together.
+2. **Up or down is not the side in plan.** The first branch goes up on the drawing, whichever side it is on in the
+   building. The duct drawing does follow plan.
+3. **No shaft grouping.** Risers in one shaft are drawn where their pipes meet the floor. Nothing keeps a hot and cold pair together.
 4. **The level is the extractor's.** Without a level in Revit it is the highest one at or below the component, which
    suits sanitary piping but can be wrong for an overhead main.
 5. **An inferred level is the lower one on a tie.** A fitting between two floors could as well belong above.
 6. **Dead-end stubs stay as bare nodes**, as in every layout (PROJECT-STATUS item 16).
-7. **A run on one level that reaches no riser gets a column of its own**, which can widen a drawing with much debris.
+7. **Separate parts stand side by side**, which can widen a drawing with much debris.
+
+8. **A folded fitting cannot be picked on the drawing.** Clicking its line selects all of the line, and selecting the
+   fitting in Revit marks the line. Give its family a symbol, or list it, to see it (rule 7).
+9. **A drain assigned to the floor below its fixtures gives a very wide drawing**, because every fixture is then a riser of
+   its own.
+
+10. **The start can still be wrong with unknown flow**: at a pit or drain pump with a lower stub or main, at a hot water
+    return with a stub, and at a roof cap modelled as a fixture.
+11. **Lines can run through boxes** in hot water loops, with drains assigned to the floor below, and where a separate part
+    stands beside more than 100 nested branches.
 
 ## Adding an example
 
 Add a builder to `PlumbingArchetypes`, with element ids that make the intended order from left to right obvious. Assert
-relations (same row, same column, further along the branch) and not coordinates, and add it to `NoTwoBoxesOverlap` and
+relations (in line, square, further along the pipe) and not coordinates, and add it to `NoTwoBoxesOverlap` and
 to `PlumbingDrawingTests`.

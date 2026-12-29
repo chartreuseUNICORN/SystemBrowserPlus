@@ -45,6 +45,10 @@
                         Content="Load" Margin="0,0,4,4"
                         ToolTip="Load systems from document" />
 
+                <Button Click="OnFitClick"
+                        Content="Fit" Margin="0,0,4,4"
+                        ToolTip="Zoom to fit: show the whole drawing" />
+
                 <ToggleButton x:Name="InspectToggle"
                               IsChecked="{Binding IsInspectMode, Mode=OneWay}"
                               Command="{Binding ToggleInspectModeCommand}"
@@ -58,8 +62,8 @@
 
                 <ToggleButton IsChecked="{Binding IsInsertOpen, Mode=OneWay}"
                               Command="{Binding ToggleInsertCommand}"
-                              Content="Insert" Margin="0,0,4,4"
-                              ToolTip="Drag a valve or other inline component onto a pipe or duct run to add it to the model" />
+                              Content="Edit" Margin="0,0,4,4"
+                              ToolTip="Add, move, swap or remove valves, dampers and other inline components in the model" />
 
                 <Button Command="{Binding CaptureToFileCommand}"
                         Content="Save" Margin="0,0,4,4"
@@ -110,7 +114,7 @@
                     BorderThickness="0,0,1,0"
                     Panel.ZIndex="15">
                 <DockPanel Margin="8">
-                    <TextBlock DockPanel.Dock="Top" Text="Drag onto a pipe or duct run"
+                    <TextBlock DockPanel.Dock="Top" Text="Drag onto a line, or onto a component to swap it" TextWrapping="Wrap"
                                FontWeight="SemiBold" Margin="0,0,0,4"
                                Foreground="{DynamicResource SbTextForeground}" />
                     <TextBox DockPanel.Dock="Top" Margin="0,0,0,4"
@@ -118,7 +122,7 @@
                              ToolTip="Filter by family or type name" />
                     <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" Margin="0,4,0,0"
                                Foreground="{DynamicResource SbSecondaryText}"
-                               Text="The size follows the pipe. One undo in Revit removes the component." />
+                               Text="In the drawing, drag a component to move it, or right-click it to remove it. These change the Revit model, and each is one undo." />
                     <ListBox x:Name="ComponentList" AutomationProperties.Name="Components"
                              ItemsSource="{Binding ListedInsertableTypes}"
                              DisplayMemberPath="Display"
@@ -182,8 +186,16 @@
                                   ToolTip="Draw duct systems with the straight duct in line at every junction and branches turning off to the side they are on in plan. Needs component symbols." />
                         <CheckBox Content="Compact layout"
                                   IsChecked="{Binding CompactLayout}"
-                                  Margin="0,0,0,12"
+                                  Margin="0,0,0,8"
                                   ToolTip="Collapse runs of pipe/duct and 2-port fittings into single edges (P&amp;ID style). Clicking an edge selects the whole run." />
+                        <TextBlock Text="Fittings that stay visible"
+                                   Foreground="{DynamicResource SbTextForeground}" />
+                        <TextBox Text="{Binding ShownFittings}" AutomationProperties.Name="Fittings that stay visible"
+                                 AcceptsReturn="True" MinLines="3"
+                                 ToolTip="One per line: Trap, Cleanout, Union, a Revit part type such as Elbow, Transition or PipeFlange, or part of a family name." />
+                        <TextBlock Text="One per line. Other fittings are part of their line where a drawing folds them, unless a component rule or your symbol folder gives them a symbol."
+                                   TextWrapping="Wrap" Margin="0,2,0,12"
+                                   Foreground="{DynamicResource SbSecondaryText}" />
 
                         <TextBlock Text="Component Symbols" FontWeight="SemiBold"
                                    Foreground="{DynamicResource SbTextForeground}"

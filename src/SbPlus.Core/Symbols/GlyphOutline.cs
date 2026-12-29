@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace SbPlus.Core.Symbols;
 
@@ -11,7 +12,7 @@ internal static class GlyphOutline
     /// <summary>Straight pieces a full circle is divided into.</summary>
     private const int CirclePieces = 72;
 
-    private readonly record struct Piece(double X1, double Y1, double X2, double Y2);
+    internal readonly record struct Piece(double X1, double Y1, double X2, double Y2);
 
     /// <summary>Moves a point on the edge of the turned symbol straight inwards onto its outline.</summary>
     public static Attachment Reach(SymbolGlyph glyph, int quarterTurns, Attachment at)
@@ -39,6 +40,35 @@ internal static class GlyphOutline
         }
 
         return at;
+    }
+
+    /// <summary>
+    /// The part of the box of a turned symbol that is drawn on, from its centre with Y down. A valve
+    /// has its actuator on one side only, but a box with the pipe in the middle.
+    /// </summary>
+    public static (double Left, double Top, double Right, double Bottom) Drawn(SymbolPlacement placement)
+    {
+        var box = Bounds(placement.Glyph!);
+        var (x1, y1) = placement.Rotated(box.Left, box.Top);
+        var (x2, y2) = placement.Rotated(box.Right, box.Bottom);
+        return (Math.Min(x1, x2), Math.Min(y1, y2), Math.Max(x1, x2), Math.Max(y1, y2));
+    }
+
+    // Glyphs are shared and never change, and an arc takes many pieces to measure.
+    private static readonly ConditionalWeakTable<SymbolGlyph, object> Known = new();
+
+    /// <summary>The same for a symbol that is not turned.</summary>
+    public static (double Left, double Top, double Right, double Bottom) Bounds(SymbolGlyph glyph)
+    {
+        return ((double, double, double, double))Known.GetValue(glyph, Measure);
+
+        static object Measure(SymbolGlyph glyph)
+        {
+            var pieces = Pieces(glyph);
+            if (pieces.Count == 0) return (-glyph.Width / 2, -glyph.Height / 2, glyph.Width / 2, glyph.Height / 2);
+            return (pieces.Min(p => Math.Min(p.X1, p.X2)), pieces.Min(p => Math.Min(p.Y1, p.Y2)),
+                pieces.Max(p => Math.Max(p.X1, p.X2)), pieces.Max(p => Math.Max(p.Y1, p.Y2)));
+        }
     }
 
     /// <summary>Distance from the edge to the first thing drawn, or null when there is nothing.</summary>
@@ -77,6 +107,12 @@ internal static class GlyphOutline
         }
 
         foreach (var path in glyph.Paths) AddPath(result, path.Data, path.X, path.Y);
+        AddImages(result, glyph);
+        return result;
+    }
+
+    internal static void AddImages(List<Piece> result, SymbolGlyph glyph)
+    {
         foreach (var image in glyph.Images)
         {
             double left = image.X - image.Width / 2, right = image.X + image.Width / 2;
@@ -86,11 +122,9 @@ internal static class GlyphOutline
             result.Add(new Piece(right, bottom, left, bottom));
             result.Add(new Piece(left, bottom, left, top));
         }
-
-        return result;
     }
 
-    private static void AddPath(List<Piece> result, string data, double dx, double dy)
+    internal static void AddPath(List<Piece> result, string data, double dx, double dy)
     {
         var words = data.Split(new[] { ' ', ',', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         double x = 0, y = 0, startX = 0, startY = 0;

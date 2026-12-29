@@ -12,6 +12,7 @@ public sealed class ElectricalExtractor : ISystemExtractor
     // meaning for electrical circuits, so it is ignored.
     public SystemGraph Extract(MEPSystem system, Document doc, IReadOnlyDictionary<long, NodeRole>? roles = null)
     {
+        ComponentMetadata.ForgetColors();
         if (system is not ElectricalSystem elecSys)
         {
             DebugLog.Write("ElecExtractor", $"System {system.Id.Value} is not ElectricalSystem");

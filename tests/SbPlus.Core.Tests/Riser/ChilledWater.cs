@@ -82,7 +82,7 @@ internal static class ChilledWater
         };
 
         SysNode Node(string id, NodeKind kind, NodeRole role, Dictionary<string, object?> metadata) =>
-            new() { Id = id, ElementId = next++, Kind = kind, Role = role, Name = id, Metadata = metadata };
+            new() { Id = id, ElementId = next++, Kind = kind, Role = role, Name = id, Metadata = metadata, Category = id[0] == 'V' ? "Pipe Accessories" : "" };
 
         SysNode Component(string id) => id[0] switch
         {

@@ -16,6 +16,7 @@ public static class SymbolSvg
         ArgumentNullException.ThrowIfNull(graph);
 
         var svg = new StringBuilder();
+        var recolors = new HashSet<string>();
         foreach (var node in graph.Nodes)
         {
             if (SymbolPlacement.Of(node) is not { Glyph: { } glyph } placement || node.GeometryNode is null)
@@ -25,7 +26,7 @@ public static class SymbolSvg
             svg.Append(CultureInfo.InvariantCulture, $"    <g transform=\"translate({center.X:0.##},{-center.Y:0.##})\">\n");
             svg.Append(CultureInfo.InvariantCulture, $"      <g transform=\"rotate({90 * placement.QuarterTurns})\" stroke=\"{Hex(placement.Stroke)}\" stroke-width=\"{placement.LineWidth}\" stroke-linejoin=\"round\">\n");
             foreach (var image in glyph.Images)
-                AppendImage(svg, image, placement);
+                AppendImage(svg, image, placement, recolors);
             foreach (var path in glyph.Paths)
             {
                 var fill = path.Fill switch
@@ -61,12 +62,23 @@ public static class SymbolSvg
     }
 
     /// <summary>Pictures are embedded, so the exported file stands on its own.</summary>
-    private static void AppendImage(StringBuilder svg, GlyphImage image, SymbolPlacement placement)
+    /// <param name="recolors">Colours that already have their filter in the document.</param>
+    private static void AppendImage(StringBuilder svg, GlyphImage image, SymbolPlacement placement, HashSet<string> recolors)
     {
         if ((image.File ?? placement.TypeImage) is not { } file || !File.Exists(file)) return;
         var type = Path.GetExtension(file).ToLowerInvariant() is ".jpg" or ".jpeg" ? "jpeg" : "png";
+        var filter = "";
+        if (image.Recolor && image.File is not null)
+        {
+            var color = Hex(placement.Stroke);
+            var id = "recolor-" + color.Substring(1);
+            filter = $" filter=\"url(#{id})\"";
+            if (recolors.Add(color))
+                svg.Append($"        <filter id=\"{id}\" x=\"0\" y=\"0\" width=\"1\" height=\"1\" color-interpolation-filters=\"sRGB\"><feFlood flood-color=\"{color}\"/><feComposite operator=\"in\" in2=\"SourceAlpha\"/></filter>\n");
+        }
+
         svg.Append(CultureInfo.InvariantCulture,
-            $"        <image x=\"{image.X - image.Width / 2:0.##}\" y=\"{image.Y - image.Height / 2:0.##}\" width=\"{image.Width}\" height=\"{image.Height}\" href=\"data:image/{type};base64,{Convert.ToBase64String(File.ReadAllBytes(file))}\"/>\n");
+            $"        <image x=\"{image.X - image.Width / 2:0.##}\" y=\"{image.Y - image.Height / 2:0.##}\" width=\"{image.Width}\" height=\"{image.Height}\"{filter} href=\"data:image/{type};base64,{Convert.ToBase64String(File.ReadAllBytes(file))}\"/>\n");
     }
 
     private static void AppendText(StringBuilder svg, string text, double x, double y, double size)

@@ -20,7 +20,8 @@ public static class GraphCompactor
     /// run, ordered from <see cref="SysEdge.SourceId"/> to <see cref="SysEdge.TargetId"/>.
     ///
     /// A node is COLLAPSIBLE iff it is a <see cref="NodeKind.Segment"/> or
-    /// <see cref="NodeKind.InlineComponent"/>, carries no <see cref="NodeRole"/>, has undirected
+    /// <see cref="NodeKind.InlineComponent"/>, carries no <see cref="NodeRole"/>
+    /// and does not stay visible by itself (<see cref="ShownFittings"/>), has undirected
     /// degree exactly 2, and is not the graph root. Everything else — junctions, equipment,
     /// terminals, apparatus (valves), panels, stubs, role-bearing nodes and the root — is an
     /// ANCHOR and survives as a node.
@@ -158,6 +159,7 @@ public static class GraphCompactor
 
     internal static bool IsCollapsible(SysNode node, string? rootNodeId, int degree) =>
         node.Kind is NodeKind.Segment or NodeKind.InlineComponent
+        && !ShownFittings.IsShown(node)
         && node.Role == NodeRole.None
         && degree == 2
         && node.Id != rootNodeId;

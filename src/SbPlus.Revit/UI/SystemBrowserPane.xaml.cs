@@ -21,9 +21,11 @@ namespace SbPlus.Revit.UI;
 
 public partial class SystemBrowserPane : IDockablePaneProvider
 {
+    /// <summary>Null while no graph is shown: MSAGL's viewer fails on the mouse wheel without one.</summary>
     private GraphViewer? _viewer;
     private SystemBrowserViewModel? _viewModel;
     private bool _initialLoadDone;
+    private bool _isAtStart;
     private readonly Dictionary<string, SymbolVisual> _symbolVisuals = [];
     private RiserOverlay? _riserOverlay;
     private FlowArrowOverlay? _flowArrows;
@@ -44,17 +46,12 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         DebugLog.Write("Pane", "Initialize begin");
         _viewModel = viewModel;
         DataContext = viewModel;
+        Dispatcher.UnhandledException += OnUnhandledException;
 
         viewModel.CaptureGraphFunc = scale => CaptureGraphAsPng(scale);
         viewModel.DrawOnPaper = DrawOnPaper;
         viewModel.ThemeChanged += ApplyTheme;
         ApplyTheme(false);
-
-        _viewer = new GraphViewer();
-        _viewer.BindToPanel(GraphPanel);
-        DebugLog.Write("Pane", "GraphViewer created and bound to panel");
-
-        GraphPanel.LayoutUpdated += OnGraphPanelLayoutUpdated;
 
         viewModel.MsaglGraphUpdated += OnMsaglGraphUpdated;
         viewModel.NodeLabelsChanged += OnNodeLabelsChanged;
@@ -66,6 +63,7 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             }
         };
 
+        viewModel.RevitSelectionChanged += Reveal;
         viewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(SystemBrowserViewModel.MarkedSelection) or nameof(SystemBrowserViewModel.SelectionColor))
@@ -75,6 +73,12 @@ public partial class SystemBrowserPane : IDockablePaneProvider
             else if (e.PropertyName == nameof(SystemBrowserViewModel.CurrentInspectData))
                 OnInspectDataChanged(viewModel.CurrentInspectData);
         };
+
+        GraphPanel.PreviewMouseWheel += (_, _) => _isAtStart = false;
+        GraphPanel.PreviewMouseDown += (_, _) => _isAtStart = false;
+        // The viewer scales the drawing with the pane, so a readable start is set again after it has done so.
+        GraphPanel.SizeChanged += (_, _) => Dispatcher.BeginInvoke(
+            () => { if (_isAtStart) OpenAtStart(); }, System.Windows.Threading.DispatcherPriority.Loaded);
 
         GraphPanel.PreviewMouseLeftButtonUp += OnGraphClick;
         // Preview runs before the viewer finishes a drag, so look at the result afterwards.
@@ -86,6 +90,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                 _selectionOverlay?.InvalidateVisual();
             }, System.Windows.Threading.DispatcherPriority.Background);
         GraphPanel.MouseMove += OnGraphMouseMove;
+        ListenForEdits();
+        ListenForSymbolMenu(); // last, because other handlers of a right-click come first
 
         viewModel.StartSelectionPolling();
         viewModel.StartParameterPolling();
@@ -131,20 +137,18 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                 ? _viewer.Transform
                 : null;
 
-            GraphPanel.Children.Clear();
-            _riserOverlay = null;
-            _flowArrows = null;
-            _selectionOverlay = null;
-            _viewer = new GraphViewer();
-            _viewer.BindToPanel(GraphPanel);
+            RemoveViewer();
 
             if (graph is not null)
             {
+                var viewer = _viewer = AddViewer();
                 DebugLog.Write("Pane", "Setting _viewer.Graph...");
                 if (_colors?.Graph != graph) _colors = new GraphColors(graph);
                 _colors.Apply(_palette);
-                PrepareSymbols(_viewer, graph, keepLayout);
-                _viewer.Graph = graph;
+                PrepareSymbols(viewer, graph, keepLayout);
+                viewer.Graph = graph;
+                // The viewer reports a failed layout in a message box, and another drawing can come while it is open.
+                if (_viewer != viewer) return;
                 if (GraphCanvas() is { } canvas)
                 {
                     if (RiserDiagram.Of(graph) is { } riser)
@@ -156,6 +160,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
                 }
                 if (keepTransform is not null)
                     _viewer.Transform = keepTransform;
+                else
+                    OpenAtStart();
 
                 // Indexer, not ToDictionary: parallel edges share an endpoint pair, and the
                 // highlight restore only needs one representative style per pair.
@@ -173,9 +179,42 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         catch (Exception ex)
         {
             DebugLog.Write("Pane", $"RENDER ERROR: {ex}");
+            RemoveViewer(); // half a drawing would fail again on the next click
             if (_viewModel is not null)
                 _viewModel.StatusMessage = $"Render error: {ex.Message}";
         }
+    }
+
+    /// <summary>
+    /// Every viewer gets a container of its own and keeps it when it is replaced. It reads the size of its
+    /// parent at each zoom or pan, and mouse input that was already on its way can still reach it then.
+    /// </summary>
+    private GraphViewer AddViewer()
+    {
+        var container = new DockPanel();
+        GraphPanel.Children.Add(container);
+        var viewer = new GraphViewer();
+        viewer.BindToPanel(container);
+        return viewer;
+    }
+
+    private void RemoveViewer()
+    {
+        // The viewer holds the mouse while it is panned.
+        var holder = _viewer?.GraphCanvas.IsMouseCaptureWithin == true ? Mouse.Captured : null;
+        GraphPanel.Children.Clear();
+        _viewer = null;
+        _riserOverlay = null;
+        _flowArrows = null;
+        _selectionOverlay = null;
+        if (holder is null) return;
+
+        // Only now: letting go makes WPF send a mouse move, and a canvas still in the pane would take the mouse again.
+        Mouse.Capture(null);
+        if (Mouse.Captured != holder) return;
+        // WPF keeps the holder when another window took the mouse from it. Taking the mouse back replaces it.
+        Mouse.Capture(GraphPanel);
+        Mouse.Capture(null);
     }
 
     /// <summary>
@@ -237,6 +276,8 @@ public partial class SystemBrowserPane : IDockablePaneProvider
     {
         if (_viewModel is null || _viewer is null) return;
         if (_viewModel.IsInspectMode) return;
+        // Clicks in a menu that was opened on the drawing come here too.
+        if (e.OriginalSource is Visual source && PresentationSource.FromVisual(source) != PresentationSource.FromVisual(GraphPanel)) return;
 
         var obj = _viewer.ObjectUnderMouseCursor;
         if (obj?.DrawingObject is Node node)
@@ -302,16 +343,6 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         return EdgeHitTester.AllNearest(graph, new Microsoft.Msagl.Core.Geometry.Point(at.X, at.Y), Reach / scale);
     }
 
-    private void OnGraphPanelLayoutUpdated(object? sender, EventArgs e)
-    {
-        for (int i = 0; i < GraphPanel.Children.Count; i++)
-        {
-            var child = GraphPanel.Children[i];
-            if (child is not System.Windows.Controls.Canvas)
-                System.Windows.Controls.Panel.SetZIndex(child, 100);
-        }
-    }
-
     private void OnNodeLabelsChanged(Dictionary<string, string> updates)
     {
         if (_viewer?.Graph is null) return;
@@ -340,14 +371,59 @@ public partial class SystemBrowserPane : IDockablePaneProvider
         // Highlight colours sit on the graph itself; left on, they would be taken for its own.
         ShowSelection(null);
 
-        var transform = _viewer!.Transform;
+        var (transform, atStart) = (_viewer!.Transform, _isAtStart);
         ShowGraph(graph, keepLayout);
-        _viewer!.Transform = transform;
+        if (_viewer is null) return; // it could not be drawn
+        _viewer.Transform = transform;
+        _isAtStart = atStart;
 
         ShowSelection(_viewModel?.MarkedSelection);
     }
 
-    private Canvas? GraphCanvas() => GraphPanel.Children.OfType<Canvas>().FirstOrDefault();
+    /// <summary>Shows a new drawing at a size that can be read, and until the user moves it again after a resize.</summary>
+    private void OpenAtStart()
+    {
+        _isAtStart = true;
+        if (_viewer?.Graph is { } graph)
+            Show(StartView.Of(graph, _viewModel?.DisplayedGraph, GraphPanel.ActualWidth, GraphPanel.ActualHeight));
+    }
+
+    private void OnFitClick(object sender, RoutedEventArgs e)
+    {
+        _isAtStart = false;
+        if (_viewer?.Graph is { } graph)
+            Show(StartView.Whole(graph, GraphPanel.ActualWidth, GraphPanel.ActualHeight));
+    }
+
+    /// <summary>Brings the selection into the pane when none of it is there; the drawing may be larger than the pane.</summary>
+    private void Reveal(SelectionMarks? marks)
+    {
+        if (marks is null || _viewer?.Graph is not { } graph || GraphPanel.ActualWidth <= 0 || GraphPanel.ActualHeight <= 0) return;
+
+        var boxes = graph.Nodes
+            .Where(n => marks.Components.Contains(n.Id) || marks.RunPoints.Contains(n.Id))
+            .Select(n => n.GeometryNode.BoundingBox)
+            .Concat(graph.Edges
+                .Where(e => marks.HasLine(e.Source, e.Target) && e.GeometryEdge?.Curve is not null)
+                .Select(e => e.GeometryEdge.Curve.BoundingBox))
+            .ToList();
+        var shown = _viewer.ClientViewportMappedToGraph;
+        if (boxes.Count == 0 || boxes.Any(shown.Intersects)) return;
+
+        _isAtStart = false;
+        Show(StartView.Around(graph, boxes[0].Center, Math.Abs(_viewer.Transform[0, 0]), GraphPanel.ActualWidth, GraphPanel.ActualHeight));
+    }
+
+    private void Show(StartView? view)
+    {
+        if (view is not { } v || _viewer is null) return;
+        // The drawing's Y axis points up, the pane's down.
+        _viewer.Transform = new Microsoft.Msagl.Core.Geometry.Curves.PlaneTransformation(
+            v.Scale, 0, GraphPanel.ActualWidth / 2 - v.Scale * v.Center.X,
+            0, -v.Scale, GraphPanel.ActualHeight / 2 + v.Scale * v.Center.Y);
+    }
+
+    private Canvas? GraphCanvas() => _viewer?.GraphCanvas;
 
     private void OnInspectModeChanged(bool isInspect)
     {

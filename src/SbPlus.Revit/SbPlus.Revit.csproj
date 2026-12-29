@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <Resource Include="Resources\icon-systembrowser.png" />
+    <Resource Include="Resources\icon-symboleditor.png" />
   </ItemGroup>
   <Import Project="..\..\..\RvtDevHarness\templates\HotReload.targets" Condition="Exists('..\..\..\RvtDevHarness\templates\HotReload.targets')" />
 </Project>

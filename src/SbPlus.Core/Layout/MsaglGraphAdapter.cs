@@ -10,7 +10,7 @@ namespace SbPlus.Core.Layout;
 
 public static class MsaglGraphAdapter
 {
-    internal static readonly Color CriticalPathColor = new(220, 50, 50);
+    public static readonly Color CriticalPathColor = new(220, 50, 50);
 
     // The WPF viewer clamps any node whose text-derived size falls below GraphAttr's
     // default MinNodeWidth/MinNodeHeight (13.5 x 9), and Shape.Diamond doubles that
@@ -51,8 +51,7 @@ public static class MsaglGraphAdapter
                 EqualLengthTolerance = ds.RiserEqualLengthPercent / 100,
             };
         else if (effective == LayoutDirection.PlumbingRiser)
-            // Everything but the risers themselves runs along its floor.
-            graph.UserData = new ConstructivePlan { Graph = systemGraph, Placer = new PlumbingRiserLayout(), Horizontal = true };
+            graph.UserData = new ConstructivePlan { Graph = systemGraph, Placer = new PlumbingRiserLayout(), Horizontal = true, RunsTurn = true };
         else if (effective == LayoutDirection.ElectricalOneLine)
             graph.UserData = new ConstructivePlan
             {
@@ -142,7 +141,7 @@ public static class MsaglGraphAdapter
                 : LayoutDirection.SugiyamaLeftToRight,
         };
 
-    private static void ApplyNodeStyle(Node msaglNode, NodeSymbolConfig config)
+    internal static void ApplyNodeStyle(Node msaglNode, NodeSymbolConfig config)
     {
         msaglNode.Attr.Shape = MapShape(config.Shape);
         msaglNode.Attr.FillColor = ToMsaglColor(config.FillColor);
@@ -291,7 +290,7 @@ public static class MsaglGraphAdapter
         return false;
     }
 
-    internal static bool TryParseColorHex(string? hex, out byte r, out byte g, out byte b)
+    public static bool TryParseColorHex(string? hex, out byte r, out byte g, out byte b)
     {
         r = g = b = 0;
         if (hex is null || hex.Length != 7 || hex[0] != '#') return false;

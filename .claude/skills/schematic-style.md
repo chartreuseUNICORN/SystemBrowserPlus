@@ -37,6 +37,9 @@ Hydronic systems are drawn as risers: `docs/riser-layout.md` holds the rules the
 | Instrument | Circle with letters | Instrument bubble (e.g., "TI" for temp indicator) |
 | Junction (tee/wye) | Dot | Branch point, no label |
 | Duct elbow, tee, cross, union | Bare line | As Revit's families draw in coarse detail; a line across would read as a damper |
+| Trap | U below the line | The bend that holds the water seal |
+| Cleanout | Circle with CO | The usual abbreviation on plumbing plans |
+| Union | Three ticks, the middle one longer | A coupling has two equal ticks |
 | Duct end cap | Bracket: bar across the line, short legs beyond it | Revit families; not in SMACNA |
 | Duct takeoff | Boot with a 45 degree entry on the air side | SMACNA DS036; Revit draws a bare line |
 | Transition / reducer | Trapezoid | Revit families; wide end at the larger connection |

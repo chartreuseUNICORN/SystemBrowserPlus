@@ -28,6 +28,21 @@ public sealed class SettingsStore
             DebugLog.Write("SettingsStore", $"Symbol file skipped: {problem}");
     }
 
+    /// <summary>Reads the symbol folder again after a change to its files, and has the open schematic redrawn.</summary>
+    public void ReloadSymbols()
+    {
+        LoadSymbols();
+        try
+        {
+            SettingsChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            // The files are saved; a drawing that fails must not look like a failed save.
+            DebugLog.Write("SettingsStore", $"Redraw with new symbols failed: {ex}");
+        }
+    }
+
     /// <summary>Creates the symbol folder if needed, with an example in it when it is empty.</summary>
     public string PrepareSymbolFolder()
     {

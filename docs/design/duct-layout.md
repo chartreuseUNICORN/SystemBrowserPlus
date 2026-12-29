@@ -1,7 +1,7 @@
 # Duct layout
 
 How duct systems are drawn. Asked for by the user on 2026-12-26 after seeing splits drawn as equal leaves.
-Code: `src/SbPlus.Core/Layout/Constructive/DuctTree.cs` (what is straight, what is a branch) and
+Code: `src/SbPlus.Core/Layout/Constructive/RunTree.cs` (what is straight, what is a branch) and
 `DuctTreeLayout.cs` (where it goes). Tests: `DuctTreeLayoutTests`, on supply system SA 1 of the TechDemo model.
 
 ## Rules

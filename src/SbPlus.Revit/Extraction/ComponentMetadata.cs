@@ -73,15 +73,22 @@ internal static class ComponentMetadata
         return material.Color is { IsValid: true } shading ? shading : null;
     }
 
-    /// <summary>By version, which changes with every edit. Reading an asset is slow and a system has many components.</summary>
-    private static readonly Dictionary<Guid, Color?> RenderColors = [];
+    /// <summary>
+    /// Kept for one extraction only: reading an asset is slow and a system has many components, but
+    /// nothing tells whether an asset was edited since.
+    /// </summary>
+    private static readonly Dictionary<(Document, ElementId), Color?> RenderColors = [];
+
+    /// <summary>Called when an extraction starts, so that it sees the materials as they are now.</summary>
+    public static void ForgetColors() => RenderColors.Clear();
 
     private static Color? RenderColor(AppearanceAssetElement appearance)
     {
-        if (RenderColors.TryGetValue(appearance.VersionGuid, out var known)) return known;
+        var key = (appearance.Document, appearance.Id);
+        if (RenderColors.TryGetValue(key, out var known)) return known;
         var color = appearance.GetRenderingAsset().FindByName("generic_diffuse") is Autodesk.Revit.DB.Visual.AssetPropertyDoubleArray4d diffuse
             && diffuse.GetValueAsColor() is { IsValid: true } render ? render : null;
-        return RenderColors[appearance.VersionGuid] = color;
+        return RenderColors[key] = color;
     }
 
     /// <summary>

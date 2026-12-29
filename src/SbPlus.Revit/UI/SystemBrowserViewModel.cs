@@ -20,6 +20,7 @@ using SbPlus.Core.Riser;
 using SbPlus.Core.Serialization;
 using SbPlus.Core.Settings;
 using SbPlus.Core.Symbols;
+using SbPlus.Core.Symbols.Editing;
 using SbPlus.Revit.App;
 using SbPlus.Revit.Inspection;
 using SbPlus.Revit.Settings;
@@ -53,8 +54,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private void OnSettingsChanged()
     {
         if (_settingsStore is null) return;
+        var symbolsOnly = ReferenceEquals(_userSettings, _settingsStore.Current);
         _userSettings = _settingsStore.Current;
-        if (IsSettingsOpen)
+        // Filling the flyout again drops edits that were not applied yet, so not for a saved symbol.
+        if (IsSettingsOpen && !symbolsOnly)
             PopulateCategorySettings();
         if (_sourceGraph is not null)
         {
@@ -91,18 +94,25 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return catalogue;
         });
 
-    private readonly AsyncRequestExternalEvent<List<long>, SystemGraph?> _extractSystemsEvent =
+    /// <summary>A graph with the model it was read from, because element ids repeat across open models.</summary>
+    private sealed record Extracted(SystemGraph Graph, Document Document)
+    {
+        public static Extracted? From(Document? doc, Func<Document, SystemGraph?> extract) =>
+            doc is not null && extract(doc) is { } graph ? new Extracted(graph, doc) : null;
+    }
+
+    private readonly AsyncRequestExternalEvent<List<long>, Extracted?> _extractSystemsEvent =
         new((app, systemIds) =>
         {
             var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? null : RevitSystemService.ExtractSystems(doc, systemIds);
+            return Extracted.From(doc, d => RevitSystemService.ExtractSystems(d, systemIds));
         });
 
-    private readonly AsyncRequestExternalEvent<List<long>, SystemGraph?> _extractPanelsEvent =
+    private readonly AsyncRequestExternalEvent<List<long>, Extracted?> _extractPanelsEvent =
         new((app, panelIds) =>
         {
             var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? null : RevitSystemService.ExtractElectricalPanels(doc, panelIds);
+            return Extracted.From(doc, d => RevitSystemService.ExtractElectricalPanels(d, panelIds));
         });
 
     private readonly AsyncRequestExternalEvent<List<long>, bool> _setSelectionEvent =
@@ -198,8 +208,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return result;
         });
 
-    private readonly AsyncRequestExternalEvent<string, string?> _captureToSheetEvent =
-        new((app, pngPath) =>
+    /// <summary>Pixels of a sheet image per unit of the drawing. 96 units are an inch on paper.</summary>
+    private const int SheetScale = 4;
+
+    /// <summary>Places a picture at the size it was drawn. Returns what to tell the user, or null.</summary>
+    private readonly AsyncRequestExternalEvent<(string PngPath, double WidthFeet, double HeightFeet), string?> _captureToSheetEvent =
+        new((app, picture) =>
         {
             var uidoc = app.ActiveUIDocument;
             if (uidoc is null) return "No active document";
@@ -209,19 +223,27 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             if (view is not ViewSheet sheet)
                 return "Active view is not a sheet. Navigate to a sheet view first.";
 
+            var paper = sheet.Outline; // before the image, which would count
             using var tx = new Transaction(doc, "SB+ Capture to Sheet");
             tx.Start();
 
-            var options = new ImageTypeOptions(pngPath, false, ImageTypeSource.Import);
+            var options = new ImageTypeOptions(picture.PngPath, false, ImageTypeSource.Import);
             var imgType = ImageType.Create(doc, options);
 
             var placement = new ImagePlacementOptions(
                 new XYZ(1.0, 1.0, 0.0),
                 BoxPlacement.Center);
-            ImageInstance.Create(doc, sheet, imgType.Id, placement);
-
+            var image = ImageInstance.Create(doc, sheet, imgType.Id, placement);
+            // Revit goes by the resolution it reads in the file, which says nothing of the size on paper.
+            image.LockProportions = true;
+            image.Width = picture.WidthFeet;
             tx.Commit();
-            return null;
+
+            var (width, height) = (paper.Max.U - paper.Min.U, paper.Max.V - paper.Min.V);
+            // A sheet without a title block has no size.
+            return width > 0 && height > 0 && (picture.WidthFeet > width || picture.HeightFeet > height)
+                ? "Image placed at full size, which is larger than the sheet. Drag a corner to make it fit; symbols then get smaller too."
+                : null;
         });
 
     private static readonly Dictionary<Discipline, IInspectDataProvider> InspectProviders = new();
@@ -256,16 +278,24 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return doc is null ? null : RevitSystemService.ExtractCriticalPath(doc, systemIds);
         });
 
-    private readonly AsyncRequestExternalEvent<List<InsertableType>> _listInsertableEvent =
-        new(app => app.ActiveUIDocument is { } uidoc ? InlineInserter.ListTypes(uidoc.Document) : []);
+    private readonly AsyncRequestExternalEvent<Document, List<InsertableType>> _listInsertableEvent =
+        new((_, doc) => doc.IsValidObject ? InlineInserter.ListTypes(doc) : []);
 
     private readonly AsyncRequestExternalEvent<InsertRequest, InsertResult> _insertEvent =
         new((app, request) => app.ActiveUIDocument is { } uidoc
             ? InlineInserter.Insert(uidoc, request)
             : new InsertResult(false, "No active document."));
 
+    private readonly AsyncRequestExternalEvent<EditRequest, InsertResult> _editEvent =
+        new((app, request) => app.ActiveUIDocument is { } uidoc
+            ? InlineInserter.Edit(uidoc, request)
+            : new InsertResult(false, "No active document."));
+
     private List<InsertableType> _insertableTypes = [];
     private bool _insertInFlight;
+
+    /// <summary>The model <see cref="_sourceGraph"/> was read from. Edits go there or nowhere.</summary>
+    private Document? _sourceDocument;
 
     /// <summary>An insert's outcome, put back after the redraw it causes has written its own status.</summary>
     private string? _statusAfterRefresh;
@@ -309,6 +339,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [ObservableProperty] private string _symbolFolder = "";
     [ObservableProperty] private string _symbolProblems = "";
     [ObservableProperty] private ObservableCollection<ComponentRuleItemViewModel> _componentRules = [];
+    /// <summary>One fitting per line.</summary>
+    [ObservableProperty] private string _shownFittings = "";
     [ObservableProperty] private bool _isElectricalGraph;
     [ObservableProperty] private LoadDepth _selectedLoadDepth;
     [ObservableProperty] private SpareDisplay _selectedSpareDisplay;
@@ -352,14 +384,21 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     private List<SystemInfo> _allSystems = [];
     private ElementIdMap? _elementIdMap;
-    /// <summary>The raw extracted graph (every modeled element). Survives compaction so the
-    /// display graph can be rebuilt whenever the CompactLayout setting changes.</summary>
+    /// <summary>Everything extracted, before folding, prepared for the drawing (see <see cref="Adopt"/>). The display
+    /// graph is made from it whenever a setting changes, and Edit and Inspect look lines up in it.</summary>
     private SystemGraph? _sourceGraph;
+    /// <summary>The root as extracted; another layout may start there.</summary>
+    private string? _extractedRoot;
     /// <summary>The graph actually rendered: <see cref="_sourceGraph"/>, or its compacted form.</summary>
     private SystemGraph? _currentGraph;
     private UserSettings? _userSettings;
     internal volatile bool SuppressNextModelSync;
     private HashSet<long> _lastKnownSelection = [];
+    /// <summary>Like <see cref="_lastKnownSelection"/>, but a new drawing does not reset it. Null until a selection is read for an open system.</summary>
+    private HashSet<long>? _lastRevitSelection;
+
+    /// <summary>Something else was selected in Revit, and is marked now. Not raised when only the drawing changed.</summary>
+    public event Action<SelectionMarks?>? RevitSelectionChanged;
     private bool _isPolling;
     private DispatcherTimer? _selectionPollTimer;
     private Dictionary<long, Dictionary<string, string?>> _paramSnapshot = new();
@@ -395,6 +434,10 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
     /// <summary>Text inside these nodes' symbols changed; they need a redraw but no new layout.</summary>
     public event Action<IReadOnlyList<string>>? SymbolTextsChanged;
+
+    private LabelDef LabelOf(SysNode node, DisciplineSettings? settings) =>
+        (MsaglGraph?.FindNode(node.Id) is { } drawn ? SymbolPlacement.Of(drawn)?.OwnLabel : null)
+        ?? EffectiveConfigResolver.Resolve(node.Kind, node.Category, settings).Label;
 
     /// <summary>Every parameter shown on a node: in its label, and in the text slots of its symbol.</summary>
     private List<string> DisplayedParameters(SysNode node, LabelDef label)
@@ -841,7 +884,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         if (MsaglGraph is null) return;
 
         byte[]? bytes = null;
-        CaptureClean(() => bytes = CaptureGraphFunc?.Invoke(4));
+        CaptureClean(() => bytes = CaptureGraphFunc?.Invoke(SheetScale));
         if (bytes is null)
         {
             StatusMessage = "No graph to capture.";
@@ -851,16 +894,20 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var tempPath = Path.Combine(Path.GetTempPath(), $"SbPlus_{DateTime.Now:yyyyMMdd_HHmmss}.png");
         File.WriteAllBytes(tempPath, bytes);
 
+        var frame = System.Windows.Media.Imaging.BitmapFrame.Create(new MemoryStream(bytes));
+
         StatusMessage = "Inserting on sheet…";
         try
         {
-            var error = await _captureToSheetEvent.RaiseAsync(tempPath);
-            StatusMessage = error ?? $"Image placed on sheet";
+            var message = await _captureToSheetEvent.RaiseAsync((tempPath, FeetOf(frame.PixelWidth), FeetOf(frame.PixelHeight)));
+            StatusMessage = message ?? "Image placed on sheet at full size";
         }
         catch (Exception ex)
         {
             StatusMessage = $"Sheet capture failed: {ex.Message}";
         }
+
+        static double FeetOf(int pixels) => pixels / (double)SheetScale / PaperLength.UnitsPerInch / 12;
     }
 
     [RelayCommand]
@@ -921,6 +968,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 Snap = SelectedSnapMode,
                 RunInLength = RunInLength,
                 ComponentRules = ComponentRules.Select(r => r.ToRule()).Where(r => r.Match.Length > 0).ToList(),
+                ShownFittings = ReadShownFittings(discipline),
                 OneLine = ds.OneLine with
                 {
                     Depth = SelectedLoadDepth,
@@ -944,6 +992,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         var isDark = _themeService?.ShouldUseDarkMode(SelectedColorScheme) ?? false;
         ThemeChanged?.Invoke(isDark);
+    }
+
+    /// <summary>The list as typed, or null when it is the default one, so that a better default still arrives.</summary>
+    private List<string>? ReadShownFittings(Discipline discipline)
+    {
+        var typed = (ShownFittings ?? "").Split('\n', ',').Select(f => f.Trim()).Where(f => f.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return typed.SequenceEqual(SbPlus.Core.Layout.ShownFittings.DefaultFor(discipline), StringComparer.OrdinalIgnoreCase) ? null : typed;
     }
 
     [RelayCommand]
@@ -993,6 +1049,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         SelectedSnapMode = ds.Snap;
         RunInLength = ds.RunInLength;
         ComponentRules = new(ds.ComponentRules.Select(r => ComponentRuleItemViewModel.From(r, Symbols)));
+        ShownFittings = string.Join(Environment.NewLine, ds.ShownFittings ?? SbPlus.Core.Layout.ShownFittings.DefaultFor(discipline));
         SymbolProblems = string.Join("\n", Symbols.Problems.Concat(ds.ComponentRules
             .Where(r => r.Symbol is not null && !Symbols.Contains(r.Symbol))
             .Select(r => $"Rule \"{r.Match}\": there is no symbol called {r.Symbol}")));
@@ -1127,7 +1184,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return;
         }
 
-        if (_sourceGraph?.Discipline is not (Discipline.Piping or Discipline.Duct))
+        if (_sourceGraph?.Discipline is not (Discipline.Piping or Discipline.Duct) || _sourceDocument is not { } document)
         {
             OnPropertyChanged(nameof(IsInsertOpen)); // un-press the toggle
             StatusMessage = "Show a piping or duct system first. Components go into pipe and duct.";
@@ -1136,11 +1193,12 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         try
         {
-            _insertableTypes = await _listInsertableEvent.RaiseAsync();
+            _insertableTypes = await _listInsertableEvent.RaiseAsync(document);
+            if (!IsDrawn(document)) return; // it was closed, or another model was drawn meanwhile
             FilterInsertableTypes();
             IsInsertOpen = true;
             StatusMessage = ListedInsertableTypes.Count > 0 || InsertFilter.Length > 0
-                ? "Drag a component onto a line"
+                ? "Drag from the list onto a line to add, or onto a component to swap it"
                 : "No accessories or inline equipment for this system are loaded in this model";
         }
         catch (Exception ex)
@@ -1185,18 +1243,53 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
     }
 
-    public async Task InsertAsync(InsertableType type, DropCandidate drop)
+    public Task InsertAsync(InsertableType type, DropCandidate drop)
+    {
+        if (_sourceGraph is not { } graph || _sourceDocument is not { } document || StopsOf(drop.Run) is not { } stops) return Task.CompletedTask;
+        return ChangeModelAsync($"Inserting {type.Display}…",
+            () => _insertEvent.RaiseAsync(new InsertRequest(document, stops, drop.At, type.TypeId, graph.Discipline)));
+    }
+
+    /// <summary>Whether a drawn component can be moved, swapped or removed; see <see cref="DropResolver.IsInline"/>.</summary>
+    public bool CanEditComponent(string nodeId) =>
+        IsInsertOpen && _sourceGraph is not null && DropResolver.IsInline(_sourceGraph, nodeId);
+
+    public Task MoveComponentAsync(string nodeId, DropCandidate drop) =>
+        StopsOf(drop.Run) is { } stops ? EditComponentAsync(nodeId, "Moving", new ComponentEdit.Move(stops, drop.At)) : Task.CompletedTask;
+
+    public Task SwapComponentAsync(string nodeId, InsertableType type) =>
+        EditComponentAsync(nodeId, "Swapping", new ComponentEdit.Swap(type.TypeId));
+
+    public Task RemoveComponentAsync(string nodeId) =>
+        EditComponentAsync(nodeId, "Removing", new ComponentEdit.Remove());
+
+    /// <summary>What to call a drawn component in a menu.</summary>
+    public string ComponentName(string nodeId)
+    {
+        var node = _sourceGraph?.Nodes.FirstOrDefault(n => n.Id == nodeId);
+        return node?.Metadata.GetValueOrDefault("Family") as string ?? node?.Name ?? "component";
+    }
+
+    private Task EditComponentAsync(string nodeId, string doing, ComponentEdit edit)
+    {
+        if (_sourceGraph is not { } graph || _sourceDocument is not { } document
+            || graph.Nodes.FirstOrDefault(n => n.Id == nodeId) is not { } node)
+            return Task.CompletedTask;
+        return ChangeModelAsync($"{doing} {ComponentName(nodeId)}…",
+            () => _editEvent.RaiseAsync(new EditRequest(document, node.ElementId, edit, graph.Discipline)));
+    }
+
+    /// <summary>Runs one edit at a time and reports what came of it. The redraw follows from Revit's own
+    /// change event, as for any other edit.</summary>
+    private async Task ChangeModelAsync(string doing, Func<Task<InsertResult>> edit)
     {
         if (_insertInFlight) return;
-        if (_sourceGraph is null || StopsOf(drop.Run) is not { } stops) return;
-
         _insertInFlight = true;
-        StatusMessage = $"Inserting {type.Display}…";
+        StatusMessage = doing;
         try
         {
-            // The redraw follows from Revit's own change event, as for any other edit.
-            var result = await _insertEvent.RaiseAsync(new InsertRequest(stops, drop.At, type.TypeId, _sourceGraph.Discipline));
-            DebugLog.Write("Insert", $"{type.Display}: inserted={result.Inserted}, stale={result.IsStale}, {result.Message}");
+            var result = await edit();
+            DebugLog.Write("Insert", $"{doing} done={result.Inserted}, stale={result.IsStale}, {result.Message}");
             if (result.IsStale)
                 await ExtractAndDisplaySelectedAsync();
             else if (result.Inserted)
@@ -1205,8 +1298,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            DebugLog.Write("Insert", $"ERROR: {ex}");
-            StatusMessage = $"Insert error: {ex.Message}";
+            DebugLog.Write("Insert", $"{doing} ERROR: {ex}");
+            StatusMessage = $"Edit error: {ex.Message}";
         }
         finally
         {
@@ -1402,11 +1495,17 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             }
 
             (var currentSelection, SelectionColor) = await _getSelectionEvent.RaiseAsync();
+            if (_elementIdMap is null) return; // closed while waiting
+            // What was selected before the drawing opened is marked but does not move the view.
+            var isNew = _lastRevitSelection is { } last && !currentSelection.SetEquals(last);
+            _lastRevitSelection = currentSelection;
             if (currentSelection.SetEquals(_lastKnownSelection)) return;
 
             _lastKnownSelection = currentSelection;
 
             MarkedSelection = _currentGraph is null ? null : SelectionMarks.Find(_currentGraph, currentSelection);
+
+            if (isNew) RevitSelectionChanged?.Invoke(MarkedSelection);
         }
         catch
         {
@@ -1429,8 +1528,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
             foreach (var node in _currentGraph.Nodes)
             {
-                var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-                var paramNames = DisplayedParameters(node, config.Label);
+                var shown = LabelOf(node, dsSettings);
+                var paramNames = DisplayedParameters(node, shown);
                 if (paramNames.Count == 0) continue;
 
                 if (!elemParamRequests.TryGetValue(node.ElementId, out var existing))
@@ -1485,7 +1584,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 var prevValues = _paramSnapshot.GetValueOrDefault(node.ElementId);
                 if (prevValues is not null && ParamDictsEqual(prevValues, paramValues)) continue;
 
-                var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
+                var shown = LabelOf(node, dsSettings);
                 var updatedMeta = node.Metadata.ToDictionary(m => m.Key, m => m.Value);
                 foreach (var (name, value) in paramValues)
                 {
@@ -1495,7 +1594,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 }
 
                 var tempNode = node with { Metadata = updatedMeta };
-                var resolvedLabel = LabelResolver.Resolve(tempNode, config.Label);
+                var resolvedLabel = LabelResolver.Resolve(tempNode, shown);
                 if (dsSettings is not null && MsaglGraph is not null && RiserDiagram.Of(MsaglGraph) is not null)
                     resolvedLabel = PipeData.Label(tempNode, resolvedLabel, dsSettings);
                 changedLabels[node.Id] = resolvedLabel;
@@ -1574,23 +1673,32 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
         try
         {
-            var graph = isElectrical
+            var extracted = isElectrical
                 ? await _extractPanelsEvent.RaiseAsync(ids)
                 : await _extractSystemsEvent.RaiseAsync(ids);
+            if (extracted is { Document.IsValidObject: false })
+            {
+                ClearGraph("Document closed"); // while its systems were on the way
+                return;
+            }
+
+            var graph = extracted?.Graph;
 
             DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
             if (graph is not null && ShowCriticalPath && !isElectrical)
                 graph = graph with { CriticalPath = await _criticalPathEvent.RaiseAsync(graph.SystemIds) };
 
-            // A riser drawing also shows levels, lengths and sizes, which the comparer leaves out.
+            // A drawing by floor also shows levels, lengths and sizes, which the comparer leaves out.
             if (quiet && graph is not null && _sourceGraph is not null
-                && !DeriveDisplayGraph(graph).IsRiser && !DeriveDisplayGraph(_sourceGraph).IsRiser
+                && !DeriveDisplayGraph(graph).IsByFloor && !DeriveDisplayGraph(_sourceGraph).IsByFloor
                 && SystemGraphComparer.DrawsTheSame(_sourceGraph, graph))
             {
+                AdoptDocument(extracted!.Document);
                 AdoptWithoutRedraw(graph);
                 return;
             }
 
+            AdoptDocument(extracted?.Document);
             KeepViewOnUpdate = _displayedIds.SetEquals(ids);
             try
             {
@@ -1620,11 +1728,22 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
     }
 
+    /// <summary>Remembers which model is drawn. The Edit list belongs to one model, so it closes with it.</summary>
+    private void AdoptDocument(Document? document)
+    {
+        if (!IsDrawn(document)) IsInsertOpen = false;
+        _sourceDocument = document;
+    }
+
+    /// <summary>Whether the drawing shows this model. Comparing with a closed document fails in Revit.</summary>
+    private bool IsDrawn(Document? document) =>
+        document is { IsValidObject: true } && _sourceDocument is { IsValidObject: true } drawn && document.Equals(drawn);
+
     /// <summary>Keeps the drawing but takes the new graph's data, such as moved tap positions.</summary>
     private void AdoptWithoutRedraw(SystemGraph graph)
     {
-        _sourceGraph = graph;
-        _currentGraph = DeriveDisplayGraph(graph).Display;
+        Adopt(SystemGraphComparer.KeepStart(_sourceGraph!, graph));
+        _currentGraph = DeriveDisplayGraph(_sourceGraph!).Display;
         _elementIdMap = ElementIdMap.Build(_currentGraph);
     }
 
@@ -1638,21 +1757,27 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             return;
         }
 
-        _sourceGraph = graph;
+        Adopt(graph);
         RefreshDisplayGraph(label);
+    }
+
+    /// <summary>Takes an extracted graph the way the current settings draw it. A line must resolve to the same
+    /// run in it as on the drawing, and a root or a visible fitting ends a run.</summary>
+    private void Adopt(SystemGraph extracted)
+    {
+        _extractedRoot = extracted.RootNodeId;
+        _sourceGraph = LayoutSelector.Prepare(
+            extracted, _userSettings?.GetDiscipline(extracted.Discipline) ?? new DisciplineSettings(), _settingsStore?.Symbols);
     }
 
     /// <summary>What the current settings show of an extracted graph: the one-line reduction for
     /// electrical, then compaction. Every place that replaces the drawn graph must use this, or the
     /// element id map stops matching the drawing.</summary>
-    private (SystemGraph Reduced, SystemGraph Display, bool IsRiser) DeriveDisplayGraph(SystemGraph source)
+    private (SystemGraph Reduced, SystemGraph Display, bool IsByFloor) DeriveDisplayGraph(SystemGraph source)
     {
-        var ds = _userSettings?.GetDiscipline(source.Discipline);
-        var reduced = OneLineView.Apply(source, ds ?? new DisciplineSettings());
-        // The riser drawing shows equipment, branches and valves; plain pipe and elbows are always folded.
-        var isRiser = LayoutSelector.Resolve(reduced, ds ?? new DisciplineSettings()) == LayoutDirection.Riser;
-        var display = isRiser || ds?.CompactLayout == true ? GraphCompactor.Compact(reduced) : reduced;
-        return (reduced, display, isRiser);
+        var ds = _userSettings?.GetDiscipline(source.Discipline) ?? new DisciplineSettings();
+        var reduced = OneLineView.Apply(source, ds);
+        return (reduced, LayoutSelector.Fold(reduced, ds, _settingsStore?.Symbols), LayoutSelector.IsByFloor(LayoutSelector.Resolve(reduced, ds)));
     }
 
     /// <summary>Derives the display graph from <see cref="_sourceGraph"/> (compacting it when the
@@ -1667,6 +1792,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         }
 
         var ds = _userSettings?.GetDiscipline(_sourceGraph.Discipline);
+        // The settings may ask for another drawing than when the graph was read.
+        Adopt(_sourceGraph with { RootNodeId = _extractedRoot });
         (var reduced, _currentGraph, _) = DeriveDisplayGraph(_sourceGraph);
         FilterInsertableTypes(); // another discipline takes other components
 
@@ -1695,6 +1822,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     {
         _sourceGraph = null;
         _currentGraph = null;
+        _lastRevitSelection = null;
         _elementIdMap = null;
         ResetInspect();
         _displayedIds = [];
@@ -1704,6 +1832,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         MsaglGraphUpdated?.Invoke(null);
         StatusMessage = status;
     }
+
+    /// <summary>The graph that is drawn, after folding.</summary>
+    public SystemGraph? DisplayedGraph => _currentGraph;
 
     public string? GetNodeTooltip(string nodeId)
     {
@@ -1815,12 +1946,14 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         DebugLog.Write("VM", "OnDocumentClosing: clearing all state");
         IsSettingsOpen = false;
         CategorySettings.Clear();
+        AdoptDocument(null);
         _modelChangeTimer?.Stop();
         _modelChangePending = false;
         _systemListStale = false;
         _displayedIds = [];
         _sourceGraph = null;
         _currentGraph = null;
+        _lastRevitSelection = null;
         _elementIdMap = null;
         _lastKnownSelection = [];
         _paramSnapshot = new();
@@ -1863,8 +1996,8 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var dsSettings = GetCurrentDisciplineSettings();
         foreach (var node in graph.Nodes)
         {
-            var config = EffectiveConfigResolver.Resolve(node.Kind, node.Category, dsSettings);
-            var paramNames = DisplayedParameters(node, config.Label);
+            var shown = LabelOf(node, dsSettings);
+            var paramNames = DisplayedParameters(node, shown);
             if (paramNames.Count == 0) continue;
 
             var values = new Dictionary<string, string?>();

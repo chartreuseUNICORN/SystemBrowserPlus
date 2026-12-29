@@ -175,7 +175,8 @@ public class ExtractSystemCommand : IExternalCommand
         sb.AppendLine("=== COMPACT SUMMARY ===");
         try
         {
-            var compact = SbPlus.Core.Layout.GraphCompactor.Compact(graph);
+            var compact = SbPlus.Core.Layout.GraphCompactor.Compact(
+                SbPlus.Core.Layout.ShownFittings.Mark(graph, new SbPlus.Core.Settings.DisciplineSettings()));
 
             sb.AppendLine($"Nodes: {compact.Nodes.Count} (was {graph.Nodes.Count})");
             sb.AppendLine(

@@ -3,32 +3,36 @@ using Autodesk.Revit.DB;
 namespace SbPlus.Revit.Sync;
 
 /// <summary>
-/// Where everything connected to a line is, how big its connections are and whether they are joined.
+/// Where everything connected to an edited line is, how big its connections are and whether they are joined.
 /// Taken before an edit and compared after it, because Revit may adjust connected elements by itself.
 /// </summary>
 internal sealed class NetworkSnapshot
 {
     private const double Tolerance = 1e-3;
 
-    private sealed record Port(XYZ Origin, ConnectorProfileType Shape, double Width, double Height, bool IsConnected);
+    private sealed record Port(
+        XYZ Origin, ConnectorProfileType Shape, double Width, double Height, bool IsConnected, ElementId? SystemId);
 
     private readonly Dictionary<ElementId, Dictionary<int, Port>> _ports = [];
     private readonly Domain _domain;
-    private readonly List<XYZ> _lineEnds;
+    public Domain Domain => _domain;
+    private readonly List<XYZ> _outerEnds;
 
-    /// <summary>Reads the network around <paramref name="line"/>. The line itself is about to be cut,
-    /// so of that only the two ends count.</summary>
-    public NetworkSnapshot(MEPCurve line, Domain domain)
+    /// <summary>Reads the network around <paramref name="edited"/>: the lines and the component about to
+    /// change. Of those only the ends that lead to the rest of the network count.</summary>
+    public NetworkSnapshot(IReadOnlyCollection<Element> edited, Domain domain)
     {
         _domain = domain;
-        _lineEnds = RunMeasurer.Ends(line, domain).Select(c => c.Origin).ToList();
+        var seen = edited.Select(e => e.Id).ToHashSet();
+        _outerEnds = edited.OfType<MEPCurve>().SelectMany(line => RunMeasurer.Ends(line, domain))
+            .Where(c => !RunMeasurer.Neighbours(c).Any(n => seen.Contains(n.Owner.Id)))
+            .Select(c => c.Origin).ToList();
 
-        var seen = new HashSet<ElementId> { line.Id };
-        var stack = new Stack<Element>([line]);
+        var stack = new Stack<Element>(edited);
         while (stack.Count > 0)
         {
             var element = stack.Pop();
-            if (element.Id != line.Id) _ports[element.Id] = Read(element);
+            if (edited.All(e => e.Id != element.Id)) _ports[element.Id] = Read(element);
             foreach (var neighbour in RunMeasurer.Connectors(element, domain).SelectMany(RunMeasurer.Neighbours))
             {
                 if (seen.Add(neighbour.Owner.Id)) stack.Push(neighbour.Owner);
@@ -37,8 +41,8 @@ internal sealed class NetworkSnapshot
     }
 
     /// <summary>The first element that moved, changed size, came apart or is gone, or null when all is
-    /// as it was. <paramref name="halves"/> are what the line was cut into.</summary>
-    public ElementId? FirstChange(Document doc, IEnumerable<ElementId> halves)
+    /// as it was. <paramref name="lines"/> are the lines that take the place of the edited ones.</summary>
+    public ElementId? FirstChange(Document doc, IEnumerable<ElementId> lines)
     {
         foreach (var (id, before) in _ports)
         {
@@ -47,9 +51,30 @@ internal sealed class NetworkSnapshot
             if (before.Any(p => !after.TryGetValue(p.Key, out var now) || !Same(p.Value, now))) return id;
         }
 
-        var parts = halves.ToList();
+        var parts = lines.ToList();
         var ends = parts.SelectMany(id => RunMeasurer.Ends(doc.GetElement(id), _domain)).Select(c => c.Origin).ToList();
-        return _lineEnds.All(end => ends.Any(e => e.DistanceTo(end) < Tolerance)) ? null : parts[0];
+        return _outerEnds.All(end => ends.Any(e => e.DistanceTo(end) < Tolerance)) ? null : parts[0];
+    }
+
+    /// <summary>Whether everything that shared a system still does, and separate systems are still
+    /// separate. Revit may give a system a new id, so only the grouping counts.</summary>
+    public bool SystemsKept(Document doc)
+    {
+        var now = new Dictionary<ElementId, ElementId>();
+        foreach (var (id, before) in _ports)
+        {
+            if (doc.GetElement(id) is not { } element) return false;
+            var after = Read(element);
+            foreach (var (port, was) in before)
+            {
+                if (was.SystemId is not { } old) continue;
+                if (!after.TryGetValue(port, out var current) || current.SystemId is not { } system) return false;
+                if (now.TryGetValue(old, out var expected) && expected != system) return false;
+                now[old] = system;
+            }
+        }
+
+        return now.Values.Distinct().Count() == now.Count;
     }
 
     private Dictionary<int, Port> Read(Element element) =>
@@ -61,7 +86,7 @@ internal sealed class NetworkSnapshot
                 ConnectorProfileType.Rectangular or ConnectorProfileType.Oval => (c.Width, c.Height),
                 _ => (0.0, 0.0),
             };
-            return new Port(c.Origin, c.Shape, width, height, c.IsConnected);
+            return new Port(c.Origin, c.Shape, width, height, c.IsConnected, c.MEPSystem?.Id);
         });
 
     private static bool Same(Port a, Port b) =>

@@ -213,6 +213,7 @@ public static class SchematicLayoutEngine
     private static Dictionary<(Edge Edge, bool AtSource), End> AttachLines(Graph graph, bool horizontal)
     {
         var result = new Dictionary<(Edge, bool), End>();
+        var leaving = ConstructivePlan.Of(graph)?.Leaving;
         var followRows = ConstructivePlan.Of(graph)?.LinesFollowRows == true;
         foreach (var node in graph.Nodes)
         {
@@ -223,8 +224,10 @@ public static class SchematicLayoutEngine
 
             var lines = incident.Select(i =>
             {
-                var other = (i.AtSource ? i.Edge.TargetNode : i.Edge.SourceNode).GeometryNode.Center;
+                var far = i.AtSource ? i.Edge.TargetNode : i.Edge.SourceNode;
+                var other = far.GeometryNode.Center;
                 double dx = other.X - center.X, dy = center.Y - other.Y;
+                if (leaving is not null && leaving.TryGetValue((node.Id, far.Id), out var way)) (dx, dy) = (way.X, -way.Y);
                 if (followRows) dy = Math.Sign(dy) * Math.Max(Math.Abs(dx), Math.Abs(dy));
                 return new LineEnd(dx, dy, FlowsInto(i.Edge, i.AtSource));
             }).ToList();

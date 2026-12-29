@@ -9,29 +9,35 @@ using SbPlus.Revit.Sync;
 namespace SbPlus.Revit.App;
 
 /// <summary>
-/// Puts <see cref="ShowSelectedSystemsCommand"/> on the Modify tab. For a selection Revit renames that tab to
+/// Puts <see cref="ShowSelectedSystemsCommand"/> and <see cref="SymbolEditorCommand"/> on the Modify tab. For a selection Revit renames that tab to
 /// "Modify | Duct Systems" and the like and adds panels of its own, so the panel shows there too.
 /// </summary>
 /// <remarks>
 /// The Revit API adds panels only to the Add-Ins and Analyze tabs. So the panel is made there, and then moved
-/// with the ribbon library Revit itself uses, which Autodesk does not support. The button stays a normal
-/// external command. When the move fails, the panel stays on the Add-Ins tab.
+/// with the ribbon library Revit itself uses, which Autodesk does not support. The buttons stay normal
+/// external commands. When the move fails, the panel stays on the Add-Ins tab.
 /// </remarks>
 internal static class ModifyTabPanel
 {
     private const string PanelName = "SystemBrowser+ Selection";
     private const string ModifyTabId = "Modify";
+    private const string SystemsButton = "ShowSelectedSystems";
+    private const string SymbolButton = "EditSelectedSymbol";
 
     private static Autodesk.Windows.RibbonPanel? _panel;
-    private static bool _selectionHasSystem;
+    private static bool _selectionHasSystem, _selectionHasFamily;
 
     public static void Create(UIControlledApplication application)
     {
         var icon = new BitmapImage(
             new Uri("pack://application:,,,/SbPlus.Revit;component/Resources/icon-systembrowser.png"));
 
-        application.CreateRibbonPanel(PanelName).AddItem(new PushButtonData(
-            "ShowSelectedSystems",
+        var symbolIcon = new BitmapImage(
+            new Uri("pack://application:,,,/SbPlus.Revit;component/Resources/icon-symboleditor.png"));
+
+        var ours = application.CreateRibbonPanel(PanelName);
+        ours.AddItem(new PushButtonData(
+            SystemsButton,
             "Show in\nSystemBrowser+",
             Assembly.GetExecutingAssembly().Location,
             typeof(ShowSelectedSystemsCommand).FullName!)
@@ -40,6 +46,17 @@ internal static class ModifyTabPanel
             Image = icon,
             ToolTip = "Shows the systems of the selected elements in the SystemBrowser+ panel.",
             AvailabilityClassName = typeof(SelectionHasSystem).FullName!,
+        });
+        ours.AddItem(new PushButtonData(
+            SymbolButton,
+            "Symbol\nEditor",
+            Assembly.GetExecutingAssembly().Location,
+            typeof(SymbolEditorCommand).FullName!)
+        {
+            LargeImage = symbolIcon,
+            Image = symbolIcon,
+            ToolTip = "Shows the schematic symbol of the selected component's family, to change it or draw a new one.",
+            AvailabilityClassName = typeof(SelectionHasFamily).FullName!,
         });
 
         // The ribbon is complete only then.
@@ -82,7 +99,7 @@ internal static class ModifyTabPanel
     private static bool IsOurs(Autodesk.Windows.RibbonPanel panel) =>
         panel.Source?.Id?.EndsWith("%" + PanelName, StringComparison.Ordinal) == true;
 
-    /// <summary>Shows the panel only while the selection has a system.</summary>
+    /// <summary>Shows each button only while it has something to do for the selection.</summary>
     private static void OnSelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         try
@@ -91,6 +108,7 @@ internal static class ModifyTabPanel
             if (hasSystem != _selectionHasSystem)
                 DebugLog.Write("App", $"ModifyTabPanel: selection has a system={hasSystem}");
             _selectionHasSystem = hasSystem;
+            _selectionHasFamily = SelectedSystems.FirstFamily(e.GetDocument(), e.GetSelectedElements()) is not null;
             UpdateVisibility();
             UpdateVisibilityLater();
         }
@@ -103,8 +121,22 @@ internal static class ModifyTabPanel
     /// <summary>Must not call the Revit API: the ribbon's own events also lead here.</summary>
     private static void UpdateVisibility()
     {
-        if (_panel is not null && _panel.IsVisible != _selectionHasSystem)
-            _panel.IsVisible = _selectionHasSystem;
+        if (_panel is null) return;
+        Set(_panel.IsVisible, _selectionHasSystem || _selectionHasFamily, visible => _panel.IsVisible = visible);
+        foreach (var item in _panel.Source.Items)
+        {
+            if (Is(item, SystemsButton)) Set(item.IsVisible, _selectionHasSystem, visible => item.IsVisible = visible);
+            else if (Is(item, SymbolButton)) Set(item.IsVisible, _selectionHasFamily, visible => item.IsVisible = visible);
+        }
+
+        static bool Is(Autodesk.Windows.RibbonItem item, string button) =>
+            item.Id?.EndsWith("%" + button, StringComparison.Ordinal) == true;
+
+        // Setting the same value would raise the events that lead here.
+        static void Set(bool now, bool visible, Action<bool> set)
+        {
+            if (now != visible) set(visible);
+        }
     }
 
     private static void UpdateVisibilityLater() =>

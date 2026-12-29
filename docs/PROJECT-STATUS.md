@@ -277,7 +277,8 @@ project units, sizes on supply lines, breaks where lines cross. Then: selecting 
 the crossing pieces on it; dragging a component puts it back; critical path still colours runs; PNG, SVG and To Sheet
 include floor lines and sizes; settings "Riser layout", drop height and equal length apply and persist, and switching
 it off gives the process loop layout as before. Check two readings of the model in particular: `RBS_CALCULATED_SIZE`
-text, and the level of equipment hung from the floor above. Rules: `docs\riser-layout.md`. Done when: each bullet
+text, and the level of equipment hung from the floor above. On the boiler loop (HWR 2, then with HWS 2): each
+circulator stands on its own boiler's line and points at the boiler. Rules: `docs\riser-layout.md`. Done when: each bullet
 observed; failures become new items here.
 
 ### Electrical one-line: live check of the data and settings (human, ~10 min)
@@ -294,7 +295,7 @@ Boards are drawn as main, bus and one way per circuit (`Switchboard`); see item 
 and starters as real families, on the insert tool of item 18.
 
 ### 18. Two-way editing: insert, then move/swap/remove inline components
-Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . Moving, swapping and removing components follows insertion.
+Design: https://claude.ai/artifact/VNhcqed7uYuSG6Wi8Vxrhj . All four edits are behind the Edit button.
 A drop changes the model at once, as one undo step. In place: live refresh (`ModelChangeWatcher`), drop mapping
 (`src\SbPlus.Core\Editing\`), the pipe edit (`RunMeasurer`, `InlineInserter` in `src\SbPlus.Revit\Sync\`) and the
 palette (`SystemBrowserPane.Insert.cs`). Pipe and duct share one implementation, told apart by connector domain and shape.
@@ -308,7 +309,36 @@ a vertical pipe, the tapped pipe (HWS 4, 1340810) and a parallel run; a pipe tha
 nothing may be added and the status line says why (`RunPlacement.Locate` never goes to another pipe); that no neighbour
 moves (`NetworkSnapshot` compares the network before and after, and rolls back on any change); then a damper on a round
 and on a rectangular duct, level and vertical. TechDemo has no duct accessories loaded, so load one first.
+The user confirmed insertion on a pipe and a duct in Revit on 2026-12-28.
+Move, swap and remove (`InlineInserter.Edit.cs`) keep the element with its parameters and tags. A component slides between
+the lines beside it when no branch is in between; otherwise the gap is closed (one half is deleted, the other extended) and
+the component is put into the new line. Refused, with the reason: another model is active than the one drawn; no room; a
+neighbour or a system would change, split or merge; a component also joined to something of another discipline (a coil's
+hot water pipes), or on a circuit when it is removed; the two sides differ in type, size, insulation or lining; branches
+tapped into both sides (remove, or move past them); something placed on the deleted half; a swap across categories. Tags
+and dimensions lost with a deleted half are counted in the status line. **Not run in Revit.** Task, on a copy of the model: slide a valve along its pipe, move one to another line and
+another level, swap a valve for one of another length, remove one; the same with a damper; one undo each; then a component
+against a fitting, on a tapped line, and with a tag, which should stay on it.
+Also: a model and its copy both open, where an edit must be refused after switching to the other; remove a duct coil with
+its pipes connected (refused); remove a pump on a circuit (refused) and slide it (stays on the circuit); swap a valve with
+under 1 in. of pipe beside it (stays put); move a valve between risers that flow opposite ways; a tag on the shorter half.
 Done when: each case behaves as the design says.
+
+### 35. Large systems and components without a symbol: live check (human, ~5 min)
+Built and unit-tested without Revit. Open Sanitary, Building Sanitary: the drawing opens at a readable size around its root,
+with pipes and elbows folded into the lines; "Fit" shows all of it; selecting an element in Revit that is out of view brings
+it into view, but To Sheet, a refresh or a settings change does not move the view; Edit on a line of a plumbing drawing
+changes the pipe that was pointed at, also where two pipes run in parallel; resizing the pane before moving the drawing keeps it readable. A large duct and electrical system open readable as
+well (`StartView`, Core). An air terminal or fixture that nothing is known about is a labelled box; flex pipe folds
+like pipe. Done when: each bullet observed; failures become new items here.
+
+### 36. Fittings that stay visible: live check (human, ~5 min)
+- [ ] A sanitary system shows its P-traps, cleanouts and unions; elbows, couplings and reducers are part of the lines.
+- [ ] A click on a trap selects that trap in Revit, and a click on the line beside it only the pipe up to the trap.
+- [ ] Settings, "Fittings that stay visible": add `Transition`, Apply: reducers appear. Clear the list, Apply: all fold.
+- [ ] A component rule that gives an elbow family a symbol makes its elbows appear; removing the rule folds them again.
+- [ ] With something selected in Revit, open a system: the view stays at the start. Select something out of view: it moves there.
+Rules: `docs/design/plumbing-riser-layout.md` rule 7; code: `ShownFittings` (Core).
 
 ### 24. Building levels live check (human, ~10 min)
 Extraction records the document's levels on the graph and a level on every piping and duct node; it compiles, but
@@ -322,7 +352,8 @@ here.
 ### 25. Plumbing riser live checklist (human, ~15 min)
 Domestic water, sanitary, vent and fire protection systems on two or more levels are drawn by floor. Built, compiled
 and unit-tested without Revit; not yet seen in the pane. On a domestic water and a sanitary system: components on the
-right floors, risers vertical, floor lines and names behind the pipes and clear of the components; dragging a component
+right floors, risers vertical, pipe along a floor straight with its branches square off it, the drawing starting at the
+drain outlet or the water service, floor lines and names behind the pipes and clear of the components; dragging a component
 leaves it where it is dropped, its lines snap back on and the floor lines reach past it; PNG, SVG and To Sheet include
 the floor lines; settings "Riser layout" off gives the chosen layout direction, also with "Auto process layout" off;
 the layout direction list does not offer it. Try it with and without compact layout, and watch the width of a
@@ -447,6 +478,61 @@ First step of the symbol editor: symbol files only, no window yet. Format: `docs
       Object Styles. Check a material with "Use Render Appearance" on: the fill is the render colour. Only the Generic
       appearance is read; others use the shading colour.
 - [ ] Reload the family with a moved connector: its pipe still goes to the same point.
+
+### 35. Symbol window: live check (human, ~20 min, in 2024 and 2025)
+
+Second step of the symbol editor. The window has been opened outside Revit only, driven by code: mouse, keyboard and
+the file picker are untried.
+
+- [ ] The ribbon button opens the window. With a chiller selected, Connectors shows that family and type.
+- [ ] Import a JPEG and a BMP of line art. The background goes away, the slider updates the previews, and Recolor
+      follows the line colour in the pane, in dark mode, on the critical path, and in PNG and SVG.
+- [ ] Place ports on the edge and inside, drag one, give one a system. Save: the open drawing redraws.
+- [ ] Link every connector and save. Each pipe ends at its port.
+- [ ] Pick a family that is loaded but not placed: its connectors are listed, and the model has no new undo entry.
+      Do the same with a family that needs a host.
+- [ ] After a family document was read in the background, the pane still shows its drawing.
+- [ ] Type a wrong size, then Ctrl+S: the message stays and nothing is saved. Cancel on the unsaved changes question
+      keeps the symbol selected in the list.
+- [ ] Delete a port with the mouse and undo it.
+- [ ] Change an open symbol's file in a text editor, then save in the window: it refuses and suggests another name.
+- [ ] Name a symbol Pump: the footer says that it replaces the built-in symbol.
+- [ ] Electrical families without pipe or duct connectors show no connectors: a circuit is not tied to one, so a link
+      would do nothing.
+
+### 36. Symbol window, families first and drawing tools: live check (human, ~30 min, in 2024 and 2025)
+
+None of this has run on Windows yet. Check in the light and the dark theme.
+
+Families
+- [ ] The title bar is #222933 with white text on Windows 11, and dark on Windows 10.
+- [ ] With a component selected, its family is picked, scrolled into view and its symbol is open. Search works, and typing
+      in it does not switch tools. Cancel on the unsaved question puts the list back.
+- [ ] For a family without a symbol, try drawing, a picture, a copy and an existing symbol, then save: the name under the
+      family changes and the drawing in the pane uses it. Automatic asks, then takes it away. Repeat for one type.
+- [ ] Modify tab: Symbol Editor shows only while a component with connectors is selected, "Show in SystemBrowser+" only
+      while the selection has a system. Neither comes back after changing between selections.
+- [ ] Right-click a component in the pane, choose "Edit symbol of ...": the window opens with its family and type. After a
+      save the pane redraws. A right-click on a pipe or on nothing shows no menu.
+
+Drawing
+- [ ] Draw a chain of lines, and end it with Enter, Esc, a double click, a right-click and by closing it. Undo in mid-chain.
+- [ ] While drawing type `3/4`, Tab, `45`, Enter. Type a radius for a circle, then a wrong value: it says why.
+- [ ] Click a dimension: Enter applies, Esc cancels, a click elsewhere applies. The focus returns to the drawing.
+- [ ] Move shapes and drag grips; Esc or Alt+Tab in mid-drag. Each drag is one undo step.
+- [ ] Window selection both ways, Ctrl+click, arrow keys, Delete, every align button, fills and text with `{Mark}`.
+- [ ] The wheel zooms at the cursor, the middle button pans, a double click fits. Drawing past the edge does not move the
+      view. Rulers and grid look right at 125% and 150% display scaling.
+- [ ] Select an edge port by its arrow, turn it by the grip at the tip, move it by the dot.
+- [ ] Lengths are metric in a metric project, and follow Windows without a project.
+- [ ] To Sheet places the drawing at full size: a symbol of 1 inch measures 1 inch on the sheet. A large one says so.
+
+### 38. Errors in the pane: live check (human, ~5 min, in 2024 and 2025)
+
+Revit must stay open through all of this, and `Debug_*.log` must have no `UNHANDLED ERROR`:
+- Untick the last system while turning the wheel, and again while panning with the button held down.
+- Turn the wheel and drag over the empty panel.
+- With two projects open, draw a system, switch project, untick it, and close the project it came from.
 
 ## Recently completed
 

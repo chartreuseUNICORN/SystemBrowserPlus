@@ -156,16 +156,36 @@ public class TeeShapeTests
         Assert.False(JunctionRun.Joins(tap, along.Line, along.Far, branch.Line, branch.Far));
     }
 
+    /// <summary>The return main runs on to one circulator, with the other on the branch, or splits to both.</summary>
+    [Theory]
+    [InlineData("-1 0 0", "0 0 -1", "1 0 0")]
+    [InlineData("-1 0 0", "1 0 0", "0 0 -1")]
+    [InlineData("0 0 1", "-1 0 0", "1 0 0")]
+    public void CirculatorOfEachBoiler_KeepsTheShapeOfTheTee(string main, string first, string second)
+    {
+        AssertShaped(Plant.Draw(ChilledWater.Read(lines: $"""
+            R|AHU-1|T2|-|0 0 1|9
+            R|AHU-2|T2|-|1 0 0|9
+            R|T2|T1|-1 0 0|{main}|20^
+            R|T1|CHP-1|{first}|-|4^
+            R|CHP-1|CH-1|-|-|3
+            R|T1|CHP-2|{second}|-|4^
+            R|CHP-2|CH-2|-|-|3
+            """)), 2);
+    }
+
     /// <summary>
     /// Headers of any size with units on any floor: nothing on top of anything, and every tee in
     /// shape, also with valves on any of the lines. When a third of the tees are connected at random, a few have no room for theirs.
     /// </summary>
     [Theory]
-    [InlineData(false, 0, 0, 0)]
-    [InlineData(true, 0.03, 0, 1)]
-    [InlineData(false, 0, 3, 1)]
-    [InlineData(true, 0.03, 3, 4)]
-    public void RandomHeaders_KeepTheShapeOfEveryTee(bool anyArrangement, double allowed, int valves, int crowded)
+    [InlineData(false, 0, 0, 0, false)]
+    [InlineData(true, 0.03, 0, 1, false)]
+    [InlineData(false, 0.001, 3, 1, false)]
+    [InlineData(true, 0.03, 3, 6, false)]
+    [InlineData(false, 0.001, 3, 1, true)]
+    [InlineData(true, 0.03, 3, 6, true)]
+    public void RandomHeaders_KeepTheShapeOfEveryTee(bool anyArrangement, double allowed, int valves, int crowded, bool knownFlow)
     {
         int bent = 0, count = 0;
         var examples = new List<string>();
@@ -211,7 +231,8 @@ public class TeeShapeTests
                     $"{part[0]}|{a}|{b}|{(a == part[1] ? part[3] : "-")}|{(b == part[2] ? part[4] : "-")}|2"));
             }
 
-            var graph = Plant.Draw(ChilledWater.Read(lines: string.Join('\n', lines)));
+            var system = ChilledWater.Read(lines: string.Join('\n', lines));
+            var graph = Plant.Draw(knownFlow ? Plant.WithFlow(system) : system);
             if (RiserLayoutTests.FirstOverlap(graph) is { } overlap) overlaps.Add($"{seed}: {overlap}");
             if (RiserLayoutTests.FirstCollision(graph) is { } collision) overlaps.Add($"{seed}: {collision}");
             if (RiserLayoutTests.FirstLineThroughASymbol(graph) is { } through) overlaps.Add($"{seed}: {through}");
