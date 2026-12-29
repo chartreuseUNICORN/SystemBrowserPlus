@@ -271,12 +271,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     private readonly AsyncRequestExternalEvent<IReadOnlyList<CircuitLine>, InspectData?> _inspectCircuitsEvent =
         new((app, lines) => app.ActiveUIDocument?.Document is { } doc ? CircuitInspector.Read(doc, lines) : null);
 
-    private readonly AsyncRequestExternalEvent<IReadOnlyList<long>, CriticalPathInfo?> _criticalPathEvent =
-        new((app, systemIds) =>
-        {
-            var doc = app.ActiveUIDocument?.Document;
-            return doc is null ? null : RevitSystemService.ExtractCriticalPath(doc, systemIds);
-        });
+    // The model comes with the request, because another one can be active by now.
+    private readonly AsyncRequestExternalEvent<(Document Document, IReadOnlyList<long> SystemIds), CriticalPathInfo?> _criticalPathEvent =
+        new((_, arg) => arg.Document.IsValidObject ? RevitSystemService.ExtractCriticalPath(arg.Document, arg.SystemIds) : null);
 
     private readonly AsyncRequestExternalEvent<Document, List<InsertableType>> _listInsertableEvent =
         new((_, doc) => doc.IsValidObject ? InlineInserter.ListTypes(doc) : []);
@@ -1141,7 +1138,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
     [RelayCommand]
     private async Task ToggleCriticalPathAsync()
     {
-        if (_sourceGraph is null || _sourceGraph.Discipline is not (Discipline.Duct or Discipline.Piping))
+        if (_sourceGraph is not { Discipline: Discipline.Duct or Discipline.Piping } graph || _sourceDocument is not { } document)
         {
             ShowCriticalPath = false;
             return;
@@ -1163,7 +1160,9 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             StatusMessage = "Extracting critical path…";
             try
             {
-                var cpInfo = await _criticalPathEvent.RaiseAsync(_sourceGraph.SystemIds);
+                var cpInfo = await _criticalPathEvent.RaiseAsync((document, graph.SystemIds));
+                if (_sourceGraph is null || ClearIfClosed(document)) return;
+
                 _sourceGraph = _sourceGraph with { CriticalPath = cpInfo };
                 RefreshDisplayGraph(_sourceGraph.SystemTypeName);
                 StatusMessage = cpInfo is not null
@@ -1173,6 +1172,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             catch (Exception ex)
             {
                 DebugLog.Write("VM", $"ToggleCriticalPath ERROR: {ex}");
+                if (ClearIfClosed(document)) return;
                 StatusMessage = $"Critical path error: {ex.Message}";
                 ShowCriticalPath = false;
             }
@@ -1692,6 +1692,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
         var label = $"{ids.Count} systems";
         var note = _showNote;
         _showNote = "";
+        var isPathMissing = false;
         var closings = _closings;
 
         _revitRequestInFlight = true;
@@ -1710,7 +1711,11 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
 
             DebugLog.Write("VM", $"ExtractAndDisplaySelectedAsync: graph={(graph is null ? "null" : $"{graph.Nodes.Count} nodes, {graph.Edges.Count} edges")}");
             if (graph is not null && ShowCriticalPath && !isElectrical)
-                graph = graph with { CriticalPath = await _criticalPathEvent.RaiseAsync(graph.SystemIds) };
+            {
+                (var path, var isRead) = await ReadCriticalPathAsync(extracted!.Document, graph.SystemIds);
+                graph = graph with { CriticalPath = path };
+                isPathMissing = !isRead;
+            }
 
             // The model can be closed during any of the reads above, and what they returned is then of no use.
             if (closings != _closings || extracted is { Document.IsValidObject: false })
@@ -1727,6 +1732,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             {
                 AdoptDocument(extracted!.Document);
                 AdoptWithoutRedraw(graph);
+                AddPathNote();
                 return;
             }
 
@@ -1739,6 +1745,7 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
                 if (quiet && _statusAfterRefresh is not null)
                     StatusMessage = _statusAfterRefresh;
                 _statusAfterRefresh = null;
+                AddPathNote();
             }
             finally
             {
@@ -1757,6 +1764,39 @@ public sealed partial class SystemBrowserViewModel : ObservableObject
             _revitRequestInFlight = false;
             IsLoading = false;
             await DrainLatchedRequestsAsync();
+        }
+
+        // A refresh that changes nothing keeps the status, and with it a note from before.
+        void AddPathNote()
+        {
+            const string pathNote = ". The critical path could not be read";
+            if (isPathMissing && !StatusMessage.EndsWith(pathNote, StringComparison.Ordinal))
+                StatusMessage = StatusMessage.TrimEnd('.') + pathNote;
+        }
+    }
+
+    /// <summary>Clears the drawing when its model was closed in the background, where nothing else does.</summary>
+    private bool ClearIfClosed(Document document)
+    {
+        if (document.IsValidObject) return false;
+        ShowCriticalPath = false;
+        AdoptDocument(null);
+        ClearGraph("Document closed");
+        return true;
+    }
+
+    /// <summary>The critical path to go with a new drawing, which is worth showing without it too.</summary>
+    /// <returns>IsRead is false when reading failed; a system without a critical path is read as null.</returns>
+    private async Task<(CriticalPathInfo? Path, bool IsRead)> ReadCriticalPathAsync(Document document, IReadOnlyList<long> systemIds)
+    {
+        try
+        {
+            return (await _criticalPathEvent.RaiseAsync((document, systemIds)), true);
+        }
+        catch (Exception ex)
+        {
+            DebugLog.Write("VM", $"Critical path could not be read: {ex}");
+            return (null, false);
         }
     }
 
